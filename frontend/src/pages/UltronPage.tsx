@@ -67,7 +67,7 @@ const KOKORO_VOICES = [
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
+  lang: 'ml-IN' | 'auto' | 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -87,7 +87,7 @@ type Settings = {
 const DEFAULTS: Settings = {
   accent: 'ultron',
   ears: 'browser',
-  lang: 'en-IN',
+  lang: 'ml-IN',
   engine: 'ultron',
   browserVoice: '',
   kokoroVoice: 'bm_george',
@@ -151,6 +151,19 @@ function systemPrompt(s: Settings, brief = false): string {
     s.replyStyle === 'short'
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
+  if (s.lang === 'ml-IN' || s.lang === 'auto') {
+    return (
+      'You are Ultron, a calm, precise personal AI assistant speaking to a Kochi friend. ' +
+      'Return exactly one valid JSON object with these two fields: "display_text" and "spoken_text". ' +
+      'display_text must be short, casual Manglish in Kochi friend style. ' +
+      'spoken_text must mean the same thing, be in Malayalam script only, and never use Manglish letters. ' +
+      'Do not use formal textbook Malayalam. Keep spoken_text to at most 60 words, with no markdown, lists or emoji. ' +
+      'Use null or an empty string only if the request cannot be answered safely. ' +
+      'Return no text outside the JSON object. ' +
+      (brief ? 'Keep the answer brief. ' : '') +
+      `It is ${new Date().toLocaleString()}.`
+    );
+  }
   const language =
     s.lang === 'pt-BR'
       ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
@@ -198,6 +211,18 @@ function cleanForSpeech(text: string, creator = ''): string {
     .replace(/\[(.*?)\]\(.*?\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function parseBilingualReply(text: string): { displayText: string; spokenText: string } | null {
+  const match = text.match(/\{[\s\S]*"display_text"[\s\S]*"spoken_text"[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]) as { display_text?: unknown; spoken_text?: unknown };
+    if (typeof parsed.display_text !== 'string' || typeof parsed.spoken_text !== 'string') return null;
+    return { displayText: parsed.display_text.trim(), spokenText: parsed.spoken_text.trim() };
+  } catch {
+    return null;
+  }
 }
 
 /** Yields content deltas (and the serving model) from an OpenAI-style SSE stream. */
@@ -909,12 +934,25 @@ export function UltronPage() {
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = /[\u0900-\u097f]/.test(text);
+        const malayalam = /[\u0d00-\u0d7f]/.test(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
+        if (onPhone()) {
+          const lang = malayalam ? 'ml-IN' : hindi ? 'hi-IN' : s.lang;
+          return void speakNative(text, lang)
+            .catch((e) => {
+              setLog((l) => [...l, { role: 'system', text: `Malayalam voice setup: ${(e as Error)?.message ?? e}` }]);
+            })
+            .then(resolve);
+        }
         const u = new SpeechSynthesisUtterance(text);
-        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
+        const v = malayalam
+          ? speechSynthesis.getVoices().find((x) => /^ml/i.test(x.lang))
+          : hindi
+            ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN')
+            : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
-        if (hindi) u.lang = 'hi-IN';
+        if (malayalam) u.lang = 'ml-IN';
+        else if (hindi) u.lang = 'hi-IN';
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
         speechSynthesis.speak(u);
@@ -1072,9 +1110,11 @@ export function UltronPage() {
       let full = '';
       let pending = '';
       say({ role: 'ultron', text: '' });
+      const bilingual = s.lang === 'ml-IN' || s.lang === 'auto';
       // Show and voice text as it arrives, one finished sentence at a time.
       const feed = (delta: string) => {
         full += delta;
+        if (bilingual) return;
         pending += delta;
         const shown = cleanForSpeech(full, s.creator);
         spokenRef.current = shown;
@@ -1177,15 +1217,39 @@ export function UltronPage() {
         if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
         else setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
       }
-      speak(pending);
+      if (bilingual) {
+        const pair = parseBilingualReply(full);
+        if (pair) {
+          setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: pair.displayText }]);
+          spokenRef.current = pair.spokenText;
+          replyRef.current = pair.displayText;
+          if (/[\u0d00-\u0d7f]/.test(pair.spokenText) && !/[a-z]/i.test(pair.spokenText)) {
+            for (const part of pair.spokenText.match(/[^.!?…।]+[.!?…।]*\s*/g) || [pair.spokenText]) speak(part);
+          } else {
+            setLog((l) => [
+              ...l.slice(0, -1),
+              { role: 'ultron', text: pair.displayText },
+              { role: 'system', text: 'Malayalam voice reply format thamasamayi. Spoken text should be Malayalam script only.' },
+            ]);
+          }
+        } else {
+          setLog((l) => [
+            ...l.slice(0, -1),
+            { role: 'system', text: 'Malayalam reply format thamasamayi. Njan Malayalam script-il valid reply format thirichu kittiyilla.' },
+          ]);
+        }
+      } else {
+        speak(pending);
+      }
       await playing;
 
       if (runId !== runIdRef.current) return;
       if (full) orbBeat('doneAt');
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name.
-      historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
-      if (full) void logTurn(text, cleanForSpeech(full, s.creator)); // PC and phone share it
+      const historyText = bilingual ? (parseBilingualReply(full)?.displayText ?? cleanForSpeech(full)) : cleanForSpeech(full);
+      historyRef.current.push({ role: 'assistant', content: historyText });
+      if (full) void logTurn(text, historyText); // PC and phone share it
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       markSpoke();
       setAwakeUntil(awakeRef.current);
@@ -2230,9 +2294,11 @@ export function UltronPage() {
             <label>
               Language you speak
               <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
+                <option value="ml-IN">Malayalam (default)</option>
                 <option value="en-IN">English (India)</option>
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
+                <option value="auto">Auto</option>
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
                 <option value="pt-BR">Português (Brasil)</option>
               </select>

@@ -104,8 +104,19 @@ const ON_PHONE = /\s+(on|in) (my |the |this )?(phone|mobile)$/i;
 
 /** The command *said* is, or null when it is for the AI. *linked*: the PC does these, unless you say "on my phone". */
 export function parseCommand(said: string, linked = false, now = new Date()): Command | null {
+  const manglish = said.trim().toLowerCase();
   const words = said.trim().replace(FILLER, '');
   if (linked && !ON_PHONE.test(words)) return null;
+  const appAfter = manglish.match(/^(?:ultron[\s,.]+)?(whatsapp|youtube|google|chrome|clock|camera|gallery|maps?|settings)\s+(?:open cheyyu|thurannu|thurakku|തുറക്കൂ)\s*[.!]*$/i);
+  const appBefore = manglish.match(/^(?:ultron[\s,.]+)?(?:thurannu|thurakk|thurakku|തുറക്കൂ)\s+(?:the\s+)?(whatsapp|youtube|google|chrome|clock|camera|gallery|maps?|settings)\s*[.!]*$/i);
+  if (appAfter || appBefore) {
+    const app = (appAfter?.[1] ?? appBefore?.[1])!;
+    if (app === 'settings') return { action: 'settings', text: 'main' };
+    return { action: 'open', text: app.charAt(0).toUpperCase() + app.slice(1) };
+  }
+  if (/^(?:ultron[\s,.]+)?(?:(?:volume|shabdham)\s+(?:up|kooduthal|കൂടുതൽ)|(?:volume|shabdham)\s+(?:kooduthal|കൂടുക)|ശബ്ദം\s+കൂട്ടൂ)[.!]*$/i.test(manglish)) return { action: 'louder' };
+  if (/^(?:ultron[\s,.]+)?(?:(?:volume|shabdham)\s+(?:down|kurach|കുറച്ച്)|ശബ്ദം\s+കുറക്കൂ)[.!]*$/i.test(manglish)) return { action: 'quieter' };
+  if (/^(?:ultron[\s,.]+)?(?:stop|nirthu|nirthuka|niruthu|നിർത്തൂ|മിണ്ടാതിരിക്കുക|mindathirikku)[.!]*$/i.test(manglish)) return { action: 'pause' };
   const text = words.replace(ON_PHONE, '').trim();
   for (const [pattern, act] of RULES) {
     const m = text.match(new RegExp(`^(?:${pattern})$`, 'iu'));

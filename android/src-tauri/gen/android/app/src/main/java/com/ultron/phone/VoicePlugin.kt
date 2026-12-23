@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 @InvokeArg
 class ListenArgs {
-    var lang: String = "en-US"
+    var lang: String = "ml-IN"
 }
 
 @InvokeArg
@@ -131,6 +131,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     // phones' recognition service drop the connection: error 11, ERROR_SERVER_DISCONNECTED.
     private fun begin(invoke: Invoke, lang: String) {
         if (pending !== invoke) return // stopped or replaced while waiting to retry
+        val recognitionLanguage = if (lang == "auto" || lang.isBlank()) "ml-IN" else lang
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(activity).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle) {
@@ -169,7 +170,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         })
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
         })
     }
@@ -182,7 +183,20 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Text-to-speech is not ready")
             return
         }
-        t.language = Locale.forLanguageTag(args.lang)
+        val locale = Locale.forLanguageTag(if (args.lang == "auto") "ml-IN" else args.lang)
+        if (locale.language == "ml") {
+            if (!Regex("[\\u0D00-\\u0D7F]").containsMatchIn(args.text)) {
+                invoke.reject("Malayalam spoken text must use Malayalam script")
+                return
+            }
+            val result = t.setLanguage(Locale("ml", "IN"))
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                invoke.reject("Malayalam voice not installed. Please install or enable a Malayalam text-to-speech voice.")
+                return
+            }
+        } else {
+            t.language = locale
+        }
         val id = UUID.randomUUID().toString()
         speaking[id] = invoke
         t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
