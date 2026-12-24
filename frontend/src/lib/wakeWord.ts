@@ -5,7 +5,10 @@
  * the wake word (e.g. "ആൾട്രോണിന്") and may place it mid-sentence, so anchored
  * or word-boundary matching misses valid triggers.
  */
-const WAKE_STEM_PATTERN = 'ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ';
+// Match Malayalam stems anywhere (handles attached suffixes) and Latin wake variants
+// including "ul tron" and fuzzy prefixes "ultra"/"ultron"/"ultran"/"altron" (e.g. "ultrasound").
+const WAKE_STEM_PATTERN =
+  '\\b(?:ul\\s+tron|(?:ultra|ultron|ultran|altron)[a-z]*)|ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ';
 
 const WAKE_TOKEN_RE = new RegExp(
   `[^\\s,.!?;:…—–।-]*(?:${WAKE_STEM_PATTERN})[^\\s,.!?;:…—–।-]*[\\s,.!?;:…—–।-]*`,

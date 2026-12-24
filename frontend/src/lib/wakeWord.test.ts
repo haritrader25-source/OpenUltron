@@ -26,12 +26,19 @@ describe('stripWakeWord', () => {
     expect(stripWakeWord('ULTRAN what time is it?')).toBe('what time is it?');
     expect(stripWakeWord('altron')).toBe('');
     expect(stripWakeWord('ALTRON...')).toBe('');
+    expect(stripWakeWord('ultra')).toBe('');
+    expect(stripWakeWord('ultrasound I')).toBe('I');
+    expect(stripWakeWord('ul tron')).toBe('');
+    expect(stripWakeWord('ul tron, what time is it?')).toBe('what time is it?');
+    expect(stripWakeWord('altronics hello')).toBe('hello');
   });
 
   it('does not match unrelated transcripts', () => {
     expect(stripWakeWord('innu mazha peyyumo')).toBeNull();
     expect(stripWakeWord('ഇന്ന് മഴ പെയ്യുമോ')).toBeNull();
     expect(stripWakeWord('hello world')).toBeNull();
+    expect(stripWakeWord('adult world')).toBeNull();
+    expect(stripWakeWord('culture shock')).toBeNull();
   });
 
   it('normalizes legacy ZWJ Malayalam chillu characters', () => {

@@ -45,8 +45,9 @@ class WakeWordService : Service() {
         private const val EXTRA_LANG = "lang"
         private const val EXTRA_TEXT = "text"
 
-        // Mirror of frontend/src/lib/wakeWord.ts — do not change matching logic.
-        private const val WAKE_STEM_PATTERN = "ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ"
+        // Mirror of frontend/src/lib/wakeWord.ts (Malayalam stems + fuzzy Latin variants).
+        private const val WAKE_STEM_PATTERN =
+            "\\b(?:ul\\s+tron|(?:ultra|ultron|ultran|altron)[a-z]*)|ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ"
         private val WAKE_TOKEN_RE = Regex(
             "[^\\s,.!?;:…—–।-]*(?:$WAKE_STEM_PATTERN)[^\\s,.!?;:…—–।-]*[\\s,.!?;:…—–।-]*",
             RegexOption.IGNORE_CASE
