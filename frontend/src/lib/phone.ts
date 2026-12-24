@@ -198,6 +198,7 @@ export type WakeStatus = {
   lastError: string;
   langMode: string;
   screenAtWake: string;
+  lastWakeAlias: string;
   ignoringBatteryOpt: boolean;
   permissionGranted: boolean;
   notificationPermissionGranted: boolean;

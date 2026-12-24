@@ -5,8 +5,75 @@
  * the wake word (e.g. "ആൾട്രോണിന്") and may place it mid-sentence, so anchored
  * or word-boundary matching misses valid triggers.
  */
-// Match Malayalam stems anywhere (handles attached suffixes) and Latin wake variants
-// including "ul tron" and fuzzy prefixes "ultra"/"ultron"/"ultran"/"altron" (e.g. "ultrasound").
+/**
+ * Phonetic variants of "Ultron" (UL-tron) commonly produced by Vosk small-en.
+ * Matched as WHOLE UTTERANCES ONLY (never as substrings) after lowercasing and
+ * stripping punctuation. Never add single common words (on, gone, how, our, have, done).
+ * Keep in sync with ALIASES in WakeWordService.kt.
+ */
+export const ALIASES: readonly string[] = [
+  // Requested variants
+  'all gone',
+  'are done',
+  'our gun',
+  'are gun',
+  'how gone',
+  "i've done",
+  'have done',
+  'al gone',
+  'old ron',
+  'ultra on',
+  'ultra one',
+  'all tron',
+  'ul tron',
+  'altron',
+  'oltron',
+  'argon',
+  'our drone',
+  'how drone',
+  'all drone',
+  'our trunk',
+  'how trunk',
+  'our chrome',
+  'how chrome',
+  'our prone',
+  'al prone',
+  // Additional plausible UL-tron variants for Vosk small-en-us-0.15
+  'al drone',
+  'al trunk',
+  'al chrome',
+  'al drawn',
+  'all drawn',
+  'our drawn',
+  'all trunk',
+  'all chrome',
+  'all prone',
+  'are drone',
+  'are trunk',
+  'are chrome',
+  'are prone',
+  'old drone',
+  'all ron',
+  'our ron',
+  'alt ron',
+  'el tron',
+  'eltron',
+  'alltron',
+  'iltron',
+  'ultron one',
+  'ultra run',
+  'altron one',
+  'al gun',
+  'al tron',
+  'ol tron',
+  'our gone',
+  'how gun',
+  'how prone',
+] as const;
+
+const ALIAS_SET = new Set<string>(ALIASES);
+
+// Match Malayalam stems anywhere (handles attached suffixes) and primary Latin wake variants.
 const WAKE_STEM_PATTERN =
   '\\b(?:ul\\s+tron|(?:ultra|ultron|ultran|altron)[a-z]*)|ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ';
 
@@ -27,13 +94,34 @@ export function normalizeWakeText(text: string): string {
     .replace(/[\u200c\u200d]/g, '');
 }
 
+/** Normalizes text for strict whole-utterance ALIASES comparison. */
+export function normalizeAliasKey(text: string): string {
+  return normalizeWakeText(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Returns the matched alias/token label (e.g. "our gun" or "Ultron"), or null if no match. */
+export function matchWakeAlias(text: string): string | null {
+  const normalized = normalizeWakeText(text);
+  const aliasKey = normalizeAliasKey(normalized);
+  if (aliasKey && ALIAS_SET.has(aliasKey)) return aliasKey;
+  const match = WAKE_TOKEN_RE.exec(normalized);
+  if (match) return match[0].trim().replace(/[,.!?;:…—–।-]+$/g, '');
+  return null;
+}
+
 /**
- * Matches a wake word substring anywhere in the normalized transcript.
- * Returns the remaining command text ("" if nothing meaningful remains after
- * removing the wake word token), or null if no wake word was found.
+ * Matches either a whole-utterance phonetic alias from ALIASES or a primary
+ * English/Malayalam wake token. Returns remaining command text ("" if only the
+ * wake phrase was said), or null if no wake word was found.
  */
 export function stripWakeWord(text: string): string | null {
   const normalized = normalizeWakeText(text);
+  const aliasKey = normalizeAliasKey(normalized);
+  if (aliasKey && ALIAS_SET.has(aliasKey)) return '';
   const match = WAKE_TOKEN_RE.exec(normalized);
   if (!match) return null;
   const rest = (normalized.slice(0, match.index) + normalized.slice(match.index + match[0].length))

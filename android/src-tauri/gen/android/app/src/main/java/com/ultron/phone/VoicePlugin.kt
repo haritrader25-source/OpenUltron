@@ -357,6 +357,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("lastError", WakeWordService.lastError)
         put("langMode", WakeWordService.langMode)
         put("screenAtWake", WakeWordService.screenAtWake)
+        put("lastWakeAlias", WakeWordService.lastWakeAlias)
         put("ignoringBatteryOpt", WakeWordService.isIgnoringBatteryOptimizations(activity))
         put("permissionGranted", hasRecordAudioPermission())
         put("notificationPermissionGranted", hasNotificationsPermission())

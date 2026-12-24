@@ -92,7 +92,74 @@ class WakeWordService : Service() {
         private const val COMMAND_START_DELAY_MS = 250L
         private const val TTS_SAFETY_TIMEOUT_MS = 30_000L
 
-        // Mirror of frontend/src/lib/wakeWord.ts (Malayalam stems + fuzzy Latin variants).
+        /**
+         * Phonetic variants of "Ultron" (UL-tron) commonly produced by Vosk small-en.
+         * Matched as WHOLE UTTERANCES ONLY (never as substrings) after lowercasing and
+         * stripping punctuation. Never add single common words (on, gone, how, our, have, done).
+         * Keep in sync with ALIASES in frontend/src/lib/wakeWord.ts.
+         */
+        val ALIASES: List<String> = listOf(
+            // Requested variants
+            "all gone",
+            "are done",
+            "our gun",
+            "are gun",
+            "how gone",
+            "i've done",
+            "have done",
+            "al gone",
+            "old ron",
+            "ultra on",
+            "ultra one",
+            "all tron",
+            "ul tron",
+            "altron",
+            "oltron",
+            "argon",
+            "our drone",
+            "how drone",
+            "all drone",
+            "our trunk",
+            "how trunk",
+            "our chrome",
+            "how chrome",
+            "our prone",
+            "al prone",
+            // Additional plausible UL-tron variants for Vosk small-en-us-0.15
+            "al drone",
+            "al trunk",
+            "al chrome",
+            "al drawn",
+            "all drawn",
+            "our drawn",
+            "all trunk",
+            "all chrome",
+            "all prone",
+            "are drone",
+            "are trunk",
+            "are chrome",
+            "are prone",
+            "old drone",
+            "all ron",
+            "our ron",
+            "alt ron",
+            "el tron",
+            "eltron",
+            "alltron",
+            "iltron",
+            "ultron one",
+            "ultra run",
+            "altron one",
+            "al gun",
+            "al tron",
+            "ol tron",
+            "our gone",
+            "how gun",
+            "how prone"
+        )
+        private val ALIAS_SET: Set<String> = ALIASES.toHashSet()
+
+        // Match Malayalam stems anywhere (handles attached suffixes) and primary Latin wake variants.
         private const val WAKE_STEM_PATTERN =
             "\\b(?:ul\\s+tron|(?:ultra|ultron|ultran|altron)[a-z]*)|ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ"
         private val WAKE_TOKEN_RE = Regex(
@@ -131,6 +198,7 @@ class WakeWordService : Service() {
         @Volatile var langMode: String = "vosk (offline)"
         @Volatile var preferredLang: String = "ml-IN"
         @Volatile var screenAtWake: String = "n/a"
+        @Volatile var lastWakeAlias: String = ""
         @Volatile var wakeSeq: Long = 0L
         @Volatile var wakeText: String = ""
 
@@ -144,12 +212,32 @@ class WakeWordService : Service() {
                 .replace(Regex("[\\u200c\\u200d]"), "")
         }
 
+        private fun normalizeAliasKey(text: String): String {
+            return normalizeWakeText(text)
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[^a-z0-9'\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        /** Returns matched alias/token label (e.g. "our gun" or "Ultron"), or null if no wake match. */
+        fun matchWakeAlias(text: String): String? {
+            val normalized = normalizeWakeText(text)
+            val aliasKey = normalizeAliasKey(normalized)
+            if (aliasKey.isNotEmpty() && aliasKey in ALIAS_SET) return aliasKey
+            val match = WAKE_TOKEN_RE.find(normalized)
+            if (match != null) return match.value.trim().trimEnd(',', '.', '!', '?', ';', ':', '…', '—', '–', '।', '-')
+            return null
+        }
+
         fun isWakeWord(text: String): Boolean {
-            return WAKE_TOKEN_RE.containsMatchIn(normalizeWakeText(text))
+            return matchWakeAlias(text) != null
         }
 
         fun stripWakeWord(text: String): String? {
             val normalized = normalizeWakeText(text)
+            val aliasKey = normalizeAliasKey(normalized)
+            if (aliasKey.isNotEmpty() && aliasKey in ALIAS_SET) return ""
             val match = WAKE_TOKEN_RE.find(normalized) ?: return null
             val rest = (normalized.substring(0, match.range.first) + normalized.substring(match.range.last + 1))
                 .replace(Regex("^[\\s,.!?;:…—–।-]+"), "")
@@ -745,8 +833,9 @@ class WakeWordService : Service() {
                     speechFired = true
                     partialText = text
                     lastHeard = text
-                    if (isWakeWord(text)) {
-                        handleWakeDetected(text)
+                    val matched = matchWakeAlias(text)
+                    if (matched != null) {
+                        handleWakeDetected(text, matched)
                     }
                 }
 
@@ -758,8 +847,9 @@ class WakeWordService : Service() {
                     speechFired = true
                     lastHeard = text
                     Log.i(TAG, "Vosk onResult: $text")
-                    if (isWakeWord(text)) {
-                        handleWakeDetected(text)
+                    val matched = matchWakeAlias(text)
+                    if (matched != null) {
+                        handleWakeDetected(text, matched)
                     }
                 }
 
@@ -815,13 +905,15 @@ class WakeWordService : Service() {
         return Pair(label, !interactive || locked)
     }
 
-    private fun handleWakeDetected(rawText: String) {
+    private fun handleWakeDetected(rawText: String, matchedAlias: String) {
         if (wakeTriggeredForSession) return
         wakeTriggeredForSession = true
 
         val (screenLabel, screenOffOrLocked) = detectScreenState()
         screenAtWake = screenLabel
-        Log.i(TAG, "WAKE DETECTED: \"$rawText\" screen=$screenLabel appInForeground=$appInForeground")
+        lastWakeAlias = matchedAlias
+        val wakeTag = "wake:$matchedAlias"
+        Log.i(TAG, "$wakeTag (raw=\"$rawText\", screen=$screenLabel, appInForeground=$appInForeground)")
 
         // Immediate tactile + audible confirmation.
         vibrateAndBeep(this)
@@ -834,7 +926,7 @@ class WakeWordService : Service() {
             // App is open and unlocked: let the HUD handle command + reply + resume.
             paused = true
             status = "paused"
-            debugState = "Wake detected! (screen:$screenLabel)"
+            debugState = "$wakeTag (screen:$screenLabel)"
             wakeText = rawText
             wakeSeq += 1L
             return
@@ -846,11 +938,11 @@ class WakeWordService : Service() {
         commandUseForcedLang = true
         val inlineCommand = stripWakeWord(rawText)?.trim().orEmpty()
         if (inlineCommand.length >= 4) {
-            debugState = "Thinking (headless)..."
+            debugState = "$wakeTag · Thinking..."
             updateNotification("Thinking...")
             answerHeadlessly(inlineCommand)
         } else {
-            debugState = "Listening command (screen:$screenLabel)"
+            debugState = "$wakeTag · Listening (screen:$screenLabel)"
             updateNotification("Listening for command...")
             mainHandler.postDelayed({ startHeadlessCommandRecognizer() }, COMMAND_START_DELAY_MS)
         }
@@ -1183,6 +1275,7 @@ class WakeWordService : Service() {
         status = "off"
         debugState = "Off"
         partialText = ""
+        lastWakeAlias = ""
         rmsDb = 0f
         rmsCount = 0
         readyFired = false

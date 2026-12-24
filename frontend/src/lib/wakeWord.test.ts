@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeWakeText, stripWakeWord } from './wakeWord';
+import { ALIASES, matchWakeAlias, normalizeWakeText, stripWakeWord } from './wakeWord';
 
 describe('stripWakeWord', () => {
   it('matches standalone Malayalam wake word', () => {
@@ -31,6 +31,26 @@ describe('stripWakeWord', () => {
     expect(stripWakeWord('ul tron')).toBe('');
     expect(stripWakeWord('ul tron, what time is it?')).toBe('what time is it?');
     expect(stripWakeWord('altronics hello')).toBe('hello');
+  });
+
+  it('matches Vosk phonetic ALIASES as whole utterances only and reports alias name', () => {
+    for (const alias of ALIASES) {
+      expect(stripWakeWord(alias)).toBe('');
+      expect(matchWakeAlias(alias)).toBe(alias);
+    }
+    expect(matchWakeAlias('All Gone.')).toBe('all gone');
+    expect(matchWakeAlias("I've done!")).toBe("i've done");
+    expect(matchWakeAlias('Our Gun?')).toBe('our gun');
+    // Substring sentences containing an alias must NOT match.
+    expect(stripWakeWord('he said all gone yesterday')).toBeNull();
+    expect(stripWakeWord('i have done my homework')).toBeNull();
+    expect(stripWakeWord('my argon tank is empty')).toBeNull();
+    expect(stripWakeWord('she saw our drone flying')).toBeNull();
+    // Single common words must never trigger.
+    for (const word of ['on', 'gone', 'how', 'our', 'have', 'done']) {
+      expect(ALIASES).not.toContain(word);
+      expect(stripWakeWord(word)).toBeNull();
+    }
   });
 
   it('does not match unrelated transcripts', () => {

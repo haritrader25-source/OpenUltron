@@ -114,6 +114,7 @@ export function PhoneHud(p: {
   const langMode = wakeStatus?.langMode || 'vosk (offline)';
   const serviceState = wakeStatus?.running ? 'running' : 'stopped';
   const screenAtWake = wakeStatus?.screenAtWake || 'n/a';
+  const wakeAlias = wakeStatus?.lastWakeAlias || '';
   const showBatteryBtn = p.wakeEnabled && wakeStatus != null && wakeStatus.ignoringBatteryOpt === false && !!p.onBatteryOpt;
   const wakeLabel =
     wakeState === 'off'
@@ -160,7 +161,7 @@ export function PhoneHud(p: {
         {p.wakeEnabled && (
           <>
             <p className="ph-wake-heard">
-              service:{serviceState} · screen:{screenAtWake} · {langMode}
+              service:{serviceState} · screen:{screenAtWake}{wakeAlias ? ` · wake:${wakeAlias}` : ''} · {langMode}
             </p>
             <p className="ph-wake-heard">
               entry:#{entryCount} · start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · poll:#{pollCount} · #{restartCount}

@@ -1690,6 +1690,7 @@ export function UltronPage() {
       lastError: '',
       langMode: 'vosk (offline)',
       screenAtWake: prev?.screenAtWake ?? 'n/a',
+      lastWakeAlias: prev?.lastWakeAlias ?? '',
       ignoringBatteryOpt: prev?.ignoringBatteryOpt ?? ignoringBatteryOpt,
       permissionGranted: prev?.permissionGranted ?? true,
       notificationPermissionGranted: prev?.notificationPermissionGranted ?? true,
