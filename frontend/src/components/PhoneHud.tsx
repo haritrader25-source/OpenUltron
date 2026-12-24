@@ -99,6 +99,11 @@ export function PhoneHud(p: {
   const debugText = wakeStatus?.debugState || '';
   const rmsText = (wakeStatus?.rmsDb ?? 0).toFixed(1);
   const rmsCount = wakeStatus?.rmsCount ?? 0;
+  const startCalledCount = wakeStatus?.startCalledCount ?? 0;
+  const onMainThread = wakeStatus?.onMainThread ?? true;
+  const readyFired = wakeStatus?.readyFired ?? false;
+  const speechFired = wakeStatus?.speechFired ?? false;
+  const blockedReason = wakeStatus?.blockedReason || '';
   const restartCount = wakeStatus?.restartCount ?? 0;
   const langMode = wakeStatus?.langMode || 'en-IN';
   const wakeLabel =
@@ -144,10 +149,16 @@ export function PhoneHud(p: {
           <span className="ph-wake-text">{wakeLabel}</span>
         </div>
         {p.wakeEnabled && (
-          <p className="ph-wake-heard">
-            RMS: {rmsText} ({rmsCount}) · #{restartCount} · {langMode}
-          </p>
+          <>
+            <p className="ph-wake-heard">
+              start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · #{restartCount} · {langMode}
+            </p>
+            <p className="ph-wake-heard">
+              RMS: {rmsText} ({rmsCount})
+            </p>
+          </>
         )}
+        {blockedReason && <p className="ph-wake-heard">Blocked: {blockedReason}</p>}
         {livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}
         {lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
         {lastErrorText && <p className="ph-wake-heard">Err: {lastErrorText}</p>}

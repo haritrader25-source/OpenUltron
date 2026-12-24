@@ -186,6 +186,11 @@ export type WakeStatus = {
   debugState: string;
   rmsDb: number;
   rmsCount: number;
+  startCalledCount: number;
+  onMainThread: boolean;
+  readyFired: boolean;
+  speechFired: boolean;
+  blockedReason: string;
   partialText: string;
   restartCount: number;
   lastHeard: string;
