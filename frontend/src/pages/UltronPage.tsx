@@ -1223,13 +1223,13 @@ export function UltronPage() {
           setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: pair.displayText }]);
           spokenRef.current = pair.spokenText;
           replyRef.current = pair.displayText;
-          if (/[\u0d00-\u0d7f]/.test(pair.spokenText) && !/[a-z]/i.test(pair.spokenText)) {
+          if (/[\u0d00-\u0d7f]/.test(pair.spokenText)) {
             for (const part of pair.spokenText.match(/[^.!?…।]+[.!?…।]*\s*/g) || [pair.spokenText]) speak(part);
           } else {
             setLog((l) => [
               ...l.slice(0, -1),
               { role: 'ultron', text: pair.displayText },
-              { role: 'system', text: 'Malayalam voice reply format thamasamayi. Spoken text should be Malayalam script only.' },
+              { role: 'system', text: 'Malayalam voice reply format thamasamayi. Spoken text should include Malayalam script.' },
             ]);
           }
         } else {

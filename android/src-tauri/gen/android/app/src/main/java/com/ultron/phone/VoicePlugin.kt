@@ -11,7 +11,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Base64
+import android.util.Log
 import android.webkit.WebView
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
@@ -60,23 +62,48 @@ class QrArgs {
     permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone")]
 )
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
+    companion object {
+        private const val TAG = "VoicePlugin"
+        private val MALAYALAM_SCRIPT = Regex("[\\u0D00-\\u0D7F]")
+        private val MALAYALAM_LOCALE = Locale("ml", "IN")
+    }
+
     private var recognizer: SpeechRecognizer? = null
     private var pending: Invoke? = null // the listen call still waiting for a sentence
     private var disconnects = 0 // error 11s in a row, without a sentence in between
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    @Volatile private var ttsReady = false
+    @Volatile private var englishLocale: Locale = Locale.US
     private val speaking = ConcurrentHashMap<String, Invoke>()
 
     override fun load(webView: WebView) {
         tts = TextToSpeech(activity) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String) {}
-                override fun onDone(id: String) { speaking.remove(id)?.resolve() }
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String) { speaking.remove(id)?.resolve() }
-                override fun onStop(id: String, interrupted: Boolean) { speaking.remove(id)?.resolve() }
-            })
+            val t = tts
+            if (!ttsReady || t == null) {
+                Log.e(TAG, "TextToSpeech init failed with status=$status")
+            } else {
+                t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String) {}
+                    override fun onDone(id: String) { speaking.remove(id)?.resolve() }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String) {
+                        Log.e(TAG, "TTS utterance error id=$id")
+                        speaking.remove(id)?.resolve()
+                    }
+                    override fun onError(id: String?, errorCode: Int) {
+                        Log.e(TAG, "TTS utterance error id=$id errorCode=$errorCode")
+                        if (id != null) speaking.remove(id)?.resolve()
+                    }
+                    override fun onStop(id: String, interrupted: Boolean) { speaking.remove(id)?.resolve() }
+                })
+                val mlAvailability = t.isLanguageAvailable(MALAYALAM_LOCALE)
+                val mlVoice = findMalayalamVoice(t)
+                Log.i(
+                    TAG,
+                    "TTS ready engine=${t.defaultEngine} mlAvailability=$mlAvailability mlVoice=${mlVoice?.name}"
+                )
+            }
         }
     }
 
@@ -175,6 +202,57 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         })
     }
 
+    private fun findMalayalamVoice(t: TextToSpeech): Voice? {
+        val voices = try {
+            t.voices.orEmpty()
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to list TTS voices", e)
+            return null
+        }
+        return voices
+            .filter { it.locale.language.equals("ml", ignoreCase = true) }
+            .sortedWith(
+                compareByDescending<Voice> { it.locale.country.equals("IN", ignoreCase = true) }
+                    .thenBy { it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+            )
+            .firstOrNull()
+    }
+
+    private fun applyMalayalamLocale(t: TextToSpeech): Boolean {
+        val result = t.setLanguage(MALAYALAM_LOCALE)
+        if (result < TextToSpeech.LANG_AVAILABLE) {
+            Log.w(
+                TAG,
+                "setLanguage(ml-IN) returned $result (engine=${t.defaultEngine}); trying tts.voices lookup"
+            )
+            val voice = findMalayalamVoice(t)
+            if (voice != null) {
+                val voiceResult = t.setVoice(voice)
+                Log.i(TAG, "setVoice(${voice.name}, locale=${voice.locale}) returned $voiceResult")
+                if (voiceResult == TextToSpeech.SUCCESS) return true
+            } else {
+                val available = try {
+                    t.voices.orEmpty().map { it.locale.toLanguageTag() }.distinct().sorted().joinToString()
+                } catch (_: Exception) {
+                    "unavailable"
+                }
+                Log.w(TAG, "No Malayalam voice found in tts.voices. Available locales: $available")
+            }
+            return false
+        }
+
+        // setLanguage succeeded, but explicitly pick an ml-IN/ml voice if the active voice didn't switch.
+        if (t.voice?.locale?.language?.equals("ml", ignoreCase = true) != true) {
+            val voice = findMalayalamVoice(t)
+            if (voice != null) {
+                val voiceResult = t.setVoice(voice)
+                Log.i(TAG, "Selected ml voice ${voice.name} after setLanguage($result): $voiceResult")
+            }
+        }
+        return true
+    }
+
     @Command
     fun speak(invoke: Invoke) {
         val args = invoke.parseArgs(SpeakArgs::class.java)
@@ -183,23 +261,51 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Text-to-speech is not ready")
             return
         }
-        val locale = Locale.forLanguageTag(if (args.lang == "auto") "ml-IN" else args.lang)
-        if (locale.language == "ml") {
-            if (!Regex("[\\u0D00-\\u0D7F]").containsMatchIn(args.text)) {
-                invoke.reject("Malayalam spoken text must use Malayalam script")
-                return
-            }
-            val result = t.setLanguage(Locale("ml", "IN"))
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                invoke.reject("Malayalam voice not installed. Please install or enable a Malayalam text-to-speech voice.")
-                return
+        if (args.text.isBlank()) {
+            invoke.resolve()
+            return
+        }
+
+        val requested = if (args.lang == "auto" || args.lang.isBlank()) null else Locale.forLanguageTag(args.lang)
+        if (requested != null && requested.language.equals("en", ignoreCase = true)) {
+            englishLocale = requested
+        }
+
+        val hasMalayalam = MALAYALAM_SCRIPT.containsMatchIn(args.text)
+        if (hasMalayalam) {
+            val applied = applyMalayalamLocale(t)
+            if (!applied) {
+                Log.w(
+                    TAG,
+                    "Falling back to $englishLocale because Malayalam TTS is unavailable on engine=${t.defaultEngine}"
+                )
+                val fallbackResult = t.setLanguage(englishLocale)
+                if (fallbackResult < TextToSpeech.LANG_AVAILABLE) {
+                    Log.w(TAG, "Fallback setLanguage($englishLocale) returned $fallbackResult")
+                }
             }
         } else {
-            t.language = locale
+            val target = if (requested != null && !requested.language.equals("ml", ignoreCase = true)) {
+                requested
+            } else {
+                englishLocale
+            }
+            val result = t.setLanguage(target)
+            if (result < TextToSpeech.LANG_AVAILABLE) {
+                Log.w(TAG, "setLanguage($target) returned $result; falling back to $englishLocale")
+                if (target != englishLocale) {
+                    t.setLanguage(englishLocale)
+                }
+            }
         }
+
         val id = UUID.randomUUID().toString()
         speaking[id] = invoke
-        t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
+        val speakResult = t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
+        if (speakResult == TextToSpeech.ERROR) {
+            Log.e(TAG, "TTS speak() returned ERROR for utterance $id (hasMalayalam=$hasMalayalam)")
+            speaking.remove(id)?.resolve()
+        }
     }
 
     @Command
