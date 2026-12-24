@@ -154,10 +154,10 @@ class WakeWordService : Service() {
             "al tron",
             "ol tron",
             "our gone",
+            "our group",
             "how gun",
             "how prone"
         )
-        private val ALIAS_SET: Set<String> = ALIASES.toHashSet()
 
         // Match Malayalam stems anywhere (handles attached suffixes) and primary Latin wake variants.
         private const val WAKE_STEM_PATTERN =
@@ -199,6 +199,8 @@ class WakeWordService : Service() {
         @Volatile var preferredLang: String = "ml-IN"
         @Volatile var screenAtWake: String = "n/a"
         @Volatile var lastWakeAlias: String = ""
+        @Volatile var lastCompare: String = ""
+        @Volatile var wakeCount: Int = 0
         @Volatile var wakeSeq: Long = 0L
         @Volatile var wakeText: String = ""
 
@@ -212,19 +214,28 @@ class WakeWordService : Service() {
                 .replace(Regex("[\\u200c\\u200d]"), "")
         }
 
-        private fun normalizeAliasKey(text: String): String {
+        /** Normalizes text for strict whole-utterance comparison: lowercase, trim, remove punctuation/apostrophes. */
+        fun normalizeAliasKey(text: String): String {
             return normalizeWakeText(text)
                 .lowercase(Locale.ROOT)
-                .replace(Regex("[^a-z0-9'\\s]"), " ")
+                .replace(Regex("['’`´]"), "")
+                .replace(Regex("[^a-z0-9\\s]"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
         }
 
-        /** Returns matched alias/token label (e.g. "our gun" or "Ultron"), or null if no wake match. */
+        private val ALIAS_MAP: Map<String, String> = ALIASES.associateBy { normalizeAliasKey(it) }
+
+        fun hasOurGroupAlias(): Boolean = "our group" in ALIAS_MAP
+
+        /** Returns matched alias/token label (e.g. "our group" or "Ultron"), or null if no wake match. */
         fun matchWakeAlias(text: String): String? {
             val normalized = normalizeWakeText(text)
             val aliasKey = normalizeAliasKey(normalized)
-            if (aliasKey.isNotEmpty() && aliasKey in ALIAS_SET) return aliasKey
+            if (aliasKey.isNotEmpty()) {
+                val exact = ALIAS_MAP[aliasKey]
+                if (exact != null) return exact
+            }
             val match = WAKE_TOKEN_RE.find(normalized)
             if (match != null) return match.value.trim().trimEnd(',', '.', '!', '?', ';', ':', '…', '—', '–', '।', '-')
             return null
@@ -237,7 +248,7 @@ class WakeWordService : Service() {
         fun stripWakeWord(text: String): String? {
             val normalized = normalizeWakeText(text)
             val aliasKey = normalizeAliasKey(normalized)
-            if (aliasKey.isNotEmpty() && aliasKey in ALIAS_SET) return ""
+            if (aliasKey.isNotEmpty() && aliasKey in ALIAS_MAP) return ""
             val match = WAKE_TOKEN_RE.find(normalized) ?: return null
             val rest = (normalized.substring(0, match.range.first) + normalized.substring(match.range.last + 1))
                 .replace(Regex("^[\\s,.!?;:…—–।-]+"), "")
@@ -447,6 +458,8 @@ class WakeWordService : Service() {
         super.onCreate()
         instance = this
         voskDestroyed = false
+        Log.i(TAG, "Runtime ALIASES (${ALIASES.size}): ${ALIASES.joinToString(", ")}")
+        Log.i(TAG, "Runtime ALIAS_MAP has 'our group': ${hasOurGroupAlias()}")
         createNotificationChannel()
         initServiceTts()
     }
@@ -823,7 +836,18 @@ class WakeWordService : Service() {
             debugState = "Vosk listening"
             lastError = ""
             updateNotification("Ultron listening")
-            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount)")
+            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) aliases=${ALIASES.size} ourGroup=${hasOurGroupAlias()}")
+
+            fun evaluateVoskUtterance(source: String, rawText: String) {
+                val normalized = normalizeAliasKey(rawText)
+                val matched = matchWakeAlias(rawText)
+                val compareLog = "heard=\"$normalized\" match:${if (matched != null) "YES" else "NO"}"
+                lastCompare = compareLog
+                Log.i(TAG, "Vosk $source $compareLog" + if (matched != null) " (wake:$matched)" else "")
+                if (matched != null) {
+                    handleWakeDetected(rawText, matched)
+                }
+            }
 
             svc.startListening(object : VoskListener {
                 override fun onPartialResult(hypothesis: String?) {
@@ -833,10 +857,7 @@ class WakeWordService : Service() {
                     speechFired = true
                     partialText = text
                     lastHeard = text
-                    val matched = matchWakeAlias(text)
-                    if (matched != null) {
-                        handleWakeDetected(text, matched)
-                    }
+                    evaluateVoskUtterance("partial", text)
                 }
 
                 override fun onResult(hypothesis: String?) {
@@ -846,11 +867,7 @@ class WakeWordService : Service() {
                     if (text.isEmpty()) return
                     speechFired = true
                     lastHeard = text
-                    Log.i(TAG, "Vosk onResult: $text")
-                    val matched = matchWakeAlias(text)
-                    if (matched != null) {
-                        handleWakeDetected(text, matched)
-                    }
+                    evaluateVoskUtterance("final", text)
                 }
 
                 override fun onFinalResult(hypothesis: String?) {
@@ -908,12 +925,13 @@ class WakeWordService : Service() {
     private fun handleWakeDetected(rawText: String, matchedAlias: String) {
         if (wakeTriggeredForSession) return
         wakeTriggeredForSession = true
+        wakeCount += 1
 
         val (screenLabel, screenOffOrLocked) = detectScreenState()
         screenAtWake = screenLabel
         lastWakeAlias = matchedAlias
         val wakeTag = "wake:$matchedAlias"
-        Log.i(TAG, "$wakeTag (raw=\"$rawText\", screen=$screenLabel, appInForeground=$appInForeground)")
+        Log.i(TAG, "$wakeTag count=#$wakeCount (raw=\"$rawText\", screen=$screenLabel, appInForeground=$appInForeground)")
 
         // Immediate tactile + audible confirmation.
         vibrateAndBeep(this)
@@ -1276,6 +1294,7 @@ class WakeWordService : Service() {
         debugState = "Off"
         partialText = ""
         lastWakeAlias = ""
+        lastCompare = ""
         rmsDb = 0f
         rmsCount = 0
         readyFired = false

@@ -38,10 +38,16 @@ describe('stripWakeWord', () => {
       expect(stripWakeWord(alias)).toBe('');
       expect(matchWakeAlias(alias)).toBe(alias);
     }
+    expect(ALIASES).toContain('our group');
+    expect(matchWakeAlias('our group')).toBe('our group');
+    expect(matchWakeAlias('Our Group!')).toBe('our group');
     expect(matchWakeAlias('All Gone.')).toBe('all gone');
     expect(matchWakeAlias("I've done!")).toBe("i've done");
+    expect(matchWakeAlias('I\u2019ve done')).toBe("i've done");
+    expect(matchWakeAlias('ive done')).toBe("i've done");
     expect(matchWakeAlias('Our Gun?')).toBe('our gun');
     // Substring sentences containing an alias must NOT match.
+    expect(stripWakeWord('he said our group yesterday')).toBeNull();
     expect(stripWakeWord('he said all gone yesterday')).toBeNull();
     expect(stripWakeWord('i have done my homework')).toBeNull();
     expect(stripWakeWord('my argon tank is empty')).toBeNull();

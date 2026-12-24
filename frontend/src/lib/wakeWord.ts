@@ -67,11 +67,32 @@ export const ALIASES: readonly string[] = [
   'al tron',
   'ol tron',
   'our gone',
+  'our group',
   'how gun',
   'how prone',
 ] as const;
 
-const ALIAS_SET = new Set<string>(ALIASES);
+/** Normalizes Unicode NFC and legacy ZWJ Malayalam chillu sequences while preserving Latin case. */
+export function normalizeWakeText(text: string): string {
+  return text
+    .normalize('NFC')
+    .replace(/\u0d23\u0d4d\u200d/g, '\u0d7a') // legacy ണ്‍ -> ൺ
+    .replace(/\u0d32\u0d4d\u200d/g, '\u0d7d') // legacy ല്‍ -> ൽ
+    .replace(/\u0d33\u0d4d\u200d/g, '\u0d7e') // legacy ള്‍ -> ൾ
+    .replace(/[\u200c\u200d]/g, '');
+}
+
+/** Normalizes text for strict whole-utterance ALIASES comparison (lowercase, trim, no punctuation/apostrophes). */
+export function normalizeAliasKey(text: string): string {
+  return normalizeWakeText(text)
+    .toLowerCase()
+    .replace(/['’`´]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const ALIAS_MAP = new Map<string, string>(ALIASES.map((a) => [normalizeAliasKey(a), a]));
 
 // Match Malayalam stems anywhere (handles attached suffixes) and primary Latin wake variants.
 const WAKE_STEM_PATTERN =
@@ -84,30 +105,12 @@ const WAKE_TOKEN_RE = new RegExp(
 
 const MEANINGFUL_TEXT_RE = /[a-z0-9\u0900-\u097f\u0d00-\u0d7f]/i;
 
-/** Normalizes Unicode NFC and legacy ZWJ Malayalam chillu sequences while preserving Latin case. */
-export function normalizeWakeText(text: string): string {
-  return text
-    .normalize('NFC')
-    .replace(/\u0d23\u0d4d\u200d/g, '\u0d7a') // legacy ണ്‍ -> ൺ
-    .replace(/\u0d32\u0d4d\u200d/g, '\u0d7d') // legacy ല്‍ -> ൽ
-    .replace(/\u0d33\u0d4d\u200d/g, '\u0d7e') // legacy ള്‍ -> ൾ
-    .replace(/[\u200c\u200d]/g, '');
-}
-
-/** Normalizes text for strict whole-utterance ALIASES comparison. */
-export function normalizeAliasKey(text: string): string {
-  return normalizeWakeText(text)
-    .toLowerCase()
-    .replace(/[^a-z0-9'\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** Returns the matched alias/token label (e.g. "our gun" or "Ultron"), or null if no match. */
+/** Returns the matched alias/token label (e.g. "our group" or "Ultron"), or null if no match. */
 export function matchWakeAlias(text: string): string | null {
   const normalized = normalizeWakeText(text);
   const aliasKey = normalizeAliasKey(normalized);
-  if (aliasKey && ALIAS_SET.has(aliasKey)) return aliasKey;
+  const exact = aliasKey ? ALIAS_MAP.get(aliasKey) : undefined;
+  if (exact) return exact;
   const match = WAKE_TOKEN_RE.exec(normalized);
   if (match) return match[0].trim().replace(/[,.!?;:…—–।-]+$/g, '');
   return null;
@@ -121,7 +124,7 @@ export function matchWakeAlias(text: string): string | null {
 export function stripWakeWord(text: string): string | null {
   const normalized = normalizeWakeText(text);
   const aliasKey = normalizeAliasKey(normalized);
-  if (aliasKey && ALIAS_SET.has(aliasKey)) return '';
+  if (aliasKey && ALIAS_MAP.has(aliasKey)) return '';
   const match = WAKE_TOKEN_RE.exec(normalized);
   if (!match) return null;
   const rest = (normalized.slice(0, match.index) + normalized.slice(match.index + match[0].length))

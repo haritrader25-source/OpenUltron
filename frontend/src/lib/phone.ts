@@ -199,6 +199,10 @@ export type WakeStatus = {
   langMode: string;
   screenAtWake: string;
   lastWakeAlias: string;
+  lastCompare: string;
+  wakeCount: number;
+  aliasCount: number;
+  ourGroupLoaded: boolean;
   ignoringBatteryOpt: boolean;
   permissionGranted: boolean;
   notificationPermissionGranted: boolean;
