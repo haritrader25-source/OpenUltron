@@ -564,7 +564,7 @@ export function UltronPage() {
   const [wakeStatus, setWakeStatus] = useState<WakeStatus | null>(null);
   const listenRetryTimerRef = useRef<number | null>(null);
   const emptyListenCountRef = useRef(0);
-  const resumeRef = useRef<() => void>(() => {});
+  const resumeRef = useRef<(langOverride?: string) => void>(() => {});
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const pcmRef = useRef<Ring | null>(null); // the last 20 s of mic audio, for the voice check
   const outAnalyserRef = useRef<AnalyserNode | null>(null);
@@ -879,7 +879,7 @@ export function UltronPage() {
   startRecognitionRef.current = startRecognition;
 
   /** Back to listening if the mic is live, else standby. */
-  const resume = useCallback(() => {
+  const resume = useCallback((langOverride?: string) => {
     if (onPhone()) {
       // Android: the phone's recognizer, one sentence at a time, while the mic is on.
       if (!phoneEarsRef.current) return go('idle');
@@ -887,26 +887,18 @@ export function UltronPage() {
         window.clearTimeout(listenRetryTimerRef.current);
         listenRetryTimerRef.current = null;
       }
+      const listenLang = langOverride || settingsRef.current.lang;
       go('listening');
-      void listenOnce(settingsRef.current.lang).then(
+      void listenOnce(listenLang).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
           if (!said) {
             emptyListenCountRef.current += 1;
             console.warn('[ultron] empty listen result', emptyListenCountRef.current);
-            if (emptyListenCountRef.current >= 4) {
-              emptyListenCountRef.current = 0;
-              phoneEarsRef.current = false;
-              wakeTurnRef.current = false;
-              go('idle');
-              if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
-              setLog((l) => [...l, { role: 'system', text: 'Microphone paused after repeated empty results. Tap the core to try again.' }]);
-              return;
-            }
             listenRetryTimerRef.current = window.setTimeout(() => {
               listenRetryTimerRef.current = null;
-              if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current();
-            }, 1000);
+              if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current(listenLang);
+            }, 200);
             return;
           }
           emptyListenCountRef.current = 0;
@@ -914,7 +906,7 @@ export function UltronPage() {
           void checkNoAudio().then((v) => {
             if (v.owner) return heardRef.current(said);
             setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]);
-            resumeRef.current();
+            resumeRef.current(listenLang);
           });
         },
         (e) => {
@@ -1677,7 +1669,7 @@ export function UltronPage() {
             } else {
               emptyListenCountRef.current = 0;
               phoneEarsRef.current = true;
-              resumeRef.current();
+              resumeRef.current('ml-IN');
             }
           }
         })
