@@ -186,6 +186,7 @@ export type WakeStatus = {
   debugState: string;
   rmsDb: number;
   rmsCount: number;
+  entryCount: number;
   startCalledCount: number;
   onMainThread: boolean;
   readyFired: boolean;
@@ -203,23 +204,23 @@ export type WakeStatus = {
 };
 
 export async function startWakeWord(lang: string): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|startWake', { lang });
+  return invoke<WakeStatus>('plugin:ultronvoice|start_wake', { lang });
 }
 
 export async function stopWakeWord(): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|stopWake');
+  return invoke<WakeStatus>('plugin:ultronvoice|stop_wake');
 }
 
 export async function pauseWakeWord(): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|pauseWake');
+  return invoke<WakeStatus>('plugin:ultronvoice|pause_wake');
 }
 
 export async function resumeWakeWord(): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|resumeWake');
+  return invoke<WakeStatus>('plugin:ultronvoice|resume_wake');
 }
 
 export async function getWakeStatus(): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|wakeStatus');
+  return invoke<WakeStatus>('plugin:ultronvoice|wake_status');
 }
 
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */

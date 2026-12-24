@@ -289,6 +289,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("debugState", WakeWordService.debugState)
         put("rmsDb", WakeWordService.rmsDb.toDouble())
         put("rmsCount", WakeWordService.rmsCount)
+        put("entryCount", WakeWordService.entryCount)
         put("startCalledCount", WakeWordService.startCalledCount)
         put("onMainThread", WakeWordService.onMainThread)
         put("readyFired", WakeWordService.readyFired)
@@ -590,7 +591,18 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun startWake(invoke: Invoke) {
-        val args = invoke.parseArgs(WakeArgs::class.java)
+        WakeWordService.entryCount += 1
+        Log.i(TAG, "startWake ENTERED entry=#${WakeWordService.entryCount}")
+        val args = try {
+            invoke.parseArgs(WakeArgs::class.java)
+        } catch (e: Exception) {
+            val reason = "parseArgs failed: ${e.message ?: e.javaClass.simpleName}"
+            WakeWordService.blockedReason = reason
+            WakeWordService.debugState = "BLOCKED: $reason"
+            Log.e(TAG, "startWake $reason", e)
+            invoke.reject(reason)
+            return
+        }
         WakeWordService.preferredLang = if (args.lang.isBlank() || args.lang == "auto") COMMAND_LANG else args.lang
         WakeWordService.enabled = true
         WakeWordService.blockedReason = ""

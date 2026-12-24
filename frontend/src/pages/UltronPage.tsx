@@ -562,6 +562,8 @@ export function UltronPage() {
   const wakeTurnRef = useRef(false); // Android: current command/reply started from WakeWordService
   const lastWakeSeqRef = useRef<number | null>(null);
   const [wakeStatus, setWakeStatus] = useState<WakeStatus | null>(null);
+  const [wakeBridge, setWakeBridge] = useState<string>('');
+  const [wakePollCount, setWakePollCount] = useState<number>(0);
   const listenRetryTimerRef = useRef<number | null>(null);
   const emptyListenCountRef = useRef(0);
   const resumeRef = useRef<(langOverride?: string) => void>(() => {});
@@ -914,7 +916,7 @@ export function UltronPage() {
           phoneEarsRef.current = false;
           wakeTurnRef.current = false;
           go('idle');
-          if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
+          if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
           console.warn('[ultron] listen error:', e);
           setLog((l) => [...l, { role: 'system', text: `Microphone: ${(e as Error)?.message ?? e}` }]);
         },
@@ -1263,11 +1265,11 @@ export function UltronPage() {
       if (onPhone() && wakeTurnRef.current) {
         wakeTurnRef.current = false;
         phoneEarsRef.current = false;
-        if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
+        if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
       } else {
         resume();
         if (onPhone() && !phoneEarsRef.current && settingsRef.current.wakeWord) {
-          void resumeWakeWord().catch(() => undefined);
+          void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
         }
       }
     },
@@ -1521,7 +1523,7 @@ export function UltronPage() {
       wakeTurnRef.current = false;
       if (!phoneEarsRef.current) {
         stopNative();
-        if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
+        if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
       }
       resume();
     } else if (streamRef.current) stopMic();
@@ -1639,10 +1641,18 @@ export function UltronPage() {
       wakeToggleStartedRef.current = false;
       lastWakeSeqRef.current = null;
       setWakeStatus(null);
-      void stopWakeWord().catch(() => undefined);
+      setWakeBridge('');
+      setWakePollCount(0);
+      void stopWakeWord().catch((e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.warn('[ultron] stopWakeWord failed:', msg);
+        setWakeBridge(`Bridge ERR: ${msg}`);
+      });
       return;
     }
     wakeToggleStartedRef.current = true;
+    setWakePollCount(0);
+    setWakeBridge('Bridge: calling start_wake...');
     setWakeStatus((prev) => ({
       enabled: true,
       running: prev?.running ?? false,
@@ -1651,6 +1661,7 @@ export function UltronPage() {
       debugState: 'WAKE started',
       rmsDb: 0,
       rmsCount: 0,
+      entryCount: prev?.entryCount ?? 0,
       startCalledCount: 0,
       onMainThread: true,
       readyFired: false,
@@ -1669,15 +1680,19 @@ export function UltronPage() {
     console.info('[ultron] toggleWakeWord ON -> calling startWakeWord immediately');
     void startWakeWord(settingsRef.current.lang)
       .then((st) => {
+        console.info('[ultron] startWakeWord ok:', st);
+        setWakeBridge('Bridge: ok');
         setWakeStatus(st);
         if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
       })
       .catch((e) => {
-        console.warn('[ultron] toggleWakeWord startWakeWord failed:', e);
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error('[ultron] toggleWakeWord startWakeWord failed:', msg);
+        setWakeBridge(`Bridge ERR: ${msg}`);
       });
   }, [update]);
 
-  // Android: auto-start the continuous foreground wake word service on app open
+  // Android: auto-start the continuous foreground wake word listener on app open
   // (toggle ON by default) and poll its live state, last heard text, and wake triggers.
   useEffect(() => {
     if (!onPhone()) return;
@@ -1685,21 +1700,32 @@ export function UltronPage() {
       wakeToggleStartedRef.current = false;
       lastWakeSeqRef.current = null;
       setWakeStatus(null);
-      void stopWakeWord().catch(() => undefined);
+      setWakeBridge('');
+      setWakePollCount(0);
+      void stopWakeWord().catch((e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.warn('[ultron] stopWakeWord failed:', msg);
+      });
       return;
     }
     let cancelled = false;
     if (wakeToggleStartedRef.current) {
       wakeToggleStartedRef.current = false;
     } else {
+      setWakeBridge('Bridge: calling start_wake...');
       void startWakeWord(settings.lang)
         .then((st) => {
           if (cancelled) return;
+          console.info('[ultron] startWakeWord ok:', st);
+          setWakeBridge('Bridge: ok');
           setWakeStatus(st);
           if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
         })
         .catch((e) => {
-          console.warn('[ultron] startWakeWord failed:', e);
+          if (cancelled) return;
+          const msg = e instanceof Error ? e.message : String(e);
+          console.error('[ultron] startWakeWord failed:', msg);
+          setWakeBridge(`Bridge ERR: ${msg}`);
         });
     }
 
@@ -1707,6 +1733,7 @@ export function UltronPage() {
       void getWakeStatus()
         .then((st) => {
           if (cancelled) return;
+          setWakePollCount((c) => c + 1);
           setWakeStatus(st);
           if (lastWakeSeqRef.current === null) {
             lastWakeSeqRef.current = st.wakeSeq;
@@ -1730,7 +1757,12 @@ export function UltronPage() {
             }
           }
         })
-        .catch(() => undefined);
+        .catch((e) => {
+          if (cancelled) return;
+          const msg = e instanceof Error ? e.message : String(e);
+          console.error('[ultron] getWakeStatus poll failed:', msg);
+          setWakeBridge(`Bridge ERR: ${msg}`);
+        });
     }, 150);
 
     return () => {
@@ -1946,6 +1978,8 @@ export function UltronPage() {
           heard={heardLive}
           wakeEnabled={settings.wakeWord}
           wakeStatus={wakeStatus}
+          wakeBridge={wakeBridge}
+          wakePollCount={wakePollCount}
           callMe={settings.callMe}
           look={look}
           vision={vision}
