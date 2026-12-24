@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowUp, Camera, Crosshair, MessageSquareText, Mic, Orbit, PersonStanding, Settings2, Square, X } from 'lucide-react';
 import { openKeyPage } from '../lib/brain';
 import { allowPilot } from '../lib/pilot';
+import type { WakeStatus } from '../lib/phone';
 
 /**
  * The phone's face: one living core, one line of large text, one glass dock in thumb
@@ -38,6 +39,8 @@ export function PhoneHud(p: {
   local: boolean; // Gemma, on this phone, is answering
   log: Line[];
   heard: string;
+  wakeEnabled: boolean;
+  wakeStatus: WakeStatus | null;
   callMe: string;
   look: 'orb' | 'humanoid';
   waking: boolean; // the humanoid is loading
@@ -59,7 +62,7 @@ export function PhoneHud(p: {
   onDraft: (s: string) => void;
   onAsk: (s: string) => void;
 }) {
-  const { phase, log } = p;
+  const { phase, log, wakeStatus } = p;
   const chatRef = useRef<HTMLDivElement>(null);
   const [talked, setTalked] = useState(false); // since opening: old history isn't a headline
   useEffect(() => {
@@ -79,6 +82,35 @@ export function PhoneHud(p: {
   const busy = phase === 'thinking' || phase === 'speaking';
   const typed = !!p.draft.trim();
   const note = last?.role === 'system' ? last.text : p.waking ? 'The humanoid is loading. It needs the internet for that.' : '';
+
+  const wakeState = !p.wakeEnabled
+    ? 'off'
+    : wakeStatus?.status === 'no_permission'
+      ? 'no_permission'
+      : wakeStatus?.status === 'restarting'
+        ? 'restarting'
+        : wakeStatus?.status === 'listening'
+          ? 'listening'
+          : wakeStatus?.status === 'paused' || busy
+            ? 'paused'
+            : wakeStatus?.status === 'error'
+              ? 'error'
+              : 'starting';
+  const wakeLabel =
+    wakeState === 'listening'
+      ? `Listening... (${wakeStatus?.langMode || 'ml-IN'} · #${wakeStatus?.restartCount ?? 0})`
+      : wakeState === 'restarting'
+        ? `Restarting... (#${wakeStatus?.restartCount ?? 0})`
+        : wakeState === 'paused'
+          ? 'Paused (answering)'
+          : wakeState === 'no_permission'
+            ? 'Mic permission needed'
+            : wakeState === 'error'
+              ? `Listener error${wakeStatus?.lastError ? `: ${wakeStatus.lastError}` : ''}`
+              : wakeState === 'off'
+                ? 'Wake word off'
+                : 'Starting listener...';
+  const lastHeardText = wakeStatus?.lastHeard || p.heard || '';
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -108,6 +140,14 @@ export function PhoneHud(p: {
           <Settings2 size={22} />
         </button>
       </header>
+
+      <div className="ph-wake" role="status" aria-live="polite">
+        <div className="ph-wake-row">
+          <span className={`ph-wake-dot ph-dot-${wakeState}`} aria-hidden />
+          <span className="ph-wake-text">{wakeLabel}</span>
+        </div>
+        {lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
+      </div>
 
       <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? 'Start talking' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
         <svg viewBox="0 0 400 400" aria-hidden>
@@ -238,6 +278,19 @@ const CSS = `
 .ph-id span.on::before{border-color:#4be08a;background:#4be08a}
 .ph-ico{flex:none;display:grid;place-items:center;width:48px;height:48px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);transition:background .2s,opacity .12s}
 .ph-ico.on{background:var(--text);color:#1a0505}
+.ph-wake{flex:none;margin:2px 16px 0;padding:8px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(16px)}
+.ph-wake-row{display:flex;align-items:center;gap:8px;min-width:0}
+.ph-wake-dot{flex:none;width:9px;height:9px;border-radius:50%;background:#8f7a76}
+.ph-dot-listening{background:#4be08a;box-shadow:0 0 10px rgba(75,224,138,.75);animation:ph-pulse 1.4s ease-in-out infinite}
+.ph-dot-restarting{background:#ffb84d;box-shadow:0 0 10px rgba(255,184,77,.8)}
+.ph-dot-paused{background:#ffb84d}
+.ph-dot-starting{background:#7db8ff}
+.ph-dot-no_permission,.ph-dot-error{background:#ff5a5a}
+.ph-dot-off{background:#6f5f5c}
+@keyframes ph-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+.ph-wake-text{font-size:13px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-wake-heard{margin:4px 0 0;font-size:12px;line-height:1.35;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ph-seeing .ph-wake{margin-bottom:8px}
 .ph-core{align-self:center;flex:0 1 auto;display:block;width:min(100vw,50dvh);aspect-ratio:1;min-height:0;margin:auto 0 0;padding:0;border:0;background:none;border-radius:50%}
 .ph-core .jv-canvas{position:absolute;inset:0;width:100%;height:100%}
 /* no taps: as it turns, the ring's square corners reach over the top buttons */

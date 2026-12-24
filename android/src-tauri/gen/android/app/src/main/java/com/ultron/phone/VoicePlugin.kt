@@ -3,9 +3,12 @@ package com.ultron.phone
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -39,6 +42,11 @@ class ListenArgs {
 }
 
 @InvokeArg
+class WakeArgs {
+    var lang: String = "ml-IN"
+}
+
+@InvokeArg
 class SpeakArgs {
     var text: String = ""
     var lang: String = "en-US"
@@ -59,7 +67,10 @@ class QrArgs {
  * Nothing here talks to the network itself; Android's recognizer may.
  */
 @TauriPlugin(
-    permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone")]
+    permissions = [
+        Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")
+    ]
 )
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
@@ -206,6 +217,83 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasNotificationsPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun buildWakeStatusJson(): JSObject = JSObject().apply {
+        put("enabled", WakeWordService.enabled)
+        put("running", WakeWordService.running)
+        put("paused", WakeWordService.paused)
+        put("status", WakeWordService.status)
+        put("restartCount", WakeWordService.restartCount)
+        put("lastHeard", WakeWordService.lastHeard)
+        put("lastError", WakeWordService.lastError)
+        put("langMode", WakeWordService.langMode)
+        put("permissionGranted", hasRecordAudioPermission())
+        put("notificationPermissionGranted", hasNotificationsPermission())
+        put("wakeSeq", WakeWordService.wakeSeq)
+        put("wakeText", WakeWordService.wakeText)
+    }
+
+    @Command
+    fun startWake(invoke: Invoke) {
+        val args = invoke.parseArgs(WakeArgs::class.java)
+        WakeWordService.preferredLang = if (args.lang.isBlank() || args.lang == "auto") "ml-IN" else args.lang
+        WakeWordService.enabled = true
+
+        val missing = mutableListOf<String>()
+        if (!hasRecordAudioPermission()) missing.add("microphone")
+        if (!hasNotificationsPermission()) missing.add("notifications")
+        if (missing.isNotEmpty()) {
+            Log.i(TAG, "Requesting permissions for wake word service: $missing")
+            requestPermissionForAliases(missing.toTypedArray(), invoke, "wakePermissionsAnswered")
+            return
+        }
+        WakeWordService.start(activity, WakeWordService.preferredLang)
+        invoke.resolve(buildWakeStatusJson())
+    }
+
+    @PermissionCallback
+    private fun wakePermissionsAnswered(invoke: Invoke) {
+        if (hasRecordAudioPermission()) {
+            WakeWordService.start(activity, WakeWordService.preferredLang)
+        } else {
+            Log.w(TAG, "RECORD_AUDIO denied; WakeWordService cannot start")
+            WakeWordService.status = "no_permission"
+            WakeWordService.lastError = "RECORD_AUDIO permission denied"
+        }
+        invoke.resolve(buildWakeStatusJson())
+    }
+
+    @Command
+    fun stopWake(invoke: Invoke) {
+        WakeWordService.stop(activity)
+        invoke.resolve(buildWakeStatusJson())
+    }
+
+    @Command
+    fun pauseWake(invoke: Invoke) {
+        WakeWordService.pause()
+        invoke.resolve(buildWakeStatusJson())
+    }
+
+    @Command
+    fun resumeWake(invoke: Invoke) {
+        if (WakeWordService.enabled && speaking.isEmpty() && pending == null) {
+            WakeWordService.resume(activity)
+        }
+        invoke.resolve(buildWakeStatusJson())
+    }
+
+    @Command
+    fun wakeStatus(invoke: Invoke) {
+        invoke.resolve(buildWakeStatusJson())
+    }
+
     @Command
     fun listen(invoke: Invoke) {
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
@@ -237,6 +325,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve(out)
                 return@runOnUiThread
             }
+            // Release mic from the background wake word service before starting command listening.
+            WakeWordService.pause()
             if (pending != null || retryRunnable != null) {
                 cancelRecognizerInternal(resolvePendingAsEmpty = true)
             }
@@ -446,7 +536,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         activity.runOnUiThread {
-            // Strictly cancel any active recognizer or queued retry before speaking.
+            // Strictly pause wake service and cancel any active recognizer or queued retry before speaking.
+            WakeWordService.pause()
             cancelRecognizerInternal(resolvePendingAsEmpty = true)
 
             val requested = if (args.lang == "auto" || args.lang.isBlank()) null else Locale.forLanguageTag(args.lang)

@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
+import { cameraCommand, checkLink, fetchHistory, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, resumeWakeWord, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -98,7 +98,7 @@ const DEFAULTS: Settings = {
   callMe: 'sir',
   creator: '',
   autoListen: false,
-  wakeWord: false,
+  wakeWord: true,
   sensitivity: 3,
   pauseMs: 1600,
   bargeIn: true,
@@ -138,6 +138,8 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
+    // Enable wake word auto-start by default once on existing installs too.
+    if (saved.wakeWordDefault !== 1) Object.assign(saved, { wakeWordDefault: 1, wakeWord: true });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
@@ -557,6 +559,9 @@ export function UltronPage() {
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const phoneEarsRef = useRef(false); // Android: mic on (the phone's own recognizer)
+  const wakeTurnRef = useRef(false); // Android: current command/reply started from WakeWordService
+  const lastWakeSeqRef = useRef<number | null>(null);
+  const [wakeStatus, setWakeStatus] = useState<WakeStatus | null>(null);
   const listenRetryTimerRef = useRef<number | null>(null);
   const emptyListenCountRef = useRef(0);
   const resumeRef = useRef<() => void>(() => {});
@@ -892,7 +897,9 @@ export function UltronPage() {
             if (emptyListenCountRef.current >= 4) {
               emptyListenCountRef.current = 0;
               phoneEarsRef.current = false;
+              wakeTurnRef.current = false;
               go('idle');
+              if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
               setLog((l) => [...l, { role: 'system', text: 'Microphone paused after repeated empty results. Tap the core to try again.' }]);
               return;
             }
@@ -913,7 +920,9 @@ export function UltronPage() {
         (e) => {
           emptyListenCountRef.current = 0;
           phoneEarsRef.current = false;
+          wakeTurnRef.current = false;
           go('idle');
+          if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
           console.warn('[ultron] listen error:', e);
           setLog((l) => [...l, { role: 'system', text: `Microphone: ${(e as Error)?.message ?? e}` }]);
         },
@@ -1259,7 +1268,16 @@ export function UltronPage() {
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
       go('idle');
-      resume();
+      if (onPhone() && wakeTurnRef.current) {
+        wakeTurnRef.current = false;
+        phoneEarsRef.current = false;
+        if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
+      } else {
+        resume();
+        if (onPhone() && !phoneEarsRef.current && settingsRef.current.wakeWord) {
+          void resumeWakeWord().catch(() => undefined);
+        }
+      }
     },
     [go, orbBeat, playBrowser, playKokoro, resume, say],
   );
@@ -1502,7 +1520,11 @@ export function UltronPage() {
       resume();
     } else if (onPhone()) {
       phoneEarsRef.current = !phoneEarsRef.current;
-      if (!phoneEarsRef.current) stopNative();
+      wakeTurnRef.current = false;
+      if (!phoneEarsRef.current) {
+        stopNative();
+        if (settingsRef.current.wakeWord) void resumeWakeWord().catch(() => undefined);
+      }
       resume();
     } else if (streamRef.current) stopMic();
     else void startMic();
@@ -1610,6 +1632,63 @@ export function UltronPage() {
       void startMic();
     }
   }, [settings.autoListen, tour, startMic]);
+
+  // Android: auto-start the continuous foreground wake word service on app open
+  // (toggle ON by default) and poll its live state, last heard text, and wake triggers.
+  useEffect(() => {
+    if (!onPhone()) return;
+    if (!settings.wakeWord) {
+      lastWakeSeqRef.current = null;
+      setWakeStatus(null);
+      void stopWakeWord().catch(() => undefined);
+      return;
+    }
+    let cancelled = false;
+    void startWakeWord(settings.lang)
+      .then((st) => {
+        if (cancelled) return;
+        setWakeStatus(st);
+        if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
+      })
+      .catch((e) => {
+        console.warn('[ultron] startWakeWord failed:', e);
+      });
+
+    const id = window.setInterval(() => {
+      void getWakeStatus()
+        .then((st) => {
+          if (cancelled) return;
+          setWakeStatus(st);
+          if (lastWakeSeqRef.current === null) {
+            lastWakeSeqRef.current = st.wakeSeq;
+            return;
+          }
+          if (st.wakeSeq > lastWakeSeqRef.current) {
+            lastWakeSeqRef.current = st.wakeSeq;
+            const raw = st.wakeText || '';
+            const stripped = stripWakeWord(raw);
+            console.info('[ultron] native wake trigger:', { wakeSeq: st.wakeSeq, raw, stripped });
+            awakeRef.current = Date.now() + FOLLOW_UP_MS;
+            setAwakeUntil(awakeRef.current);
+            orbBeat('wakeAt');
+            wakeTurnRef.current = true;
+            if (stripped) {
+              void respond(stripped, true);
+            } else {
+              emptyListenCountRef.current = 0;
+              phoneEarsRef.current = true;
+              resumeRef.current();
+            }
+          }
+        })
+        .catch(() => undefined);
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [settings.wakeWord, settings.lang, orbBeat, respond]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
@@ -1816,6 +1895,8 @@ export function UltronPage() {
           local={local}
           log={log}
           heard={heardLive}
+          wakeEnabled={settings.wakeWord}
+          wakeStatus={wakeStatus}
           callMe={settings.callMe}
           look={look}
           vision={vision}

@@ -178,6 +178,41 @@ export function stopNative(): void {
   void invoke('plugin:ultronvoice|stop').catch(() => undefined);
 }
 
+export type WakeStatus = {
+  enabled: boolean;
+  running: boolean;
+  paused: boolean;
+  status: string;
+  restartCount: number;
+  lastHeard: string;
+  lastError: string;
+  langMode: string;
+  permissionGranted: boolean;
+  notificationPermissionGranted: boolean;
+  wakeSeq: number;
+  wakeText: string;
+};
+
+export async function startWakeWord(lang: string): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|startWake', { lang });
+}
+
+export async function stopWakeWord(): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|stopWake');
+}
+
+export async function pauseWakeWord(): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|pauseWake');
+}
+
+export async function resumeWakeWord(): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|resumeWake');
+}
+
+export async function getWakeStatus(): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|wakeStatus');
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);
