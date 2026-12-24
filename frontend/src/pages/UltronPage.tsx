@@ -218,6 +218,18 @@ function isMalayalamReply(text: string): boolean {
   return /[\u0d00-\u0d7f]/.test(text) || MANGLISH_WORDS_RE.test(text);
 }
 
+// Ordered longest-first so e.g. അൾട്രോൺ/ultrons match before അൾട്രോ/ultra.
+// Explicit Unicode separators are used instead of \b because \b only works for ASCII word chars.
+const WAKE_WORD_RE =
+  /^[\s,.!?;:…—–-]*(?:ultrons|ultra\s+on|ultron|ultran|alltron|all\s+tron|ul\s+tron|altron|ultra|അൾട്രോൺ|അൾട്രോണ്|അൽട്രോൺ|അൾട്രാ|അൾട്രോ)(?:$|[\s,.!?;:…—–।-]+)/iu;
+
+/** Strips a leading English/Malayalam wake word and returns the remaining command ("" if wake-only), or null if absent. */
+function stripWakeWord(text: string): string | null {
+  const match = text.match(WAKE_WORD_RE);
+  if (!match) return null;
+  return text.slice(match[0].length).trim();
+}
+
 /** Yields content deltas (and the serving model) from an OpenAI-style SSE stream. */
 async function* streamTokens(url: string, body: object, signal: AbortSignal, headers: HeadersInit = {}) {
   const res = await fetch(url, {
@@ -1321,6 +1333,31 @@ export function UltronPage() {
     return () => clearInterval(id);
   }, [announce, say]);
 
+  const playWakeChime = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = ctxRef.current ?? new AudioCtx();
+      ctxRef.current = ctx;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.09);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.19);
+    } catch {
+      /* chime is best-effort */
+    }
+  }, []);
+
   /** Shared by both ears: filter noise, apply the wake word, then answer. */
   const handleHeard = useCallback(
     async (raw: string) => {
@@ -1343,18 +1380,38 @@ export function UltronPage() {
       // Whisper hallucinates short filler on near-silence; ignore it.
       if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+)$/i.test(said)) return ignore('sounded like noise');
       if (settingsRef.current.wakeWord) {
-        // ponytail: fuzzy list of how speech-to-text tends to mishear "Ultron".
-        const WAKE = /\b(ultron|ultrons|ultran|altron|alltron|all tron|ul tron|ultra on)\b/i;
         // Only the first question needs the wake word; follow-ups within
         // FOLLOW_UP_MS of Ultron finishing a reply are heard directly.
         const awake = Date.now() < awakeRef.current;
-        if (!awake && !WAKE.test(said)) return ignore('no “Ultron” wake word — turn it off in Settings to talk freely');
-        if (!awake) orbBeat('wakeAt');
-        said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || 'Yes?';
+        const stripped = stripWakeWord(said);
+        if (!awake && stripped === null) return ignore('no “Ultron” wake word — turn it off in Settings to talk freely');
+        if (stripped !== null) {
+          if (!awake) orbBeat('wakeAt');
+          if (!stripped) {
+            awakeRef.current = Date.now() + FOLLOW_UP_MS;
+            setAwakeUntil(awakeRef.current);
+            emptyListenCountRef.current = 0;
+            playWakeChime();
+            if (listenRetryTimerRef.current !== null) {
+              window.clearTimeout(listenRetryTimerRef.current);
+              listenRetryTimerRef.current = null;
+            }
+            if (onPhone()) {
+              listenRetryTimerRef.current = window.setTimeout(() => {
+                listenRetryTimerRef.current = null;
+                if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current();
+              }, 220);
+            } else {
+              resume();
+            }
+            return;
+          }
+          said = stripped;
+        }
       }
       await respond(said, true);
     },
-    [interrupt, orbBeat, respond, resume],
+    [interrupt, orbBeat, playWakeChime, respond, resume],
   );
   heardRef.current = (said) => void handleHeard(said);
   bargeRef.current = () => {
