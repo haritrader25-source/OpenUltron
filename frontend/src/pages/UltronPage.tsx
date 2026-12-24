@@ -1682,7 +1682,7 @@ export function UltronPage() {
           }
         })
         .catch(() => undefined);
-    }, 300);
+    }, 150);
 
     return () => {
       cancelled = true;
