@@ -43,6 +43,7 @@ export function PhoneHud(p: {
   wakeStatus: WakeStatus | null;
   wakeBridge?: string;
   wakePollCount?: number;
+  onBatteryOpt?: () => void;
   callMe: string;
   look: 'orb' | 'humanoid';
   waking: boolean; // the humanoid is loading
@@ -110,11 +111,14 @@ export function PhoneHud(p: {
   const pollCount = p.wakePollCount ?? 0;
   const bridgeLine = p.wakeBridge || 'Bridge: waiting...';
   const restartCount = wakeStatus?.restartCount ?? 0;
-  const langMode = wakeStatus?.langMode || 'en-IN';
+  const langMode = wakeStatus?.langMode || 'vosk (offline)';
+  const serviceState = wakeStatus?.running ? 'running' : 'stopped';
+  const screenAtWake = wakeStatus?.screenAtWake || 'n/a';
+  const showBatteryBtn = p.wakeEnabled && wakeStatus != null && wakeStatus.ignoringBatteryOpt === false && !!p.onBatteryOpt;
   const wakeLabel =
     wakeState === 'off'
       ? 'Wake word off'
-      : debugText || (wakeState === 'listening' ? 'Ready' : wakeState === 'paused' ? 'Paused' : wakeState === 'restarting' ? 'Restarting...' : 'WAKE started');
+      : debugText || (wakeState === 'listening' ? 'Vosk listening' : wakeState === 'paused' ? 'Paused' : wakeState === 'restarting' ? 'Restarting...' : 'Starting Vosk...');
   const livePartial = wakeStatus?.partialText || '';
   const lastHeardText = wakeStatus?.lastHeard || p.heard || '';
   const lastErrorText = wakeStatus?.lastError || '';
@@ -156,12 +160,34 @@ export function PhoneHud(p: {
         {p.wakeEnabled && (
           <>
             <p className="ph-wake-heard">
-              entry:#{entryCount} · start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · poll:#{pollCount} · #{restartCount} · {langMode}
+              service:{serviceState} · screen:{screenAtWake} · {langMode}
+            </p>
+            <p className="ph-wake-heard">
+              entry:#{entryCount} · start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · poll:#{pollCount} · #{restartCount}
             </p>
             <p className="ph-wake-heard">
               RMS: {rmsText} ({rmsCount}) · Blocked: {blockedReason || 'none'}
             </p>
             <p className="ph-wake-heard">{bridgeLine}</p>
+            {showBatteryBtn && (
+              <button
+                type="button"
+                onClick={p.onBatteryOpt}
+                style={{
+                  marginTop: 6,
+                  padding: '5px 10px',
+                  fontSize: 11,
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,180,80,.45)',
+                  background: 'rgba(255,160,50,.14)',
+                  color: '#ffd699',
+                  pointerEvents: 'auto',
+                  cursor: 'pointer',
+                }}
+              >
+                Disable battery optimization
+              </button>
+            )}
           </>
         )}
         {livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}

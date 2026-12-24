@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Vision: asked for the first time you open the camera. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -56,10 +58,11 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/pilot" />
         </service>
 
-        <!-- Continuous wake word listener with persistent "Ultron listening" notification. -->
+        <!-- Continuous Vosk wake word listener with persistent "Ultron listening" notification. -->
         <service
             android:name=".WakeWordService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
         <!-- Gemma on the phone's graphics chip, where there is one. -->

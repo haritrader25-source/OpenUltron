@@ -197,14 +197,16 @@ export type WakeStatus = {
   lastHeard: string;
   lastError: string;
   langMode: string;
+  screenAtWake: string;
+  ignoringBatteryOpt: boolean;
   permissionGranted: boolean;
   notificationPermissionGranted: boolean;
   wakeSeq: number;
   wakeText: string;
 };
 
-export async function startWakeWord(lang: string): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|start_wake', { lang });
+export async function startWakeWord(lang: string, requestPermissions = false): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|start_wake', { lang, requestPermissions });
 }
 
 export async function stopWakeWord(): Promise<WakeStatus> {
@@ -221,6 +223,14 @@ export async function resumeWakeWord(): Promise<WakeStatus> {
 
 export async function getWakeStatus(): Promise<WakeStatus> {
   return invoke<WakeStatus>('plugin:ultronvoice|wake_status');
+}
+
+export async function getBatteryStatus(): Promise<{ ignoring: boolean }> {
+  return invoke<{ ignoring: boolean }>('plugin:ultronvoice|battery_status');
+}
+
+export async function requestIgnoreBatteryOptimization(): Promise<{ ignoring: boolean }> {
+  return invoke<{ ignoring: boolean }>('plugin:ultronvoice|request_battery_optimization');
 }
 
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */

@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, resumeWakeWord, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestIgnoreBatteryOptimization, resumeWakeWord, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -98,7 +98,7 @@ const DEFAULTS: Settings = {
   callMe: 'sir',
   creator: '',
   autoListen: false,
-  wakeWord: true,
+  wakeWord: false,
   sensitivity: 3,
   pauseMs: 1600,
   bargeIn: true,
@@ -138,8 +138,6 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
-    // Enable wake word auto-start by default once on existing installs too.
-    if (saved.wakeWordDefault !== 1) Object.assign(saved, { wakeWordDefault: 1, wakeWord: true });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
@@ -564,6 +562,7 @@ export function UltronPage() {
   const [wakeStatus, setWakeStatus] = useState<WakeStatus | null>(null);
   const [wakeBridge, setWakeBridge] = useState<string>('');
   const [wakePollCount, setWakePollCount] = useState<number>(0);
+  const [ignoringBatteryOpt, setIgnoringBatteryOpt] = useState<boolean>(true);
   const listenRetryTimerRef = useRef<number | null>(null);
   const emptyListenCountRef = useRef(0);
   const resumeRef = useRef<(langOverride?: string) => void>(() => {});
@@ -1633,6 +1632,24 @@ export function UltronPage() {
     }
   }, [settings.autoListen, tour, startMic]);
 
+  const openBatteryOpt = useCallback(() => {
+    if (!onPhone()) return;
+    void requestIgnoreBatteryOptimization()
+      .then((res) => setIgnoringBatteryOpt(!!res?.ignoring))
+      .catch((e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.warn('[ultron] requestIgnoreBatteryOptimization failed:', msg);
+        setWakeBridge(`Bridge ERR: ${msg}`);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!onPhone()) return;
+    void getBatteryStatus()
+      .then((res) => setIgnoringBatteryOpt(!!res?.ignoring))
+      .catch(() => undefined);
+  }, []);
+
   const wakeToggleStartedRef = useRef(false);
   const toggleWakeWord = useCallback((next: boolean) => {
     update({ wakeWord: next });
@@ -1658,31 +1675,34 @@ export function UltronPage() {
       running: prev?.running ?? false,
       paused: false,
       status: 'starting',
-      debugState: 'WAKE started',
+      debugState: 'Starting Vosk...',
       rmsDb: 0,
       rmsCount: 0,
       entryCount: prev?.entryCount ?? 0,
-      startCalledCount: 0,
+      startCalledCount: prev?.startCalledCount ?? 0,
       onMainThread: true,
-      readyFired: false,
-      speechFired: false,
+      readyFired: prev?.readyFired ?? false,
+      speechFired: prev?.speechFired ?? false,
       blockedReason: '',
       partialText: '',
       restartCount: prev?.restartCount ?? 0,
       lastHeard: prev?.lastHeard ?? '',
       lastError: '',
-      langMode: 'en-IN',
+      langMode: 'vosk (offline)',
+      screenAtWake: prev?.screenAtWake ?? 'n/a',
+      ignoringBatteryOpt: prev?.ignoringBatteryOpt ?? ignoringBatteryOpt,
       permissionGranted: prev?.permissionGranted ?? true,
       notificationPermissionGranted: prev?.notificationPermissionGranted ?? true,
       wakeSeq: prev?.wakeSeq ?? 0,
       wakeText: prev?.wakeText ?? '',
     }));
-    console.info('[ultron] toggleWakeWord ON -> calling startWakeWord immediately');
-    void startWakeWord(settingsRef.current.lang)
+    console.info('[ultron] toggleWakeWord ON -> calling startWakeWord(requestPermissions=true)');
+    void startWakeWord(settingsRef.current.lang, true)
       .then((st) => {
         console.info('[ultron] startWakeWord ok:', st);
         setWakeBridge('Bridge: ok');
         setWakeStatus(st);
+        setIgnoringBatteryOpt(!!st.ignoringBatteryOpt);
         if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
       })
       .catch((e) => {
@@ -1690,10 +1710,10 @@ export function UltronPage() {
         console.error('[ultron] toggleWakeWord startWakeWord failed:', msg);
         setWakeBridge(`Bridge ERR: ${msg}`);
       });
-  }, [update]);
+  }, [update, ignoringBatteryOpt]);
 
-  // Android: auto-start the continuous foreground wake word listener on app open
-  // (toggle ON by default) and poll its live state, last heard text, and wake triggers.
+  // Android: if wake word was already enabled, resume the Vosk foreground service WITHOUT
+  // prompting for permissions at app start (permissions are only requested at toggle ON).
   useEffect(() => {
     if (!onPhone()) return;
     if (!settings.wakeWord) {
@@ -1713,12 +1733,13 @@ export function UltronPage() {
       wakeToggleStartedRef.current = false;
     } else {
       setWakeBridge('Bridge: calling start_wake...');
-      void startWakeWord(settings.lang)
+      void startWakeWord(settings.lang, false)
         .then((st) => {
           if (cancelled) return;
           console.info('[ultron] startWakeWord ok:', st);
           setWakeBridge('Bridge: ok');
           setWakeStatus(st);
+          setIgnoringBatteryOpt(!!st.ignoringBatteryOpt);
           if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
         })
         .catch((e) => {
@@ -1735,6 +1756,7 @@ export function UltronPage() {
           if (cancelled) return;
           setWakePollCount((c) => c + 1);
           setWakeStatus(st);
+          setIgnoringBatteryOpt(!!st.ignoringBatteryOpt);
           if (lastWakeSeqRef.current === null) {
             lastWakeSeqRef.current = st.wakeSeq;
             return;
@@ -1763,7 +1785,7 @@ export function UltronPage() {
           console.error('[ultron] getWakeStatus poll failed:', msg);
           setWakeBridge(`Bridge ERR: ${msg}`);
         });
-    }, 150);
+    }, 250);
 
     return () => {
       cancelled = true;
@@ -1980,6 +2002,7 @@ export function UltronPage() {
           wakeStatus={wakeStatus}
           wakeBridge={wakeBridge}
           wakePollCount={wakePollCount}
+          onBatteryOpt={openBatteryOpt}
           callMe={settings.callMe}
           look={look}
           vision={vision}
@@ -2603,6 +2626,11 @@ export function UltronPage() {
               <input type="checkbox" checked={settings.wakeWord} onChange={(e) => toggleWakeWord(e.target.checked)} />
               Say “Ultron” to start (follow-ups within 30 s don’t need it)
             </label>
+            {onPhone() && !ignoringBatteryOpt && (
+              <button type="button" className="jv-reset" onClick={openBatteryOpt}>
+                Allow background wake (disable battery optimization)
+              </button>
+            )}
 
             {!onPhone() && (<>
             <fieldset>

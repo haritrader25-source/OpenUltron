@@ -20,6 +20,8 @@ fn main() {
                     "pause_wake",
                     "resume_wake",
                     "wake_status",
+                    "battery_status",
+                    "request_battery_optimization",
                 ]),
             )
             .plugin(
