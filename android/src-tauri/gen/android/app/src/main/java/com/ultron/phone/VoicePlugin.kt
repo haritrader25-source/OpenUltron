@@ -64,17 +64,104 @@ class QrArgs {
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
         private const val TAG = "VoicePlugin"
+        private const val MAX_CONSECUTIVE_ERRORS = 4
+        private const val MAX_DISCONNECTS = 3
+        private const val RETRY_BACKOFF_MS = 1_000L
         private val MALAYALAM_SCRIPT = Regex("[\\u0D00-\\u0D7F]")
+        private val MANGLISH_WORDS = Regex(
+            "\\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu)\\b",
+            RegexOption.IGNORE_CASE
+        )
         private val MALAYALAM_LOCALE = Locale("ml", "IN")
     }
 
+    private enum class VoiceState { IDLE, LISTENING, THINKING, SPEAKING }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var retryRunnable: Runnable? = null
     private var pending: Invoke? = null // the listen call still waiting for a sentence
     private var disconnects = 0 // error 11s in a row, without a sentence in between
+    private var consecutiveErrors = 0 // consecutive recognizer errors/empty results without speech
     private var tts: TextToSpeech? = null
+    @Volatile private var state = VoiceState.IDLE
     @Volatile private var ttsReady = false
     @Volatile private var englishLocale: Locale = Locale.US
     private val speaking = ConcurrentHashMap<String, Invoke>()
+
+    private fun setState(next: VoiceState) {
+        val prev = state
+        if (prev != next) {
+            state = next
+            Log.i(TAG, "state $prev -> $next")
+        }
+    }
+
+    private fun isMalayalamText(text: String): Boolean =
+        MALAYALAM_SCRIPT.containsMatchIn(text) || MANGLISH_WORDS.containsMatchIn(text)
+
+    private fun recognizerErrorName(code: Int): String = when (code) {
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ERROR_NETWORK_TIMEOUT"
+        SpeechRecognizer.ERROR_NETWORK -> "ERROR_NETWORK"
+        SpeechRecognizer.ERROR_AUDIO -> "ERROR_AUDIO"
+        SpeechRecognizer.ERROR_SERVER -> "ERROR_SERVER"
+        SpeechRecognizer.ERROR_CLIENT -> "ERROR_CLIENT"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "ERROR_SPEECH_TIMEOUT"
+        SpeechRecognizer.ERROR_NO_MATCH -> "ERROR_NO_MATCH"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ERROR_RECOGNIZER_BUSY"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "ERROR_INSUFFICIENT_PERMISSIONS"
+        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "ERROR_TOO_MANY_REQUESTS"
+        SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "ERROR_SERVER_DISCONNECTED"
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "ERROR_LANGUAGE_NOT_SUPPORTED"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "ERROR_LANGUAGE_UNAVAILABLE"
+        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT -> "ERROR_CANNOT_CHECK_SUPPORT"
+        else -> "ERROR_UNKNOWN"
+    }
+
+    private fun ttsLangResultName(code: Int): String = when (code) {
+        TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE -> "LANG_COUNTRY_VAR_AVAILABLE"
+        TextToSpeech.LANG_COUNTRY_AVAILABLE -> "LANG_COUNTRY_AVAILABLE"
+        TextToSpeech.LANG_AVAILABLE -> "LANG_AVAILABLE"
+        TextToSpeech.LANG_MISSING_DATA -> "LANG_MISSING_DATA"
+        TextToSpeech.LANG_NOT_SUPPORTED -> "LANG_NOT_SUPPORTED"
+        else -> "CODE_$code"
+    }
+
+    private fun clearPendingRetry() {
+        retryRunnable?.let { mainHandler.removeCallbacks(it) }
+        retryRunnable = null
+    }
+
+    /** Must run on the main thread. Stops any active recognizer or queued retry. */
+    private fun cancelRecognizerInternal(resolvePendingAsEmpty: Boolean) {
+        clearPendingRetry()
+        recognizer?.cancel()
+        val prev = pending
+        if (prev != null) {
+            pending = null
+            if (resolvePendingAsEmpty) {
+                val out = JSObject()
+                out.put("text", "")
+                prev.resolve(out)
+            }
+        }
+    }
+
+    private fun scheduleRetry(invoke: Invoke, lang: String, delayMs: Long) {
+        clearPendingRetry()
+        val safeDelay = delayMs.coerceAtLeast(RETRY_BACKOFF_MS)
+        Log.i(TAG, "Scheduling recognizer retry in ${safeDelay}ms (lang=$lang)")
+        val runnable = Runnable {
+            retryRunnable = null
+            if (pending === invoke && state == VoiceState.LISTENING && speaking.isEmpty()) {
+                begin(invoke, lang)
+            } else {
+                Log.i(TAG, "Skipping scheduled retry (pendingMatch=${pending === invoke}, state=$state, speaking=${speaking.size})")
+            }
+        }
+        retryRunnable = runnable
+        mainHandler.postDelayed(runnable, safeDelay)
+    }
 
     override fun load(webView: WebView) {
         tts = TextToSpeech(activity) { status ->
@@ -84,24 +171,36 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 Log.e(TAG, "TextToSpeech init failed with status=$status")
             } else {
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String) {}
-                    override fun onDone(id: String) { speaking.remove(id)?.resolve() }
+                    override fun onStart(id: String) {
+                        Log.i(TAG, "TTS onStart id=$id")
+                    }
+                    override fun onDone(id: String) {
+                        Log.i(TAG, "TTS onDone id=$id")
+                        speaking.remove(id)?.resolve()
+                        if (speaking.isEmpty() && state == VoiceState.SPEAKING) setState(VoiceState.IDLE)
+                    }
                     @Deprecated("Deprecated in Java")
                     override fun onError(id: String) {
-                        Log.e(TAG, "TTS utterance error id=$id")
+                        Log.e(TAG, "TTS onError id=$id")
                         speaking.remove(id)?.resolve()
+                        if (speaking.isEmpty() && state == VoiceState.SPEAKING) setState(VoiceState.IDLE)
                     }
                     override fun onError(id: String?, errorCode: Int) {
-                        Log.e(TAG, "TTS utterance error id=$id errorCode=$errorCode")
+                        Log.e(TAG, "TTS onError id=$id errorCode=$errorCode")
                         if (id != null) speaking.remove(id)?.resolve()
+                        if (speaking.isEmpty() && state == VoiceState.SPEAKING) setState(VoiceState.IDLE)
                     }
-                    override fun onStop(id: String, interrupted: Boolean) { speaking.remove(id)?.resolve() }
+                    override fun onStop(id: String, interrupted: Boolean) {
+                        Log.i(TAG, "TTS onStop id=$id interrupted=$interrupted")
+                        speaking.remove(id)?.resolve()
+                        if (speaking.isEmpty() && state == VoiceState.SPEAKING) setState(VoiceState.IDLE)
+                    }
                 })
                 val mlAvailability = t.isLanguageAvailable(MALAYALAM_LOCALE)
                 val mlVoice = findMalayalamVoice(t)
                 Log.i(
                     TAG,
-                    "TTS ready engine=${t.defaultEngine} mlAvailability=$mlAvailability mlVoice=${mlVoice?.name}"
+                    "TTS ready engine=${t.defaultEngine} mlAvailability=${ttsLangResultName(mlAvailability)} ($mlAvailability) mlVoice=${mlVoice?.name}"
                 )
             }
         }
@@ -126,68 +225,145 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ListenArgs::class.java)
         activity.runOnUiThread {
             if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+                Log.e(TAG, "SpeechRecognizer is not available on this device")
+                setState(VoiceState.IDLE)
                 invoke.reject("This phone has no speech recognizer")
                 return@runOnUiThread
             }
-            if (pending != null) {
-                recognizer?.cancel()
-                answer(pending, "") // a newer listen replaces it
+            if (state == VoiceState.SPEAKING || speaking.isNotEmpty()) {
+                Log.w(TAG, "Refusing to start listening while speaking (state=$state, speaking=${speaking.size})")
+                val out = JSObject()
+                out.put("text", "")
+                invoke.resolve(out)
+                return@runOnUiThread
             }
+            if (pending != null || retryRunnable != null) {
+                cancelRecognizerInternal(resolvePendingAsEmpty = true)
+            }
+            consecutiveErrors = 0
+            disconnects = 0
             pending = invoke
+            setState(VoiceState.LISTENING)
             begin(invoke, args.lang)
         }
     }
 
-    /** Resolve a waiting listen once with what was heard ("" means listen again). */
-    private fun answer(invoke: Invoke?, text: String) {
+    /** Resolve a waiting listen once with what was heard ("" means stopped or no speech). */
+    private fun answer(invoke: Invoke?, text: String, nextState: VoiceState = VoiceState.IDLE) {
         if (invoke == null || pending !== invoke) return
+        clearPendingRetry()
         pending = null
         disconnects = 0
+        consecutiveErrors = 0
+        setState(nextState)
         val out = JSObject()
         out.put("text", text)
         invoke.resolve(out)
     }
 
-    private fun fail(invoke: Invoke, error: Int) {
+    private fun fail(invoke: Invoke, error: Int, detail: String? = null) {
         if (pending !== invoke) return
+        clearPendingRetry()
         pending = null
-        invoke.reject(if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) "Your phone's speech service isn't answering. Tap the core to try again." else "Speech recognizer error $error")
+        disconnects = 0
+        consecutiveErrors = 0
+        setState(VoiceState.IDLE)
+        val name = recognizerErrorName(error)
+        val msg = when {
+            detail != null -> detail
+            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
+                "Your phone's speech service isn't answering. Tap the core to try again."
+            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                "Speech recognizer language unavailable ($name / $error). Check voice input language packs."
+            else -> "Speech recognizer error $name ($error)"
+        }
+        Log.e(TAG, "listen failed: $msg")
+        invoke.reject(msg)
     }
 
     // One recognizer, reused. Destroying and re-binding it for every sentence makes some
     // phones' recognition service drop the connection: error 11, ERROR_SERVER_DISCONNECTED.
     private fun begin(invoke: Invoke, lang: String) {
-        if (pending !== invoke) return // stopped or replaced while waiting to retry
+        if (pending !== invoke || state != VoiceState.LISTENING || speaking.isNotEmpty()) {
+            Log.i(TAG, "begin() aborted (pendingMatch=${pending === invoke}, state=$state, speaking=${speaking.size})")
+            return
+        }
         val recognitionLanguage = if (lang == "auto" || lang.isBlank()) "ml-IN" else lang
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(activity).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle) {
-                answer(invoke, results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: "")
+                if (pending !== invoke || recognizer !== r) return
+                val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                if (text.isEmpty()) {
+                    consecutiveErrors++
+                    Log.w(
+                        TAG,
+                        "Recognizer returned empty result (lang=$recognitionLanguage, consecutiveErrors=$consecutiveErrors/$MAX_CONSECUTIVE_ERRORS)"
+                    )
+                    if (consecutiveErrors < MAX_CONSECUTIVE_ERRORS) {
+                        scheduleRetry(invoke, lang, RETRY_BACKOFF_MS * consecutiveErrors)
+                    } else {
+                        fail(invoke, SpeechRecognizer.ERROR_NO_MATCH, "No speech recognized after $MAX_CONSECUTIVE_ERRORS attempts. Tap the core to try again.")
+                    }
+                    return
+                }
+                Log.i(TAG, "Recognizer onResults (lang=$recognitionLanguage, len=${text.length})")
+                answer(invoke, text, nextState = VoiceState.THINKING)
             }
             override fun onError(error: Int) {
                 // A dropped recognizer may send more errors after its first: those are not about the new one.
                 if (pending !== invoke || recognizer !== r) return
+                val name = recognizerErrorName(error)
                 when (error) {
-                    // silence, nothing matched, or cut off by stop: just listen again
+                    // Silence, nothing matched, client/busy: back off before retrying and cap consecutive errors.
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                    SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> answer(invoke, "")
+                    SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        consecutiveErrors++
+                        Log.w(
+                            TAG,
+                            "Recognizer onError $name ($error) lang=$recognitionLanguage consecutiveErrors=$consecutiveErrors/$MAX_CONSECUTIVE_ERRORS"
+                        )
+                        if (consecutiveErrors < MAX_CONSECUTIVE_ERRORS) {
+                            scheduleRetry(invoke, lang, RETRY_BACKOFF_MS * consecutiveErrors)
+                        } else {
+                            fail(
+                                invoke,
+                                error,
+                                "Microphone paused after $MAX_CONSECUTIVE_ERRORS consecutive recognizer errors ($name). Tap the core to try again."
+                            )
+                        }
+                    }
                     // The recognition service went away (seen on an Honor and a Pixel 11, also while
-                    // nobody speaks): start over with a fresh one, a few times, slower each time: a new
-                    // connection made while the old one still closes is dropped with it.
+                    // nobody speaks): start over with a fresh one, a few times, slower each time.
                     SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
                         recognizer?.destroy()
                         recognizer = null
-                        if (++disconnects <= 3) {
-                            Handler(Looper.getMainLooper()).postDelayed({ begin(invoke, lang) }, 1_000L * disconnects)
+                        disconnects++
+                        Log.w(
+                            TAG,
+                            "Recognizer onError $name ($error) lang=$recognitionLanguage disconnects=$disconnects/$MAX_DISCONNECTS"
+                        )
+                        if (disconnects <= MAX_DISCONNECTS) {
+                            scheduleRetry(invoke, lang, RETRY_BACKOFF_MS * disconnects)
                         } else {
-                            disconnects = 0
                             fail(invoke, error)
                         }
                     }
-                    else -> fail(invoke, error)
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                        Log.e(TAG, "Recognizer onError $name ($error) lang=$recognitionLanguage")
+                        fail(invoke, error)
+                    }
+                    else -> {
+                        Log.e(TAG, "Recognizer onError $name ($error) lang=$recognitionLanguage")
+                        fail(invoke, error)
+                    }
                 }
             }
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                Log.i(TAG, "Recognizer ready (lang=$recognitionLanguage)")
+            }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -195,6 +371,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        Log.i(TAG, "startListening(lang=$recognitionLanguage)")
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage)
@@ -221,15 +398,16 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun applyMalayalamLocale(t: TextToSpeech): Boolean {
         val result = t.setLanguage(MALAYALAM_LOCALE)
+        Log.i(TAG, "setLanguage(ml-IN) -> ${ttsLangResultName(result)} ($result) engine=${t.defaultEngine}")
         if (result < TextToSpeech.LANG_AVAILABLE) {
             Log.w(
                 TAG,
-                "setLanguage(ml-IN) returned $result (engine=${t.defaultEngine}); trying tts.voices lookup"
+                "setLanguage(ml-IN) failed with ${ttsLangResultName(result)} ($result); trying tts.voices lookup"
             )
             val voice = findMalayalamVoice(t)
             if (voice != null) {
                 val voiceResult = t.setVoice(voice)
-                Log.i(TAG, "setVoice(${voice.name}, locale=${voice.locale}) returned $voiceResult")
+                Log.i(TAG, "setVoice(${voice.name}, locale=${voice.locale}) -> $voiceResult")
                 if (voiceResult == TextToSpeech.SUCCESS) return true
             } else {
                 val available = try {
@@ -258,6 +436,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(SpeakArgs::class.java)
         val t = tts
         if (t == null || !ttsReady) {
+            Log.e(TAG, "speak() rejected: Text-to-speech is not ready")
             invoke.reject("Text-to-speech is not ready")
             return
         }
@@ -266,58 +445,66 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
 
-        val requested = if (args.lang == "auto" || args.lang.isBlank()) null else Locale.forLanguageTag(args.lang)
-        if (requested != null && requested.language.equals("en", ignoreCase = true)) {
-            englishLocale = requested
-        }
+        activity.runOnUiThread {
+            // Strictly cancel any active recognizer or queued retry before speaking.
+            cancelRecognizerInternal(resolvePendingAsEmpty = true)
 
-        val hasMalayalam = MALAYALAM_SCRIPT.containsMatchIn(args.text)
-        if (hasMalayalam) {
-            val applied = applyMalayalamLocale(t)
-            if (!applied) {
-                Log.w(
-                    TAG,
-                    "Falling back to $englishLocale because Malayalam TTS is unavailable on engine=${t.defaultEngine}"
-                )
-                val fallbackResult = t.setLanguage(englishLocale)
-                if (fallbackResult < TextToSpeech.LANG_AVAILABLE) {
-                    Log.w(TAG, "Fallback setLanguage($englishLocale) returned $fallbackResult")
-                }
+            val requested = if (args.lang == "auto" || args.lang.isBlank()) null else Locale.forLanguageTag(args.lang)
+            if (requested != null && requested.language.equals("en", ignoreCase = true)) {
+                englishLocale = requested
             }
-        } else {
-            val target = if (requested != null && !requested.language.equals("ml", ignoreCase = true)) {
-                requested
+
+            val isMalayalam = isMalayalamText(args.text)
+            if (isMalayalam) {
+                val applied = applyMalayalamLocale(t)
+                if (!applied) {
+                    Log.w(
+                        TAG,
+                        "Falling back to $englishLocale because Malayalam TTS is unavailable on engine=${t.defaultEngine}"
+                    )
+                    val fallbackResult = t.setLanguage(englishLocale)
+                    Log.i(TAG, "Fallback setLanguage($englishLocale) -> ${ttsLangResultName(fallbackResult)} ($fallbackResult)")
+                }
             } else {
-                englishLocale
-            }
-            val result = t.setLanguage(target)
-            if (result < TextToSpeech.LANG_AVAILABLE) {
-                Log.w(TAG, "setLanguage($target) returned $result; falling back to $englishLocale")
-                if (target != englishLocale) {
-                    t.setLanguage(englishLocale)
+                val target = if (requested != null && !requested.language.equals("ml", ignoreCase = true)) {
+                    requested
+                } else {
+                    englishLocale
+                }
+                val result = t.setLanguage(target)
+                Log.i(TAG, "setLanguage($target) -> ${ttsLangResultName(result)} ($result)")
+                if (result < TextToSpeech.LANG_AVAILABLE) {
+                    Log.w(TAG, "setLanguage($target) failed; falling back to $englishLocale")
+                    if (target != englishLocale) {
+                        val fallbackResult = t.setLanguage(englishLocale)
+                        Log.i(TAG, "Fallback setLanguage($englishLocale) -> ${ttsLangResultName(fallbackResult)} ($fallbackResult)")
+                    }
                 }
             }
-        }
 
-        val id = UUID.randomUUID().toString()
-        speaking[id] = invoke
-        val speakResult = t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
-        if (speakResult == TextToSpeech.ERROR) {
-            Log.e(TAG, "TTS speak() returned ERROR for utterance $id (hasMalayalam=$hasMalayalam)")
-            speaking.remove(id)?.resolve()
+            val id = UUID.randomUUID().toString()
+            speaking[id] = invoke
+            setState(VoiceState.SPEAKING)
+            Log.i(TAG, "TTS speak() id=$id isMalayalam=$isMalayalam requestedLang=${args.lang} len=${args.text.length} voice=${t.voice?.name}")
+            val speakResult = t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
+            if (speakResult == TextToSpeech.ERROR) {
+                Log.e(TAG, "TTS speak() returned ERROR for utterance $id (isMalayalam=$isMalayalam)")
+                speaking.remove(id)?.resolve()
+                if (speaking.isEmpty()) setState(VoiceState.IDLE)
+            }
         }
     }
 
     @Command
     fun stop(invoke: Invoke) {
         activity.runOnUiThread {
-            recognizer?.cancel()
-            answer(pending, "") // the page stops waiting too
+            cancelRecognizerInternal(resolvePendingAsEmpty = true)
+            tts?.stop()
+            speaking.values.forEach { it.resolve() }
+            speaking.clear()
+            setState(VoiceState.IDLE)
+            invoke.resolve()
         }
-        tts?.stop()
-        speaking.values.forEach { it.resolve() }
-        speaking.clear()
-        invoke.resolve()
     }
 
     @Command
@@ -338,6 +525,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onDestroy() {
+        clearPendingRetry()
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()

@@ -153,15 +153,14 @@ function systemPrompt(s: Settings, brief = false): string {
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
-      'You are Ultron, a calm, precise personal AI assistant speaking to a Kochi friend. ' +
-      'Return exactly one valid JSON object with these two fields: "display_text" and "spoken_text". ' +
-      'display_text must be short, casual Manglish in Kochi friend style. ' +
-      'spoken_text must mean the same thing, be in Malayalam script only, and never use Manglish letters. ' +
-      'Do not use formal textbook Malayalam. Keep spoken_text to at most 60 words, with no markdown, lists or emoji. ' +
-      'Use null or an empty string only if the request cannot be answered safely. ' +
-      'Return no text outside the JSON object. ' +
+      'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
+      'If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural conversational Malayalam written in Malayalam script (ml-IN), never in Manglish or Latin letters ' +
+      '(keep short English tech terms in Latin letters only when needed). ' +
+      'If the user speaks English, reply in English. ' +
+      `${length} Never use markdown, lists, code blocks, JSON or emoji. ` +
+      (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
       (brief ? 'Keep the answer brief. ' : '') +
-      `It is ${new Date().toLocaleString()}.`
+      `The current time is ${new Date().toLocaleString()}.`
     );
   }
   const language =
@@ -213,16 +212,10 @@ function cleanForSpeech(text: string, creator = ''): string {
     .trim();
 }
 
-function parseBilingualReply(text: string): { displayText: string; spokenText: string } | null {
-  const match = text.match(/\{[\s\S]*"display_text"[\s\S]*"spoken_text"[\s\S]*\}/);
-  if (!match) return null;
-  try {
-    const parsed = JSON.parse(match[0]) as { display_text?: unknown; spoken_text?: unknown };
-    if (typeof parsed.display_text !== 'string' || typeof parsed.spoken_text !== 'string') return null;
-    return { displayText: parsed.display_text.trim(), spokenText: parsed.spoken_text.trim() };
-  } catch {
-    return null;
-  }
+const MANGLISH_WORDS_RE = /\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu)\b/i;
+
+function isMalayalamReply(text: string): boolean {
+  return /[\u0d00-\u0d7f]/.test(text) || MANGLISH_WORDS_RE.test(text);
 }
 
 /** Yields content deltas (and the serving model) from an OpenAI-style SSE stream. */
@@ -563,6 +556,8 @@ export function UltronPage() {
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const phoneEarsRef = useRef(false); // Android: mic on (the phone's own recognizer)
+  const listenRetryTimerRef = useRef<number | null>(null);
+  const emptyListenCountRef = useRef(0);
   const resumeRef = useRef<() => void>(() => {});
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const pcmRef = useRef<Ring | null>(null); // the last 20 s of mic audio, for the voice check
@@ -667,6 +662,10 @@ export function UltronPage() {
   });
 
   const go = useCallback((p: Phase) => {
+    if (p !== 'listening' && listenRetryTimerRef.current !== null) {
+      window.clearTimeout(listenRetryTimerRef.current);
+      listenRetryTimerRef.current = null;
+    }
     phaseRef.current = p;
     setPhase(p);
   }, []);
@@ -878,11 +877,31 @@ export function UltronPage() {
     if (onPhone()) {
       // Android: the phone's recognizer, one sentence at a time, while the mic is on.
       if (!phoneEarsRef.current) return go('idle');
+      if (listenRetryTimerRef.current !== null) {
+        window.clearTimeout(listenRetryTimerRef.current);
+        listenRetryTimerRef.current = null;
+      }
       go('listening');
       void listenOnce(settingsRef.current.lang).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
-          if (!said) return resumeRef.current();
+          if (!said) {
+            emptyListenCountRef.current += 1;
+            console.warn('[ultron] empty listen result', emptyListenCountRef.current);
+            if (emptyListenCountRef.current >= 4) {
+              emptyListenCountRef.current = 0;
+              phoneEarsRef.current = false;
+              go('idle');
+              setLog((l) => [...l, { role: 'system', text: 'Microphone paused after repeated empty results. Tap the core to try again.' }]);
+              return;
+            }
+            listenRetryTimerRef.current = window.setTimeout(() => {
+              listenRetryTimerRef.current = null;
+              if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current();
+            }, 1000);
+            return;
+          }
+          emptyListenCountRef.current = 0;
           // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
           void checkNoAudio().then((v) => {
             if (v.owner) return heardRef.current(said);
@@ -891,8 +910,10 @@ export function UltronPage() {
           });
         },
         (e) => {
+          emptyListenCountRef.current = 0;
           phoneEarsRef.current = false;
           go('idle');
+          console.warn('[ultron] listen error:', e);
           setLog((l) => [...l, { role: 'system', text: `Microphone: ${(e as Error)?.message ?? e}` }]);
         },
       );
@@ -934,13 +955,15 @@ export function UltronPage() {
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = /[\u0900-\u097f]/.test(text);
-        const malayalam = /[\u0d00-\u0d7f]/.test(text);
+        const malayalam = isMalayalamReply(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) {
           const lang = malayalam ? 'ml-IN' : hindi ? 'hi-IN' : s.lang;
+          console.info('[ultron] speakNative', { lang, malayalam, len: text.length });
           return void speakNative(text, lang)
             .catch((e) => {
-              setLog((l) => [...l, { role: 'system', text: `Malayalam voice setup: ${(e as Error)?.message ?? e}` }]);
+              console.warn('[ultron] speakNative failed:', e);
+              setLog((l) => [...l, { role: 'system', text: `Voice error: ${(e as Error)?.message ?? e}` }]);
             })
             .then(resolve);
         }
@@ -962,6 +985,11 @@ export function UltronPage() {
 
   const interrupt = useCallback(() => {
     runIdRef.current++;
+    if (listenRetryTimerRef.current !== null) {
+      window.clearTimeout(listenRetryTimerRef.current);
+      listenRetryTimerRef.current = null;
+    }
+    emptyListenCountRef.current = 0;
     orbRef.current.tools = 0;
     orbRef.current.effort = 'easy';
     markSpoke(); // keep filtering echo of the cut-off reply
@@ -1056,7 +1084,7 @@ export function UltronPage() {
       const engine = isSynced() ? s.engine : 'browser';
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
-        if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
+        if (!/[a-z0-9\u0900-\u097f\u0d00-\u0d7f]/i.test(clean)) return; // Hindi- and Malayalam-only sentences are speech too
         const audio =
           engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
@@ -1110,11 +1138,9 @@ export function UltronPage() {
       let full = '';
       let pending = '';
       say({ role: 'ultron', text: '' });
-      const bilingual = s.lang === 'ml-IN' || s.lang === 'auto';
       // Show and voice text as it arrives, one finished sentence at a time.
       const feed = (delta: string) => {
         full += delta;
-        if (bilingual) return;
         pending += delta;
         const shown = cleanForSpeech(full, s.creator);
         spokenRef.current = shown;
@@ -1217,43 +1243,21 @@ export function UltronPage() {
         if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
         else setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
       }
-      if (bilingual) {
-        const pair = parseBilingualReply(full);
-        if (pair) {
-          setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: pair.displayText }]);
-          spokenRef.current = pair.spokenText;
-          replyRef.current = pair.displayText;
-          if (/[\u0d00-\u0d7f]/.test(pair.spokenText)) {
-            for (const part of pair.spokenText.match(/[^.!?…।]+[.!?…।]*\s*/g) || [pair.spokenText]) speak(part);
-          } else {
-            setLog((l) => [
-              ...l.slice(0, -1),
-              { role: 'ultron', text: pair.displayText },
-              { role: 'system', text: 'Malayalam voice reply format thamasamayi. Spoken text should include Malayalam script.' },
-            ]);
-          }
-        } else {
-          setLog((l) => [
-            ...l.slice(0, -1),
-            { role: 'system', text: 'Malayalam reply format thamasamayi. Njan Malayalam script-il valid reply format thirichu kittiyilla.' },
-          ]);
-        }
-      } else {
-        speak(pending);
-      }
+      speak(pending);
       await playing;
 
       if (runId !== runIdRef.current) return;
       if (full) orbBeat('doneAt');
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name.
-      const historyText = bilingual ? (parseBilingualReply(full)?.displayText ?? cleanForSpeech(full)) : cleanForSpeech(full);
+      const historyText = cleanForSpeech(full);
       historyRef.current.push({ role: 'assistant', content: historyText });
       if (full) void logTurn(text, historyText); // PC and phone share it
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       markSpoke();
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
+      go('idle');
       resume();
     },
     [go, orbBeat, playBrowser, playKokoro, resume, say],
