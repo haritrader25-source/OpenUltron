@@ -579,7 +579,7 @@ export function UltronPage() {
   const runIdRef = useRef(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recogRef = useRef<any>(null);
-  const heardRef = useRef<(said: string) => void>(() => {});
+  const heardRef = useRef<(said: string, fromMic?: boolean) => void>(() => {});
   const awakeRef = useRef(0); // follow-ups skip the wake word until this time
   const spokenRef = useRef(''); // reply currently being spoken (echo filter)
   const spokeAtRef = useRef(0); // when Ultron last finished speaking
@@ -904,7 +904,7 @@ export function UltronPage() {
           emptyListenCountRef.current = 0;
           // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
           void checkNoAudio().then((v) => {
-            if (v.owner) return heardRef.current(said);
+            if (v.owner) return heardRef.current(said, true);
             setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]);
             resumeRef.current(listenLang);
           });
@@ -1357,11 +1357,11 @@ export function UltronPage() {
     }
   }, []);
 
-  /** Shared by both ears: filter noise, apply the wake word, then answer. */
+  /** Shared by both ears: filter noise, apply the wake word (never for mic button), then answer. */
   const handleHeard = useCallback(
-    async (raw: string) => {
+    async (raw: string, fromMic = false) => {
       let said = raw.trim();
-      console.info('[ultron] heard:', JSON.stringify(said));
+      console.info('[ultron] heard:', JSON.stringify(said), { fromMic });
       // Always listening: speaking over Ultron interrupts it (echo of its own
       // voice was already filtered out by the recognizer).
       if (phaseRef.current === 'thinking' || phaseRef.current === 'speaking') {
@@ -1372,6 +1372,12 @@ export function UltronPage() {
       }
       // "stop" / "wait" just silences Ultron (already done above); no reply.
       if (STOP_WORDS.test(said)) return resume();
+      if (fromMic) {
+        if (!said) return resume();
+        console.info('MIC direct:', said);
+        await respond(said, true);
+        return;
+      }
       const ignore = (why: string) => {
         if (said) setLog((l) => [...l, { role: 'system', text: `Ignored “${said}” (${why}).` }]);
         resume();
@@ -1399,7 +1405,7 @@ export function UltronPage() {
             if (onPhone()) {
               listenRetryTimerRef.current = window.setTimeout(() => {
                 listenRetryTimerRef.current = null;
-                if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current();
+                if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current('ml-IN');
               }, 220);
             } else {
               resume();
@@ -1413,7 +1419,7 @@ export function UltronPage() {
     },
     [interrupt, orbBeat, playWakeChime, respond, resume],
   );
-  heardRef.current = (said) => void handleHeard(said);
+  heardRef.current = (said, fromMic) => void handleHeard(said, fromMic);
   bargeRef.current = () => {
     interrupt();
     resume();
@@ -1625,26 +1631,72 @@ export function UltronPage() {
     }
   }, [settings.autoListen, tour, startMic]);
 
+  const wakeToggleStartedRef = useRef(false);
+  const toggleWakeWord = useCallback((next: boolean) => {
+    update({ wakeWord: next });
+    if (!onPhone()) return;
+    if (!next) {
+      wakeToggleStartedRef.current = false;
+      lastWakeSeqRef.current = null;
+      setWakeStatus(null);
+      void stopWakeWord().catch(() => undefined);
+      return;
+    }
+    wakeToggleStartedRef.current = true;
+    setWakeStatus((prev) => ({
+      enabled: true,
+      running: prev?.running ?? false,
+      paused: false,
+      status: 'starting',
+      debugState: 'WAKE started',
+      rmsDb: 0,
+      rmsCount: 0,
+      partialText: '',
+      restartCount: prev?.restartCount ?? 0,
+      lastHeard: prev?.lastHeard ?? '',
+      lastError: '',
+      langMode: 'en-IN',
+      permissionGranted: prev?.permissionGranted ?? true,
+      notificationPermissionGranted: prev?.notificationPermissionGranted ?? true,
+      wakeSeq: prev?.wakeSeq ?? 0,
+      wakeText: prev?.wakeText ?? '',
+    }));
+    console.info('[ultron] toggleWakeWord ON -> calling startWakeWord immediately');
+    void startWakeWord(settingsRef.current.lang)
+      .then((st) => {
+        setWakeStatus(st);
+        if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
+      })
+      .catch((e) => {
+        console.warn('[ultron] toggleWakeWord startWakeWord failed:', e);
+      });
+  }, [update]);
+
   // Android: auto-start the continuous foreground wake word service on app open
   // (toggle ON by default) and poll its live state, last heard text, and wake triggers.
   useEffect(() => {
     if (!onPhone()) return;
     if (!settings.wakeWord) {
+      wakeToggleStartedRef.current = false;
       lastWakeSeqRef.current = null;
       setWakeStatus(null);
       void stopWakeWord().catch(() => undefined);
       return;
     }
     let cancelled = false;
-    void startWakeWord(settings.lang)
-      .then((st) => {
-        if (cancelled) return;
-        setWakeStatus(st);
-        if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
-      })
-      .catch((e) => {
-        console.warn('[ultron] startWakeWord failed:', e);
-      });
+    if (wakeToggleStartedRef.current) {
+      wakeToggleStartedRef.current = false;
+    } else {
+      void startWakeWord(settings.lang)
+        .then((st) => {
+          if (cancelled) return;
+          setWakeStatus(st);
+          if (lastWakeSeqRef.current === null) lastWakeSeqRef.current = st.wakeSeq;
+        })
+        .catch((e) => {
+          console.warn('[ultron] startWakeWord failed:', e);
+        });
+    }
 
     const id = window.setInterval(() => {
       void getWakeStatus()
@@ -2509,7 +2561,7 @@ export function UltronPage() {
               Hands-free (start listening automatically without pressing Space)
             </label>
             <label className="jv-check">
-              <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
+              <input type="checkbox" checked={settings.wakeWord} onChange={(e) => toggleWakeWord(e.target.checked)} />
               Say “Ultron” to start (follow-ups within 30 s don’t need it)
             </label>
 

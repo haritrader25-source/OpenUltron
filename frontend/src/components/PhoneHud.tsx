@@ -97,23 +97,17 @@ export function PhoneHud(p: {
               ? 'error'
               : 'starting';
   const debugText = wakeStatus?.debugState || '';
-  const rmsText = wakeStatus ? wakeStatus.rmsDb.toFixed(1) : '0.0';
+  const rmsText = (wakeStatus?.rmsDb ?? 0).toFixed(1);
+  const rmsCount = wakeStatus?.rmsCount ?? 0;
+  const restartCount = wakeStatus?.restartCount ?? 0;
+  const langMode = wakeStatus?.langMode || 'en-IN';
   const wakeLabel =
     wakeState === 'off'
       ? 'Wake word off'
-      : wakeState === 'no_permission'
-        ? debugText || 'Error 9 INSUFFICIENT_PERMISSIONS'
-        : wakeState === 'error'
-          ? debugText || wakeStatus?.lastError || 'Listener error'
-          : wakeState === 'paused'
-            ? debugText || 'Paused (answering)'
-            : wakeState === 'restarting'
-              ? `${debugText ? `${debugText} · ` : ''}Restarting... (#${wakeStatus?.restartCount ?? 0})`
-              : wakeState === 'listening'
-                ? `${debugText || 'Ready'} · vol: ${rmsText} (${wakeStatus?.langMode || 'ml-IN'} · #${wakeStatus?.restartCount ?? 0})`
-                : debugText || 'Starting...';
+      : debugText || (wakeState === 'listening' ? 'Ready' : wakeState === 'paused' ? 'Paused' : wakeState === 'restarting' ? 'Restarting...' : 'WAKE started');
   const livePartial = wakeStatus?.partialText || '';
   const lastHeardText = wakeStatus?.lastHeard || p.heard || '';
+  const lastErrorText = wakeStatus?.lastError || '';
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -149,8 +143,14 @@ export function PhoneHud(p: {
           <span className={`ph-wake-dot ph-dot-${wakeState}`} aria-hidden />
           <span className="ph-wake-text">{wakeLabel}</span>
         </div>
+        {p.wakeEnabled && (
+          <p className="ph-wake-heard">
+            RMS: {rmsText} ({rmsCount}) · #{restartCount} · {langMode}
+          </p>
+        )}
         {livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}
-        {!livePartial && lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
+        {lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
+        {lastErrorText && <p className="ph-wake-heard">Err: {lastErrorText}</p>}
       </div>
 
       <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? 'Start talking' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>

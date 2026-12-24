@@ -185,6 +185,7 @@ export type WakeStatus = {
   status: string;
   debugState: string;
   rmsDb: number;
+  rmsCount: number;
   partialText: string;
   restartCount: number;
   lastHeard: string;

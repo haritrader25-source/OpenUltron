@@ -61,6 +61,7 @@ class WakeWordService : Service() {
         @Volatile var status: String = "off"
         @Volatile var debugState: String = "Off"
         @Volatile var rmsDb: Float = 0f
+        @Volatile var rmsCount: Int = 0
         @Volatile var partialText: String = ""
         @Volatile var restartCount: Int = 0
         @Volatile var lastHeard: String = ""
