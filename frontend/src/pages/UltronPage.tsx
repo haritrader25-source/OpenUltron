@@ -9,6 +9,7 @@ import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
+import { stripWakeWord } from '../lib/wakeWord';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -216,18 +217,6 @@ const MANGLISH_WORDS_RE = /\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam
 
 function isMalayalamReply(text: string): boolean {
   return /[\u0d00-\u0d7f]/.test(text) || MANGLISH_WORDS_RE.test(text);
-}
-
-// Ordered longest-first so e.g. അൾട്രോൺ/ultrons match before അൾട്രോ/ultra.
-// Explicit Unicode separators are used instead of \b because \b only works for ASCII word chars.
-const WAKE_WORD_RE =
-  /^[\s,.!?;:…—–-]*(?:ultrons|ultra\s+on|ultron|ultran|alltron|all\s+tron|ul\s+tron|altron|ultra|അൾട്രോൺ|അൾട്രോണ്|അൽട്രോൺ|അൾട്രാ|അൾട്രോ)(?:$|[\s,.!?;:…—–।-]+)/iu;
-
-/** Strips a leading English/Malayalam wake word and returns the remaining command ("" if wake-only), or null if absent. */
-function stripWakeWord(text: string): string | null {
-  const match = text.match(WAKE_WORD_RE);
-  if (!match) return null;
-  return text.slice(match[0].length).trim();
 }
 
 /** Yields content deltas (and the serving model) from an OpenAI-style SSE stream. */
@@ -1384,6 +1373,7 @@ export function UltronPage() {
         // FOLLOW_UP_MS of Ultron finishing a reply are heard directly.
         const awake = Date.now() < awakeRef.current;
         const stripped = stripWakeWord(said);
+        console.info('[ultron] wake check:', { raw: said, matched: stripped !== null, rest: stripped, awake });
         if (!awake && stripped === null) return ignore('no “Ultron” wake word — turn it off in Settings to talk freely');
         if (stripped !== null) {
           if (!awake) orbBeat('wakeAt');
