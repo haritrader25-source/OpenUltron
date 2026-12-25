@@ -330,6 +330,35 @@ export async function getLongTermMemoryPrompt(): Promise<{ prompt: string; count
   }
 }
 
+export type ConvMessage = { role: 'user' | 'assistant'; content: string };
+
+export async function getConversationContext(): Promise<{ currentTopic: string; history: ConvMessage[] }> {
+  try {
+    const r = await invoke<{ currentTopic?: string; historyJson?: string }>('plugin:ultronvoice|conv_context');
+    let history: ConvMessage[] = [];
+    if (r?.historyJson) {
+      const parsed = JSON.parse(r.historyJson) as unknown;
+      if (Array.isArray(parsed)) {
+        history = parsed.filter(
+          (m): m is ConvMessage =>
+            !!m && typeof m === 'object' && ((m as ConvMessage).role === 'user' || (m as ConvMessage).role === 'assistant') && typeof (m as ConvMessage).content === 'string',
+        );
+      }
+    }
+    return { currentTopic: r?.currentTopic ?? '', history };
+  } catch {
+    return { currentTopic: '', history: [] };
+  }
+}
+
+export function recordConversationTurn(user: string, assistant: string): void {
+  void invoke('plugin:ultronvoice|conv_record_turn', { user, assistant }).catch(() => undefined);
+}
+
+export function clearConversationContext(): void {
+  void invoke('plugin:ultronvoice|conv_clear').catch(() => undefined);
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);

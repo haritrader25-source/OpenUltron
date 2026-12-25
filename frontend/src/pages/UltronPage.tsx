@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, clearConversationContext, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -96,7 +96,7 @@ const DEFAULTS: Settings = {
   kokoroVoice: 'bm_george',
   rate: 1.05,
   model: 'ultron-free',
-  replyStyle: 'short',
+  replyStyle: 'full',
   callMe: 'sir',
   creator: '',
   autoListen: false,
@@ -112,14 +112,56 @@ const LOCAL_MODEL = 'qwen3.5:2b';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
-const HISTORY_LIMIT = 12;
+const HISTORY_LIMIT = 10;
+const TOPIC_KEY = 'ultron.currentTopic';
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
+const FOLLOW_UP_RE =
+  /^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\s,.!?-]*)*(?:kurach\w*\s*(?:kood\w*|kud\w*)?(?:\s*(?:para\w*|parayu\w*))?|kooduthal(?:\s*(?:para\w*|parayu\w*|vivar\w*))?|continue(?:\s+(?:please|pls|it|that|this|story))?|go\s+on|keep\s+going|tell\s+(?:me\s+)?more|more(?:\s+(?:details?|info|about\s+(?:it|that|this)))?|elaborate(?:\s+(?:more|on\s+(?:it|that)))?|explain\s+more|next|what\s+else|and\s+then|athu\s*entha\w*|athentha\w*|ath\s*entha\w*|athu\s*kurich\w*|pinne(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|ini(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|aduthath\w*|baaki(?:\s*(?:para\w*|parayu\w*))?|കുറച്ചു\s*കൂടെ(?:\s*പറ\S*)?|കുറച്ചുകൂടെ(?:\s*പറ\S*)?|കുറച്ച്\s*കൂടി(?:\s*പറ\S*)?|കൂടുതൽ\s*പറ\S*|തുടരൂ|തുടര്|പിന്നെ(?:\s*(?:പറ\S*|എന്താ\S*))?|അത്\s*എന്താ\S*|അതെന്താ\S*|ഇനി\s*പറ\S*|അടുത്തത്|ബാക്കി\s*പറ\S*|വിശദമായി\s*പറ\S*)[\s,.!?;:।]*$/i;
+const SHORT_COMMAND_RE =
+  /\b(?:time|samayam|mani|alarm|reminder|ormippik\w*|call|dial|phone|battery|charge|date|theeyathi|volume|brightness|torch|flashlight)\b|സമയം|മണി|അലാം|റിമൈൻഡ|ഓർമ്മിപ്പ|ബാറ്ററി|തീയതി/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while Ultron talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
 const STOP_WORDS = /^\s*(ok(ay)?\s+)?((ultron|ultron)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,]*(ultron|ultron|please)?[\s.!]*$/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
+
+function isFollowUpText(text: string): boolean {
+  return FOLLOW_UP_RE.test(text.trim());
+}
+
+function isShortCommandText(text: string): boolean {
+  return SHORT_COMMAND_RE.test(text.trim());
+}
+
+function extractTopicText(raw: string): string {
+  const clean = raw
+    .trim()
+    .replace(/^(?:(?:hey|ok|okay)\s+)?(?:ultron|friday|vision|jarvis)[\s,.!?-]*/i, '')
+    .replace(/[\s,.!?;:।]+$/, '')
+    .trim();
+  if (clean.length < 3 || isFollowUpText(clean) || isShortCommandText(clean)) return '';
+  const stripped = clean
+    .replace(/^(?:tell\s+me\s+about|explain\s+about|explain|describe|talk\s+about|what\s+(?:is|are|was|were)|who\s+(?:is|are|was)|give\s+me\s+(?:details|info)\s+(?:on|about))\s+/i, '')
+    .replace(/\s+(?:ne|ne\s*kurich\w*|kurich\w*|kurichu|patty|patti|enti|entha\w*|etha\w*|aara\w*|parayu\w*|parayamo|para|detail\w*|explain|please|pls|കുറിച്ച്|കുറിച്ചു|പറ്റി|പറയൂ|പറയാമോ|പറ|എന്താണ്|എന്താ|ആരാണ്|ആര്)(?:\s+(?:parayu\w*|parayamo|para|please|pls|പറയൂ|പറ))*$/i, '')
+    .replace(/[\s,.!?;:।]+$/, '')
+    .trim();
+  return (stripped.length >= 2 ? stripped : clean).slice(0, 80).trim();
+}
+
+function buildTopicNote(topic: string, userText: string): string {
+  if (!topic) return '';
+  const base = ` Current topic: "${topic}" (keep this topic until the user switches to a different topic).`;
+  if (isFollowUpText(userText)) {
+    return (
+      base +
+      ` The user's message is a direct follow-up continuing "${topic}".` +
+      ` Immediately continue with more story, facts, background, and examples about "${topic}" from where your previous answer stopped.` +
+      ` NEVER ask "what do you want to know" or ask for clarification.`
+    );
+  }
+  return base;
+}
 
 type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
 
@@ -141,6 +183,8 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
+    // Upgrade default replyStyle from short -> full once for detailed 6-10 sentence answers.
+    if (saved.replyStyleDefault !== 2) Object.assign(saved, { replyStyleDefault: 2, replyStyle: 'full' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
@@ -150,21 +194,27 @@ function loadSettings(): Settings {
 }
 
 /** brief: for Gemma on the phone, which reads its rules slowly and has no PC setup to explain. */
-function systemPrompt(s: Settings, brief = false): string {
+function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = false): string {
   const length =
-    s.replyStyle === 'short'
-      ? 'Reply in one to three short spoken sentences.'
-      : 'Reply thoroughly but conversationally, in short spoken sentences.';
+    shortCmd
+      ? 'This is a quick command, so reply briefly in 1 to 2 short spoken sentences.'
+      : s.replyStyle === 'short'
+        ? 'Reply in one to three short spoken sentences.'
+        : 'Give a detailed, engaging spoken answer in 6 to 10 sentences explaining the story, key facts, background, and concrete examples. Only keep answers short for simple commands like time, alarm, reminder, call, battery, or date.';
+  const styleRules =
+    'Do NOT end every answer with a question; finish cleanly with a solid fact or closing thought. ' +
+    'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
-      'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
-      'If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural conversational Malayalam written in Malayalam script (ml-IN), never in Manglish or Latin letters ' +
-      '(keep short English tech terms in Latin letters only when needed). ' +
-      'If the user speaks English, reply in English. ' +
-      `${length} Never use markdown, lists, code blocks, JSON or emoji. ` +
-      (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
-      (brief ? 'Keep the answer brief. ' : '') +
-      `The current time is ${new Date().toLocaleString()}.`
+      'You are Ultron, a friendly, sharp personal AI assistant speaking out loud. ' +
+      'If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Malayalam (Manglish style) written in Malayalam script (ml-IN), NOT formal bookish Malayalam ' +
+      '(keep short English nouns, movie titles, and tech terms natural when people use them). ' +
+      'Always address the user casually like a friend using "നീ" (nee) — NEVER use formal "താങ്കൾ" (thangal) or "നിങ്ങൾ" (ningal). ' +
+      'If the user speaks English, reply in natural conversational English. ' +
+      `${length} ${styleRules}` +
+      (brief ? 'Keep the phrasing direct and easy to read aloud. ' : '') +
+      topicNote +
+      ` The current time is ${new Date().toLocaleString()}.`
     );
   }
   const language =
@@ -179,9 +229,9 @@ function systemPrompt(s: Settings, brief = false): string {
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
       'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
-      (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
-      `It is ${new Date().toLocaleString()}.`
+      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} ${styleRules}` +
+      topicNote +
+      ` It is ${new Date().toLocaleString()}.`
     );
   return (
     'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
@@ -191,9 +241,10 @@ function systemPrompt(s: Settings, brief = false): string {
     'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
-    `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +
+    `${language} ${length} ${styleRules}` +
     (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
-    `The current time is ${new Date().toLocaleString()}.`
+    topicNote +
+    ` The current time is ${new Date().toLocaleString()}.`
   );
 }
 
@@ -404,8 +455,23 @@ export function UltronPage() {
     const past = await fetchHistory();
     setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
-    if (!historyRef.current.length)
-      historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
+    if (!historyRef.current.length) {
+      historyRef.current = past.filter((e) => e.ts > fresh).slice(-HISTORY_LIMIT).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
+    }
+    if (onPhone()) {
+      const ctx = await getConversationContext();
+      if (ctx.currentTopic && !currentTopicRef.current) {
+        currentTopicRef.current = ctx.currentTopic;
+        try {
+          localStorage.setItem(TOPIC_KEY, ctx.currentTopic);
+        } catch {
+          /* ignore storage error */
+        }
+      }
+      if (!historyRef.current.length && ctx.history.length) {
+        historyRef.current = ctx.history.slice(-HISTORY_LIMIT);
+      }
+    }
   }, []);
   useEffect(() => {
     let dead = false;
@@ -582,6 +648,15 @@ export function UltronPage() {
   const abortRef = useRef<AbortController | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const historyRef = useRef<Array<{ role: string; content: string }>>([]);
+  const currentTopicRef = useRef<string>(
+    (() => {
+      try {
+        return localStorage.getItem(TOPIC_KEY) || '';
+      } catch {
+        return '';
+      }
+    })(),
+  );
   const replyRef = useRef(''); // the reply so far, kept if a new question cuts it off
   const runIdRef = useRef(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1146,12 +1221,44 @@ export function UltronPage() {
       }
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
+        currentTopicRef.current = '';
         replyRef.current = '';
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
+        try {
+          localStorage.removeItem(TOPIC_KEY);
+        } catch {
+          /* ignore */
+        }
+        if (onPhone()) clearConversationContext();
         say({ role: 'ultron', text: 'Fresh start.' });
         abortRef.current = null;
         return finishTurn('tts_done');
       }
+      // On phone, pull any turns taken on the lock screen (WakeWordService) so follow-ups stay seamless.
+      if (onPhone()) {
+        const nativeCtx = await getConversationContext();
+        if (runId !== runIdRef.current) return;
+        if (!historyRef.current.length && nativeCtx.history.length) {
+          historyRef.current = nativeCtx.history.slice(-HISTORY_LIMIT);
+        }
+        if (!currentTopicRef.current && nativeCtx.currentTopic) {
+          currentTopicRef.current = nativeCtx.currentTopic;
+        }
+      }
+      // Keep current_topic updated whenever the user switches to a new non-follow-up topic.
+      const shortCmd = isShortCommandText(text);
+      if (!isFollowUpText(text) && !shortCmd) {
+        const extracted = extractTopicText(text);
+        if (extracted) {
+          currentTopicRef.current = extracted;
+          try {
+            localStorage.setItem(TOPIC_KEY, extracted);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      const topicNote = buildTopicNote(currentTopicRef.current, text);
       // The last reply was cut off by this question: keep what it said, so the model
       // knows that turn happened (otherwise it redoes old requests).
       const h = historyRef.current;
@@ -1173,7 +1280,8 @@ export function UltronPage() {
         (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
         (onPhone() && !isSynced() ? memoryNote() + (await facts(text, abort.signal)) : '');
       if (runId !== runIdRef.current) return;
-      const messages = [{ role: 'system', content: systemPrompt(s) + known }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      const recentMessages = historyRef.current.slice(-HISTORY_LIMIT);
+      const messages = [{ role: 'system', content: systemPrompt(s, false, topicNote, shortCmd) + known }, ...persona, ...recentMessages];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1206,7 +1314,7 @@ export function UltronPage() {
         if (runId !== runIdRef.current) return;
         image = visionFrame.grab();
       }
-      const body = { model: s.model, messages, temperature: 0.6, max_tokens: s.replyStyle === 'short' ? 300 : 900 };
+      const body = { model: s.model, messages, temperature: 0.6, max_tokens: s.replyStyle === 'short' || shortCmd ? 300 : 1400 };
       const routes: Array<[string, object, HeadersInit]> = !isSynced()
         ? [] // the phone's own brains answer below
         : onPhone()
@@ -1317,7 +1425,7 @@ export function UltronPage() {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
-          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) + known }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
+          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true, topicNote, shortCmd) + known }, ...recentMessages] : messages;
           for await (const delta of answer(route, asked, image, abort.signal)) {
             if (runId !== runIdRef.current) return;
             feed(delta);
@@ -1348,8 +1456,14 @@ export function UltronPage() {
       if (full) orbBeat('doneAt');
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name.
-      const historyText = cleanForSpeech(full);
-      historyRef.current.push({ role: 'assistant', content: historyText });
+      const historyText = cleanForSpeech(full).trim();
+      if (historyText) {
+        historyRef.current.push({ role: 'assistant', content: historyText });
+        if (historyRef.current.length > HISTORY_LIMIT * 2) {
+          historyRef.current = historyRef.current.slice(-HISTORY_LIMIT);
+        }
+        if (onPhone()) recordConversationTurn(text, historyText);
+      }
       if (full) void logTurn(text, historyText); // PC and phone share it
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       markSpoke();

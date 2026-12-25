@@ -95,6 +95,12 @@ class StopArgs {
     var reason: String = "manual_stop"
 }
 
+@InvokeArg
+class ConvTurnArgs {
+    var user: String = ""
+    var assistant: String = ""
+}
+
 /**
  * The phone's own ears and voice for the Ultron HUD (Android's WebView has no
  * Web Speech API). listen: one sentence via SpeechRecognizer. speak: Android
@@ -1075,6 +1081,33 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         out.put("count", LongTermMemory.count(activity))
         out.put("itemsJson", LongTermMemory.itemsJson(activity).toString())
         invoke.resolve(out)
+    }
+
+    @Command
+    fun convContext(invoke: Invoke) {
+        val out = JSObject()
+        out.put("currentTopic", ConversationContext.getCurrentTopic(activity))
+        out.put("historyJson", ConversationContext.readHistory(activity).toString())
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun convRecordTurn(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ConvTurnArgs::class.java)
+        } catch (_: Exception) {
+            ConvTurnArgs()
+        }
+        ConversationContext.recordTurn(activity, args.user, args.assistant)
+        val out = JSObject()
+        out.put("currentTopic", ConversationContext.getCurrentTopic(activity))
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun convClear(invoke: Invoke) {
+        ConversationContext.clear(activity)
+        invoke.resolve()
     }
 
     @Command

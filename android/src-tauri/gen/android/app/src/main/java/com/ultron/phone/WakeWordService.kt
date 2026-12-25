@@ -2094,11 +2094,21 @@ class WakeWordService : Service() {
                 return@execute
             }
             val memoryBlock = LongTermMemory.formatForSystemPrompt(this)
-            val sysPrompt = "You are Ultron, a concise voice assistant. Reply in one to three short spoken sentences with no markdown. If the user speaks Malayalam, reply in Malayalam script (ml-IN). If the user speaks English, reply in English. Never claim to set or confirm a reminder, alarm, or timer. $memoryBlock"
+            val topic = ConversationContext.updateTopicForUserText(this, commandText)
+            val topicNote = ConversationContext.buildTopicPromptNote(topic, commandText)
+            val shortCmd = ConversationContext.isShortCommand(commandText)
+            val sysPrompt = ConversationContext.buildSystemPrompt(memoryBlock, topicNote, shortCmd)
+            val prior = ConversationContext.readHistory(this)
             val messages = JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sysPrompt))
+                // Send up to last 9 prior messages + current user turn = 10 messages total every time.
+                val startIdx = (prior.length() - (ConversationContext.HISTORY_LIMIT - 1)).coerceAtLeast(0)
+                for (i in startIdx until prior.length()) {
+                    put(prior.getJSONObject(i))
+                }
                 put(JSONObject().put("role", "user").put("content", commandText))
             }
+            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" followUp=${ConversationContext.isFollowUp(commandText)} short=$shortCmd")
             for (route in routes) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -2107,10 +2117,10 @@ class WakeWordService : Service() {
                         put("messages", messages)
                         if (route.provider == "google") {
                             put("reasoning_effort", "low")
-                            put("max_tokens", 1000)
+                            put("max_tokens", if (shortCmd) 400 else 1400)
                         } else {
                             put("reasoning_effort", "none")
-                            put("max_tokens", 300)
+                            put("max_tokens", if (shortCmd) 300 else 900)
                         }
                     }
                     conn = (URL(route.url).openConnection() as HttpURLConnection).apply {
@@ -2137,6 +2147,7 @@ class WakeWordService : Service() {
                         .orEmpty()
                     if (reply.isNotEmpty()) {
                         Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (len=${reply.length})")
+                        ConversationContext.recordTurn(this, commandText, reply)
                         recordHeadlessTurn(commandText, reply)
                         speakHeadlessly(reply)
                         return@execute
