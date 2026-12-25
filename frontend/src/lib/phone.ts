@@ -244,6 +244,22 @@ export async function requestIgnoreBatteryOptimization(): Promise<{ ignoring: bo
   return invoke<{ ignoring: boolean }>('plugin:ultronvoice|request_battery_optimization');
 }
 
+export type LocalRouteResult = {
+  handled: boolean;
+  intent?: string;
+  reply?: string;
+  log?: string;
+};
+
+/** Shared deterministic offline router (time, date/day, battery, reminders) — same code path as WakeWordService. */
+export async function routeLocalCommand(text: string): Promise<LocalRouteResult> {
+  try {
+    return await invoke<LocalRouteResult>('plugin:ultronvoice|route_local', { text });
+  } catch {
+    return { handled: false };
+  }
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);

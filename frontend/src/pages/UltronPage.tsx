@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestIgnoreBatteryOptimization, resumeWakeWord, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -1035,6 +1035,47 @@ export function UltronPage() {
         if (!flyingRef.current) tapPilot();
         abortRef.current = null;
         return go('idle');
+      }
+      const local = onPhone() ? await routeLocalCommand(text) : null;
+      if (runId !== runIdRef.current) return;
+      if (local?.handled && local.reply) {
+        if (local.log) {
+          console.info(local.log);
+          setTapDebug(local.log);
+        }
+        say({ role: 'ultron', text: local.reply });
+        go('speaking');
+        await playBrowser(local.reply, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        if (local.intent === 'tool_reminder') {
+          void getBatteryStatus()
+            .then((b) => {
+              if (!b?.ignoring) {
+                return requestIgnoreBatteryOptimization().then((res) => setIgnoringBatteryOpt(!!res?.ignoring));
+              }
+              setIgnoringBatteryOpt(true);
+            })
+            .catch(() => undefined);
+        }
+        go('idle');
+        if (onPhone() && wakeTurnRef.current) {
+          wakeTurnRef.current = false;
+          phoneEarsRef.current = false;
+          if (settingsRef.current.wakeWord) {
+            void resumeWakeWord().catch((e) => {
+              const msg = e instanceof Error ? e.message : String(e);
+              console.error('[ultron] resumeWakeWord failed:', msg);
+              setWakeBridge(`Bridge ERR: ${msg}`);
+            });
+          }
+          return;
+        }
+        resume();
+        if (onPhone() && !phoneEarsRef.current && settingsRef.current.wakeWord) {
+          void resumeWakeWord().catch(() => undefined);
+        }
+        return;
       }
       const command = onPhone() ? parseCommand(text, isSynced()) : null;
       const did = (onPhone() && !isSynced() && memoryCommand(text)) || (command && (await runCommand(command)));

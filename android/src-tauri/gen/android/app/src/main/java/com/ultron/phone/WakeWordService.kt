@@ -609,6 +609,14 @@ class WakeWordService : Service() {
             }
         }
 
+        /** Called by ReminderAlarmReceiver when a voice-first reminder fires. Returns false if service isn't running/ready. */
+        fun speakReminderFromReceiver(context: Context, id: Int, task: String, speech: String): Boolean {
+            val svc = instance ?: return false
+            if (svc.voskDestroyed || !svc.ttsReady) return false
+            svc.triggerReminderSpeech(id, task, speech)
+            return true
+        }
+
         fun updateNotificationText(context: Context, text: String) {
             val svc = instance
             if (svc != null) {
@@ -708,6 +716,7 @@ class WakeWordService : Service() {
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
     private var ttsSafetyRunnable: Runnable? = null
+    @Volatile private var pendingReminderFailure: Triple<Int, String, String>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -1449,7 +1458,35 @@ class WakeWordService : Service() {
         return routes
     }
 
+    private fun triggerReminderSpeech(id: Int, task: String, speech: String) {
+        mainHandler.post {
+            cancelPendingResume()
+            clearHeadlessCooldown()
+            clearTtsSafetyTimeout()
+            stopVoskListening()
+            stopCommandRecognizer()
+            headlessActive = true
+            wakeTriggeredForSession = true
+            pendingReminderFailure = Triple(id, task, speech)
+            Log.i(TAG, "Speaking reminder id=$id via WakeWordService TTS (screen=${detectScreenState().first})")
+            speakHeadlessly(speech, isReminder = true)
+        }
+    }
+
+    private fun handleReminderTtsFailure(reason: String) {
+        val info = pendingReminderFailure ?: return
+        pendingReminderFailure = null
+        ReminderAlarmReceiver.postFallbackSoundNotification(this, info.first, info.second, info.third, reason)
+    }
+
     private fun answerHeadlessly(commandText: String) {
+        // 1. Shared deterministic offline tools FIRST (time, date/day, battery, voice-first reminders).
+        val local = LocalCommandRouter.route(this, commandText, source = "service")
+        if (local != null) {
+            speakHeadlessly(local.reply)
+            return
+        }
+
         status = "thinking"
         debugState = "Thinking..."
         updateNotification("Thinking...")
@@ -1530,16 +1567,25 @@ class WakeWordService : Service() {
                     }
                     override fun onDone(id: String?) {
                         Log.i(TAG, "Service TTS onDone id=$id")
-                        mainHandler.post { finishHeadlessTurn() }
+                        mainHandler.post {
+                            pendingReminderFailure = null
+                            finishHeadlessTurn()
+                        }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(id: String?) {
                         Log.e(TAG, "Service TTS onError id=$id")
-                        mainHandler.post { finishHeadlessTurn() }
+                        mainHandler.post {
+                            handleReminderTtsFailure("service_tts_onError")
+                            finishHeadlessTurn()
+                        }
                     }
                     override fun onError(id: String?, errorCode: Int) {
                         Log.e(TAG, "Service TTS onError id=$id code=$errorCode")
-                        mainHandler.post { finishHeadlessTurn() }
+                        mainHandler.post {
+                            handleReminderTtsFailure("service_tts_onError_$errorCode")
+                            finishHeadlessTurn()
+                        }
                     }
                 })
                 Log.i(TAG, "Service TTS ready engine=${t.defaultEngine}")
@@ -1564,12 +1610,14 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun speakHeadlessly(text: String) {
+    private fun speakHeadlessly(text: String, isReminder: Boolean = false) {
         mainHandler.post {
             stopCommandRecognizer()
+            if (!isReminder) pendingReminderFailure = null
             val t = tts
             if (!ttsReady || t == null) {
                 Log.e(TAG, "Headless TTS not ready")
+                handleReminderTtsFailure("service_tts_not_ready")
                 finishHeadlessTurn(cooldownMs = 300L)
                 return@post
             }
@@ -1591,6 +1639,7 @@ class WakeWordService : Service() {
             clearTtsSafetyTimeout()
             val safety = Runnable {
                 Log.w(TAG, "Headless TTS safety timeout; resuming Vosk after cooldown")
+                handleReminderTtsFailure("service_tts_timeout")
                 finishHeadlessTurn(cooldownMs = POST_TTS_COOLDOWN_MS)
             }
             ttsSafetyRunnable = safety
@@ -1600,6 +1649,7 @@ class WakeWordService : Service() {
             val res = t.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
             if (res == TextToSpeech.ERROR) {
                 Log.e(TAG, "Headless TTS speak() returned ERROR")
+                handleReminderTtsFailure("service_tts_speak_error")
                 finishHeadlessTurn(cooldownMs = POST_TTS_COOLDOWN_MS)
             }
         }

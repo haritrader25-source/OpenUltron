@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- Vision: asked for the first time you open the camera. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -64,6 +65,11 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Voice-first exact alarm reminder receiver (no ringtone; respects DND/silent). -->
+        <receiver
+            android:name=".ReminderAlarmReceiver"
+            android:exported="false" />
 
         <!-- Gemma on the phone's graphics chip, where there is one. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />

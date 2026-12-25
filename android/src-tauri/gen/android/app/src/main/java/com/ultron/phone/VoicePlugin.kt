@@ -66,6 +66,11 @@ class QrArgs {
     var width: Int = 0
 }
 
+@InvokeArg
+class RouteArgs {
+    var text: String = ""
+}
+
 /**
  * The phone's own ears and voice for the Ultron HUD (Android's WebView has no
  * Web Speech API). listen: one sentence via SpeechRecognizer. speak: Android
@@ -808,6 +813,22 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("ignoring", WakeWordService.isIgnoringBatteryOptimizations(activity))
             invoke.resolve(out)
         }
+    }
+
+    @Command
+    fun routeLocal(invoke: Invoke) {
+        val args = invoke.parseArgs(RouteArgs::class.java)
+        val result = LocalCommandRouter.route(activity, args.text, source = "foreground")
+        val out = JSObject()
+        if (result == null) {
+            out.put("handled", false)
+        } else {
+            out.put("handled", true)
+            out.put("intent", result.intent)
+            out.put("reply", result.reply)
+            out.put("log", result.log)
+        }
+        invoke.resolve(out)
     }
 
     @Command
