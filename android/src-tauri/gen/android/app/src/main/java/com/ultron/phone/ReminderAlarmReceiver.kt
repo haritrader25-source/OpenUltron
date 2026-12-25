@@ -25,11 +25,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Fires voice-first reminders scheduled by LocalCommandRouter via AlarmManager.
  *
- * Behavior:
- * - No alarm ringtone. Posts a silent backup notification in the shade.
- * - Respects DND and silent/vibrate ringer mode (NEVER bypasses): skips voice and logs `reminder:dnd_skip_voice`.
- * - Normal mode: speaks directly via WakeWordService TTS (or fallback short-lived TTS when service is stopped).
- * - If TTS fails: logs `reminder:tts_failed` and posts a notification WITH sound.
+ * Lifecycle logs (written to both Logcat and persistent ReminderDebugLog):
+ * - reminder:fired id=<id> task=<task>
+ * - reminder:dnd_skip_voice id=<id> filter=<f> ringer=<r>
+ * - reminder:tts_start id=<id> mode=<service|receiver_temp>
+ * - reminder:tts_failed id=<id> reason=<reason>
  */
 class ReminderAlarmReceiver : BroadcastReceiver() {
     companion object {
@@ -109,7 +109,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         }
 
         fun postFallbackSoundNotification(context: Context, id: Int, task: String, speech: String, reason: String) {
-            Log.e(TAG, "reminder:tts_failed id=$id reason=$reason")
+            ReminderDebugLog.append(context, "reminder:tts_failed id=$id reason=$reason")
             ensureChannels(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -147,12 +147,13 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "Reminder" }
         val speech = intent.getStringExtra(EXTRA_SPEECH).orEmpty().ifBlank { "Time to $task." }
 
+        ReminderDebugLog.append(context, "reminder:fired id=$id task=$task")
         LocalCommandRouter.removeReminder(context, id)
 
         // Check DND / silent mode FIRST — never bypass it.
         val (skipVoice, detail) = isDndOrSilent(context)
         if (skipVoice) {
-            Log.i(TAG, "reminder:dnd_skip_voice id=$id $detail")
+            ReminderDebugLog.append(context, "reminder:dnd_skip_voice id=$id $detail")
             postSilentNotification(context, id, task, speech)
             return
         }
@@ -160,15 +161,20 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         // Silent backup notification in shade (no sound, no ringtone).
         postSilentNotification(context, id, task, speech)
 
-        // Prefer the already-running foreground WakeWordService TTS so it coordinates with Vosk cleanly.
-        val handledByService = WakeWordService.speakReminderFromReceiver(context, id, task, speech)
-        if (handledByService) {
+        // 1. Prefer the already-running foreground WakeWordService TTS.
+        if (WakeWordService.speakReminderFromReceiver(context, id, task, speech)) {
             Log.i(TAG, "Reminder id=$id handed to running WakeWordService TTS")
             return
         }
 
-        // WakeWordService is not running: speak directly with a temporary TTS under goAsync() + WakeLock.
-        Log.i(TAG, "WakeWordService not active; speaking reminder id=$id via direct TTS")
+        // 2. Start foreground service + TTS from background (manifest-registered receiver).
+        if (WakeWordService.startForReminder(context, id, task, speech)) {
+            Log.i(TAG, "Reminder id=$id starting WakeWordService foreground service for TTS")
+            return
+        }
+
+        // 3. Fallback if foreground service could not start (e.g. missing RECORD_AUDIO or OS restriction).
+        Log.w(TAG, "WakeWordService could not start for reminder id=$id; using direct temp TTS")
         speakWithTempTts(context.applicationContext, id, task, speech)
     }
 
@@ -227,7 +233,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     return@TextToSpeech
                 }
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
+                    override fun onStart(utteranceId: String?) {
+                        ReminderDebugLog.append(appCtx, "reminder:tts_start id=$id mode=receiver_temp")
+                    }
                     override fun onDone(utteranceId: String?) {
                         Log.i(TAG, "Reminder id=$id temp TTS onDone")
                         cleanup(null)

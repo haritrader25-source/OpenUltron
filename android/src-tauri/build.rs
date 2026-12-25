@@ -23,6 +23,7 @@ fn main() {
                     "battery_status",
                     "request_battery_optimization",
                     "route_local",
+                    "request_exact_alarm",
                 ]),
             )
             .plugin(

@@ -214,6 +214,8 @@ export type WakeStatus = {
   stateTrace: string;
   wakeOneShot: boolean;
   oneShotLog: string;
+  exactAlarmGranted: boolean;
+  reminderLog: string;
 };
 
 export async function startWakeWord(lang: string, requestPermissions = false): Promise<WakeStatus> {
@@ -242,6 +244,10 @@ export async function getBatteryStatus(): Promise<{ ignoring: boolean }> {
 
 export async function requestIgnoreBatteryOptimization(): Promise<{ ignoring: boolean }> {
   return invoke<{ ignoring: boolean }>('plugin:ultronvoice|request_battery_optimization');
+}
+
+export async function requestExactAlarmPermission(): Promise<{ granted: boolean }> {
+  return invoke<{ granted: boolean }>('plugin:ultronvoice|request_exact_alarm');
 }
 
 export type LocalRouteResult = {

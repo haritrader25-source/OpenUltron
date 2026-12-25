@@ -115,7 +115,17 @@ object LocalCommandRouter {
         // 1. Reminder FIRST (so "1 manikku food kazhikkan ormippikku" never hits time intent).
         val reminder = parseReminder(cleaned, System.currentTimeMillis())
         if (reminder != null) {
+            ReminderDebugLog.append(context, "reminder:parsed time=${reminder.triggerAtMs} task=${reminder.task}")
             val id = scheduleExactReminder(context, reminder)
+            if (id == null) {
+                val log = "reminder:scheduled exact=false reason=permission_denied"
+                Log.w(TAG, "route:tool_reminder_permission source=$source ($log)")
+                return RouteResult(
+                    "tool_reminder_permission",
+                    if (useMl) "അലാം ആൻഡ് റിമൈൻഡർ അനുമതി ഓഫാണ്. ദയവായി അത് അനുവദിക്കുക." else "Exact alarm permission is off. Please allow Alarms and reminders for Ultron, then try again.",
+                    log
+                )
+            }
             val log = "route:tool_reminder source=$source id=$id at=${reminder.triggerAtMs}"
             Log.i(TAG, "$log task=\"${reminder.task}\"")
             return RouteResult("tool_reminder", reminder.confirmReply, log)
@@ -403,14 +413,15 @@ object LocalCommandRouter {
         val tomorrow = Regex("\\b(tomorrow|naale)\\b|നാളെ", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
         val period = detectDayPeriod(cleaned)
 
-        // A. Manglish / Malayalam relative: "2 minute kazhinju food kazhikkan ormippikku"
+        // A. Manglish / Malayalam relative: "2 minute kazhinju food kazhikkan ormippikku" / "2 മിനിറ്റിനുള്ളിൽ ..."
         val mlRelRe = Regex(
-            "^(?:നാളെ\\s+|naale\\s+)?($NUM_TOKEN)\\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|സെക്കൻഡ്|സെക്കന്റ്|മിനിറ്റ്|മിനിട്ട്|മണിക്കൂർ)\\s*(?:കഴിഞ്ഞ്|കഴിഞ്ഞു|kazhinju|kazhinj|aakumbol|akumbol|after)\\s+(.+?)(?:\\s*(?:ormippikku|ormipikku|ormippikane|ormipikkamo|ormippikkuka|ഓർമ്മിപ്പിക്കൂ|ഓർമ്മിപ്പിക്കുക|ഓർമ്മിപ്പിക്കണേ|ഓർമിപ്പിക്കൂ|ഓർമിപ്പിക്കണേ))?$",
+            "^(?:നാളെ\\s+|naale\\s+)?($NUM_TOKEN)\\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|സെക്കൻഡ്|സെക്കന്റ്|സെക്കൻഡിൽ|മിനിറ്റ്|മിനിട്ട്|മിനിറ്റിൽ|മിനിറ്റിനുള്ളിൽ|മിനിറ്റിനു|മണിക്കൂർ|മണിക്കൂറിൽ|മണിക്കൂറിനുള്ളിൽ)(?:\\s*(?:കഴിഞ്ഞ്|കഴിഞ്ഞു|kazhinju|kazhinj|aakumbol|akumbol|ulllil|ullil|after|il))?\\s+(.+?)(?:\\s*(?:ormippikku|ormipikku|ormippikane|ormipikkamo|ormippikkuka|reminder\\s*vekk\\w*|reminder\\s*id\\w*|ഓർമ്മിപ്പിക്കൂ|ഓർമ്മിപ്പിക്കുക|ഓർമ്മിപ്പിക്കണേ|ഓർമിപ്പിക്കൂ|ഓർമിപ്പിക്കണേ))?$",
             RegexOption.IGNORE_CASE
         )
         mlRelRe.find(cleaned)?.let { m ->
             val hasRemindWord = Regex("ormippik|ormipik|ഓർമ്മിപ്പ|ഓർമിപ്പ|remind", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
-            if (hasRemindWord) {
+            val hasRelConnector = Regex("കഴിഞ്ഞ്|കഴിഞ്ഞു|kazhinj|ullil|നുള്ളിൽ|മിനിറ്റിൽ|മണിക്കൂറിൽ|സെക്കൻഡിൽ|after", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
+            if (hasRemindWord && hasRelConnector) {
                 val n = parseNumber(m.groupValues[1]) ?: return@let
                 val unit = m.groupValues[2].lowercase(Locale.ROOT)
                 val mult = when {
@@ -440,16 +451,17 @@ object LocalCommandRouter {
             }
         }
 
-        // C. English relative: "remind me in 2 minutes to eat food" / "set reminder for 2 minutes to ..."
+        // C. English relative: "remind me in 2 minutes to eat food" / "set reminder for 2 minutes"
         val enRelFirst = Regex(
-            "^(?:remind me|set(?: a)? reminder)(?:\\s+(?:in|after|for))\\s+($NUM_TOKEN)\\s*-?\\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr)\\s+(?:to|about|that)\\s+(.+)$",
+            "^(?:remind me|set(?: a)? reminder)(?:\\s+(?:in|after|for))\\s+($NUM_TOKEN)\\s*-?\\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr)(?:\\s+(?:to|about|that)\\s+(.+))?$",
             RegexOption.IGNORE_CASE
         )
         enRelFirst.find(cleaned)?.let { m ->
             val n = parseNumber(m.groupValues[1]) ?: return@let
             val unit = m.groupValues[2].lowercase(Locale.ROOT)
             val mult = if (unit.startsWith("h")) 3600L else if (unit.startsWith("m")) 60L else 1L
-            buildRelativeReminder(n * mult, m.groupValues[3], nowMs, "en")?.let { return it }
+            val task = m.groupValues[3].ifBlank { "check your reminder" }
+            buildRelativeReminder(n * mult, task, nowMs, "en")?.let { return it }
         }
 
         // D. English relative reversed: "remind me to eat food in 2 minutes"
@@ -466,7 +478,7 @@ object LocalCommandRouter {
 
         // E. English clock time: "remind me (tomorrow) at 1:30 pm to eat food"
         val enClockFirst = Regex(
-            "^(?:remind me|set(?: a)? reminder)(?:\\s+tomorrow)?\\s+(?:at|for)\\s+(\\d{1,2})(?:[: ](\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?(?:\\s+tomorrow)?\\s+(?:to|about|that)\\s+(.+)$",
+            "^(?:remind me|set(?: a)? reminder)(?:\\s+tomorrow)?\\s+(?:at|for)\\s+(\\d{1,2})(?:[: ](\\d{2}))?\\s*(a\\.?m\\.?|p\\.m\\.?|am|pm)?(?:\\s+tomorrow)?\\s+(?:to|about|that)\\s+(.+)$",
             RegexOption.IGNORE_CASE
         )
         enClockFirst.find(cleaned)?.let { m ->
@@ -482,7 +494,7 @@ object LocalCommandRouter {
 
         // F. English clock time reversed: "remind me to eat food (tomorrow) at 1:30 pm"
         val enClockLast = Regex(
-            "^(?:remind me|set(?: a)? reminder)\\s+(?:to|about|that)\\s+(.+?)(?:\\s+tomorrow)?\\s+at\\s+(\\d{1,2})(?:[: ](\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?(?:\\s+tomorrow)?$",
+            "^(?:remind me|set(?: a)? reminder)\\s+(?:to|about|that)\\s+(.+?)(?:\\s+tomorrow)?\\s+at\\s+(\\d{1,2})(?:[: ](\\d{2}))?\\s*(a\\.?m\\.?|p\\.m\\.?|am|pm)?(?:\\s+tomorrow)?$",
             RegexOption.IGNORE_CASE
         )
         enClockLast.find(cleaned)?.let { m ->
@@ -499,12 +511,20 @@ object LocalCommandRouter {
         return null
     }
 
-    /** Schedules an exact voice-first reminder via AlarmManager (no ringtone). */
-    fun scheduleExactReminder(context: Context, reminder: ParsedReminder): Int {
-        val id = ((System.currentTimeMillis() / 1000L) % Int.MAX_VALUE).toInt().let { if (it <= 0) 1001 else it }
-        saveReminder(context, id, reminder)
-
+    /**
+     * Schedules an exact voice-first reminder via AlarmManager (no ringtone).
+     * Returns null (and logs reminder:scheduled exact=false) when exact alarm permission is denied
+     * — never silently falls back to an inexact alarm that Doze can defer.
+     */
+    fun scheduleExactReminder(context: Context, reminder: ParsedReminder): Int? {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val canExact = ReminderDebugLog.canScheduleExactAlarms(context)
+        if (!canExact) {
+            ReminderDebugLog.append(context, "reminder:scheduled exact=false reason=canScheduleExactAlarms_false")
+            return null
+        }
+
+        val id = ((System.currentTimeMillis() / 1000L) % Int.MAX_VALUE).toInt().let { if (it <= 0) 1001 else it }
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             action = ReminderAlarmReceiver.ACTION_TRIGGER
             putExtra(ReminderAlarmReceiver.EXTRA_ID, id)
@@ -518,32 +538,20 @@ object LocalCommandRouter {
         }
         val pendingIntent = PendingIntent.getBroadcast(context, id, intent, piFlags)
 
-        try {
-            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
-            if (canExact) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
-                } else {
-                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
-                }
-                Log.i(TAG, "Scheduled exact alarm id=$id at=${Date(reminder.triggerAtMs)} speech=\"${reminder.speechText}\"")
-            } else {
-                Log.w(TAG, "canScheduleExactAlarms()=false; falling back to setAndAllowWhileIdle for id=$id")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
-                } else {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
-                }
-            }
-        } catch (se: SecurityException) {
-            Log.w(TAG, "Exact alarm SecurityException; falling back to setAndAllowWhileIdle for id=$id", se)
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
             } else {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
             }
+            saveReminder(context, id, reminder)
+            ReminderDebugLog.append(context, "reminder:scheduled exact=true id=$id time=${reminder.triggerAtMs}")
+            id
+        } catch (se: SecurityException) {
+            Log.e(TAG, "Exact alarm SecurityException for id=$id", se)
+            ReminderDebugLog.append(context, "reminder:scheduled exact=false reason=security_exception")
+            null
         }
-        return id
     }
 
     private fun saveReminder(context: Context, id: Int, reminder: ParsedReminder) {

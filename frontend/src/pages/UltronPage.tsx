@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -1048,7 +1048,12 @@ export function UltronPage() {
         await playBrowser(local.reply, runId);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
-        if (local.intent === 'tool_reminder') {
+        if (local.intent === 'tool_reminder_permission') {
+          void requestExactAlarmPermission().catch((e) => {
+            const msg = e instanceof Error ? e.message : String(e);
+            console.warn('[ultron] requestExactAlarmPermission failed:', msg);
+          });
+        } else if (local.intent === 'tool_reminder') {
           void getBatteryStatus()
             .then((b) => {
               if (!b?.ignoring) {
@@ -1057,6 +1062,9 @@ export function UltronPage() {
               setIgnoringBatteryOpt(true);
             })
             .catch(() => undefined);
+        }
+        if (local.intent?.startsWith('tool_reminder')) {
+          void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
         }
         go('idle');
         if (onPhone() && wakeTurnRef.current) {
@@ -1704,10 +1712,25 @@ export function UltronPage() {
       });
   }, []);
 
+  const openExactAlarm = useCallback(() => {
+    if (!onPhone()) return;
+    void requestExactAlarmPermission()
+      .then(() => getWakeStatus().then((st) => setWakeStatus(st)))
+      .catch((e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.warn('[ultron] requestExactAlarmPermission failed:', msg);
+        setWakeBridge(`Bridge ERR: ${msg}`);
+      });
+  }, []);
+
   useEffect(() => {
     if (!onPhone()) return;
     void getBatteryStatus()
       .then((res) => setIgnoringBatteryOpt(!!res?.ignoring))
+      .catch(() => undefined);
+    // Load persisted reminderLog + exactAlarmGranted immediately even if wake is OFF.
+    void getWakeStatus()
+      .then((st) => setWakeStatus(st))
       .catch(() => undefined);
   }, []);
 
@@ -1767,6 +1790,8 @@ export function UltronPage() {
       stateTrace: prev?.stateTrace ?? '',
       wakeOneShot: false,
       oneShotLog: '',
+      exactAlarmGranted: prev?.exactAlarmGranted ?? false,
+      reminderLog: prev?.reminderLog ?? '',
     }));
     console.info('[ultron] toggleWakeWord ON -> calling startWakeWord(requestPermissions=true)');
     void startWakeWord(settingsRef.current.lang, true)
@@ -2078,6 +2103,7 @@ export function UltronPage() {
           wakePollCount={wakePollCount}
           tapDebug={tapDebug}
           onBatteryOpt={openBatteryOpt}
+          onExactAlarm={openExactAlarm}
           callMe={settings.callMe}
           look={look}
           vision={vision}

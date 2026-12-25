@@ -82,8 +82,12 @@ class WakeWordService : Service() {
         private const val ACTION_PAUSE = "com.ultron.phone.WAKE_PAUSE"
         private const val ACTION_RESUME = "com.ultron.phone.WAKE_RESUME"
         private const val ACTION_UPDATE = "com.ultron.phone.WAKE_UPDATE"
+        private const val ACTION_REMINDER_SPEAK = "com.ultron.phone.WAKE_REMINDER_SPEAK"
         private const val EXTRA_LANG = "lang"
         private const val EXTRA_TEXT = "text"
+        private const val EXTRA_REMINDER_ID = "reminder_id"
+        private const val EXTRA_REMINDER_TASK = "reminder_task"
+        private const val EXTRA_REMINDER_SPEECH = "reminder_speech"
 
         private const val VOSK_SAMPLE_RATE = 16000.0f
         private const val VOSK_MODEL_NAME = "vosk-model-small-en-us-0.15"
@@ -617,6 +621,31 @@ class WakeWordService : Service() {
             return true
         }
 
+        /** Starts WakeWordService as a foreground service from ReminderAlarmReceiver to speak a reminder via TTS. */
+        fun startForReminder(context: Context, id: Int, task: String, speech: String): Boolean {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                Log.w(TAG, "Cannot start WakeWordService for reminder: RECORD_AUDIO missing")
+                return false
+            }
+            val intent = Intent(context, WakeWordService::class.java).apply {
+                action = ACTION_REMINDER_SPEAK
+                putExtra(EXTRA_REMINDER_ID, id)
+                putExtra(EXTRA_REMINDER_TASK, task)
+                putExtra(EXTRA_REMINDER_SPEECH, speech)
+            }
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ContextCompat.startForegroundService(context, intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "startForegroundService for reminder failed: ${e.javaClass.simpleName}: ${e.message}")
+                false
+            }
+        }
+
         fun updateNotificationText(context: Context, text: String) {
             val svc = instance
             if (svc != null) {
@@ -717,6 +746,8 @@ class WakeWordService : Service() {
     @Volatile private var ttsReady = false
     private var ttsSafetyRunnable: Runnable? = null
     @Volatile private var pendingReminderFailure: Triple<Int, String, String>? = null
+    @Volatile private var queuedReminderSpeech: Triple<Int, String, String>? = null
+    private var reminderInitTimeoutRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -750,6 +781,34 @@ class WakeWordService : Service() {
             ACTION_UPDATE -> {
                 val text = intent.getStringExtra(EXTRA_TEXT)
                 if (!text.isNullOrBlank()) updateNotification(text)
+                return START_STICKY
+            }
+            ACTION_REMINDER_SPEAK -> {
+                val remId = intent.getIntExtra(EXTRA_REMINDER_ID, 1)
+                val task = intent.getStringExtra(EXTRA_REMINDER_TASK).orEmpty().ifBlank { "Reminder" }
+                val speech = intent.getStringExtra(EXTRA_REMINDER_SPEECH).orEmpty().ifBlank { "Time to $task." }
+                if (!startForegroundCompat("Reminder: $task")) {
+                    ReminderAlarmReceiver.postFallbackSoundNotification(this, remId, task, speech, "fgs_start_failed")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                running = true
+                acquireWakeLock()
+                if (ttsReady && tts != null) {
+                    triggerReminderSpeech(remId, task, speech)
+                } else {
+                    queuedReminderSpeech = Triple(remId, task, speech)
+                    reminderInitTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val r = Runnable {
+                        reminderInitTimeoutRunnable = null
+                        val q = queuedReminderSpeech ?: return@Runnable
+                        queuedReminderSpeech = null
+                        ReminderAlarmReceiver.postFallbackSoundNotification(this, q.first, q.second, q.third, "service_tts_init_timeout")
+                    }
+                    reminderInitTimeoutRunnable = r
+                    mainHandler.postDelayed(r, 10_000L)
+                    Log.i(TAG, "Queued reminder id=$remId until service TTS is ready")
+                }
                 return START_STICKY
             }
             else -> {
@@ -1559,11 +1618,24 @@ class WakeWordService : Service() {
                 val t = tts
                 if (!ttsReady || t == null) {
                     Log.e(TAG, "Service TTS init failed status=$initStatus")
+                    mainHandler.post {
+                        reminderInitTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                        reminderInitTimeoutRunnable = null
+                        val q = queuedReminderSpeech
+                        queuedReminderSpeech = null
+                        if (q != null) {
+                            ReminderAlarmReceiver.postFallbackSoundNotification(this, q.first, q.second, q.third, "service_tts_init_$initStatus")
+                        }
+                    }
                     return@TextToSpeech
                 }
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {
                         Log.i(TAG, "Service TTS onStart id=$id")
+                        val rem = pendingReminderFailure
+                        if (rem != null) {
+                            ReminderDebugLog.append(this@WakeWordService, "reminder:tts_start id=${rem.first} mode=service")
+                        }
                     }
                     override fun onDone(id: String?) {
                         Log.i(TAG, "Service TTS onDone id=$id")
@@ -1589,9 +1661,23 @@ class WakeWordService : Service() {
                     }
                 })
                 Log.i(TAG, "Service TTS ready engine=${t.defaultEngine}")
+                mainHandler.post {
+                    reminderInitTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    reminderInitTimeoutRunnable = null
+                    val q = queuedReminderSpeech
+                    queuedReminderSpeech = null
+                    if (q != null) {
+                        triggerReminderSpeech(q.first, q.second, q.third)
+                    }
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize service TTS", e)
+            val q = queuedReminderSpeech
+            queuedReminderSpeech = null
+            if (q != null) {
+                ReminderAlarmReceiver.postFallbackSoundNotification(this, q.first, q.second, q.third, "service_tts_exception")
+            }
         }
     }
 

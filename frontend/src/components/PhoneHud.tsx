@@ -45,6 +45,7 @@ export function PhoneHud(p: {
   wakePollCount?: number;
   tapDebug?: string;
   onBatteryOpt?: () => void;
+  onExactAlarm?: () => void;
   callMe: string;
   look: 'orb' | 'humanoid';
   waking: boolean; // the humanoid is loading
@@ -128,7 +129,10 @@ export function PhoneHud(p: {
   const ourGroupLoaded = wakeStatus?.ourGroupLoaded ?? false;
   const grammarEnabled = wakeStatus?.grammarEnabled ?? false;
   const aliasList = wakeStatus?.aliasList || '';
-  const showBatteryBtn = p.wakeEnabled && wakeStatus != null && wakeStatus.ignoringBatteryOpt === false && !!p.onBatteryOpt;
+  const showBatteryBtn = wakeStatus != null && wakeStatus.ignoringBatteryOpt === false && !!p.onBatteryOpt;
+  const exactAlarmGranted = wakeStatus?.exactAlarmGranted;
+  const showExactAlarmBtn = wakeStatus != null && exactAlarmGranted === false && !!p.onExactAlarm;
+  const reminderLog = wakeStatus?.reminderLog || '';
   const wakeLabel =
     wakeState === 'off'
       ? 'Wake word off'
@@ -193,6 +197,9 @@ export function PhoneHud(p: {
             <p className="ph-wake-heard">
               RMS: {rmsText} ({rmsCount}) · Blocked: {blockedReason || 'none'}
             </p>
+            <p className="ph-wake-heard">
+              exactAlarm:{exactAlarmGranted == null ? '?' : exactAlarmGranted ? 'YES' : 'NO'} · batteryOpt:{wakeStatus?.ignoringBatteryOpt ? 'IGNORED' : 'ACTIVE'}
+            </p>
             {stateTrace && <p className="ph-wake-heard">{stateTrace}</p>}
             {oneShotLog && <p className="ph-wake-heard">{oneShotLog}</p>}
             {lastCompare && <p className="ph-wake-heard">{lastCompare}</p>}
@@ -205,12 +212,33 @@ export function PhoneHud(p: {
                 <p className="ph-wake-heard" style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>{aliasList}</p>
               </details>
             )}
+          </>
+        )}
+        {(showExactAlarmBtn || showBatteryBtn) && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            {showExactAlarmBtn && (
+              <button
+                type="button"
+                onClick={p.onExactAlarm}
+                style={{
+                  padding: '5px 10px',
+                  fontSize: 11,
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,110,110,.55)',
+                  background: 'rgba(255,80,80,.18)',
+                  color: '#ffd0d0',
+                  pointerEvents: 'auto',
+                  cursor: 'pointer',
+                }}
+              >
+                Allow exact alarms
+              </button>
+            )}
             {showBatteryBtn && (
               <button
                 type="button"
                 onClick={p.onBatteryOpt}
                 style={{
-                  marginTop: 6,
                   padding: '5px 10px',
                   fontSize: 11,
                   borderRadius: 999,
@@ -224,7 +252,28 @@ export function PhoneHud(p: {
                 Disable battery optimization
               </button>
             )}
-          </>
+          </div>
+        )}
+        {reminderLog && (
+          <pre
+            style={{
+              margin: '6px 0 0',
+              padding: '6px 8px',
+              maxHeight: 110,
+              overflowY: 'auto',
+              borderRadius: 10,
+              background: 'rgba(0,0,0,.38)',
+              border: '1px solid rgba(255,255,255,.12)',
+              color: '#e8dcd9',
+              fontSize: 10,
+              lineHeight: 1.35,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              pointerEvents: 'auto',
+            }}
+          >
+            {reminderLog}
+          </pre>
         )}
         {p.tapDebug && <p className="ph-wake-heard">{p.tapDebug}</p>}
         {livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}

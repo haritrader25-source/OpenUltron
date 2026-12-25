@@ -378,6 +378,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("stateTrace", WakeWordService.stateTrace)
         put("wakeOneShot", WakeWordService.wakeOneShot)
         put("oneShotLog", WakeWordService.oneShotLog)
+        put("exactAlarmGranted", ReminderDebugLog.canScheduleExactAlarms(activity))
+        put("reminderLog", ReminderDebugLog.read(activity))
     }
 
     private fun startWakeInternal() {
@@ -811,6 +813,40 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             }
             val out = JSObject()
             out.put("ignoring", WakeWordService.isIgnoringBatteryOptimizations(activity))
+            invoke.resolve(out)
+        }
+    }
+
+    @Command
+    fun requestExactAlarm(invoke: Invoke) {
+        activity.runOnUiThread {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ReminderDebugLog.canScheduleExactAlarms(activity)) {
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:${activity.packageName}")
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    activity.startActivity(intent)
+                } catch (e: Exception) {
+                    Log.w(TAG, "ACTION_REQUEST_SCHEDULE_EXACT_ALARM failed; opening app details", e)
+                    try {
+                        val fallback = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${activity.packageName}")
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        activity.startActivity(fallback)
+                    } catch (e2: Exception) {
+                        invoke.reject(e2.message ?: "Unable to open exact alarm settings")
+                        return@runOnUiThread
+                    }
+                }
+            }
+            val out = JSObject()
+            out.put("granted", ReminderDebugLog.canScheduleExactAlarms(activity))
             invoke.resolve(out)
         }
     }
