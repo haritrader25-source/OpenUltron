@@ -96,7 +96,7 @@ const DEFAULTS: Settings = {
   kokoroVoice: 'bm_george',
   rate: 1.05,
   model: 'ultron-free',
-  replyStyle: 'full',
+  replyStyle: 'detailed',
   callMe: 'sir',
   creator: '',
   autoListen: false,
@@ -183,8 +183,8 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
-    // Upgrade default replyStyle from short -> full once for detailed 6-10 sentence answers.
-    if (saved.replyStyleDefault !== 2) Object.assign(saved, { replyStyleDefault: 2, replyStyle: 'full' });
+    // Upgrade default replyStyle from short -> detailed once for detailed 6-10 sentence answers.
+    if (saved.replyStyleDefault !== 2) Object.assign(saved, { replyStyleDefault: 2, replyStyle: 'detailed' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
