@@ -108,30 +108,118 @@ object LocalCommandRouter {
             .trim()
     }
 
+    private fun malayalamToManglishForMatch(text: String): String {
+        val replacements = listOf(
+            "റിമൈൻഡറുകളെല്ലാം" to "ella reminder",
+            "റിമൈൻഡറുകളും" to "reminder",
+            "റിമൈൻഡറുകൾ" to "reminder",
+            "റിമൈന്ററുകൾ" to "reminder",
+            "റിമൈൻഡറും" to "reminder",
+            "റിമൈൻഡർ" to "reminder",
+            "റിമൈന്റർ" to "reminder",
+            "ബാക്കിയുണ്ടോ" to "bakki und",
+            "ബാക്കിയുണ്ട്" to "bakki und",
+            "ബാക്കിയുള്ളത്" to "bakki",
+            "ബാക്കിയുള്ള" to "bakki",
+            "ബാക്കി" to "bakki",
+            "എന്തൊക്കെയാണ്" to "enthokke",
+            "എന്തൊക്കെയുണ്ട്" to "enthokke und",
+            "എന്തൊക്കെ" to "enthokke",
+            "ഏതൊക്കെയാണ്" to "ethokke",
+            "ഏതൊക്കെ" to "ethokke",
+            "എന്തെല്ലാം" to "enthokke",
+            "ഏതെല്ലാം" to "ethokke",
+            "ഉണ്ടോ" to "und",
+            "ഉണ്ട്" to "und",
+            "ഉള്ളത്" to "und",
+            "ഉള്ള" to "und",
+            "ഇനിയുള്ള" to "ini",
+            "ഇനി" to "ini",
+            "എൻ്റെ" to "ente",
+            "എന്റെ" to "ente",
+            "ഇപ്പോൾ" to "ippo",
+            "ഇപ്പോ" to "ippo",
+            "ഇപ്പൊ" to "ippo",
+            "ലിസ്റ്റ്" to "list",
+            "ക്യാൻസൽ" to "cancel",
+            "കാൻസൽ" to "cancel",
+            "റദ്ദാക്കൂ" to "cancel",
+            "റദ്ദാക്കുക" to "cancel",
+            "കളയൂ" to "cancel",
+            "നിർത്തൂ" to "nirthu",
+            "നിർത്തുക" to "nirthu",
+            "നിർത്തു" to "nirthu",
+            "വേണ്ടാ" to "venda",
+            "വേണ്ട" to "venda",
+            "എല്ലാവരും" to "ella",
+            "എല്ലാം" to "ella",
+            "എല്ലാ" to "ella",
+            "അവസാനത്തെ" to "last",
+            "അവസാന" to "last",
+            "ലാസ്റ്റ്" to "last",
+            "ചെയ്യൂ" to "cheyyu",
+            "ചെയ്യുക" to "cheyyu",
+            "ചെയ്യണേ" to "cheyyu",
+            "ചെയ്യ്" to "cheyyu",
+            "പറയൂ" to "parayu",
+            "പറയാമോ" to "parayu",
+            "കാണിക്കൂ" to "show",
+            "ഓർമ്മിപ്പിക്കാൻ" to "ormippikkaan",
+            "ഓർമിപ്പിക്കാൻ" to "ormippikkaan",
+            "ഓർമ്മിപ്പിക്കൂ" to "ormippikku",
+            "ഓർമ്മിപ്പിക്കുക" to "ormippikku",
+            "ഓർമ്മിപ്പിക്കണേ" to "ormippikku",
+            "ഓർമിപ്പിക്കൂ" to "ormippikku",
+            "ഓർമിപ്പിക്കണേ" to "ormippikku",
+            "ഓർമ്മിക്കൂ" to "ormippikku",
+            "ഓർമിക്കൂ" to "ormippikku",
+            "ഓർമ്മിപ്പ" to "ormippik",
+            "ഓർമിപ്പ" to "ormippik",
+            "ഉറങ്ങിക്ക" to "urangikk",
+        )
+        var out = text.lowercase(Locale.ROOT)
+        for ((src, dst) in replacements) {
+            out = out.replace(src, " $dst ")
+        }
+        return out.replace(Regex("\\s+"), " ").trim()
+    }
+
+    private val HAS_CREATE_VERB_RE = Regex(
+        "\\b(?:ormippik\\w*|ormipik\\w*|ormippikkaan|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|urangikk\\w*|orangikk\\w*|urampikk\\w*)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val HAS_TIME_EXPR_RE = Regex(
+        "\\b\\d{1,2}[:.]\\d{2}\\b|\\b\\d+\\s*(?:seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|mani|manikku|manikk|nu|nnu|am|pm)\\b|മണി|മിനി|മണിക്കൂർ|സെക്കൻഡ്",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun isMalayalamPreferred(raw: String): Boolean =
         MALAYALAM_SCRIPT.containsMatchIn(raw) || MANGLISH_HINT.containsMatchIn(raw)
 
     /**
      * Routes a spoken/typed command deterministically before any LLM call.
+     * Order: CANCEL -> LIST -> CREATE (only when create verb + time present) -> TIME/DATE/BATTERY.
      * @param source `"service"` when called from WakeWordService, `"foreground"` when called from VoicePlugin.
      */
     fun route(context: Context, rawText: String, source: String): RouteResult? {
         val cleaned = stripWakeFiller(normalize(rawText))
         if (cleaned.isEmpty()) return null
         val lower = cleaned.lowercase(Locale.ROOT)
+        val matchText = malayalamToManglishForMatch(cleaned)
         val useMl = isMalayalamPreferred(cleaned)
 
-        // 0. Reminder list & cancel FIRST (deterministic, never hits LLM or clarification guard).
-        val cancelMatch = parseCancelReminder(cleaned)
+        // 1. CANCEL FIRST (deterministic: reminder + cancel/nirthu/venda, before list and create).
+        val cancelMatch = parseCancelReminder(cleaned, matchText)
         if (cancelMatch != null) {
             return cancelReminder(context, cancelMatch.query, cancelMatch.cancelAll, useMl, source)
         }
-        if (isReminderListQuery(lower, cleaned)) {
+
+        // 2. LIST SECOND (reminder + enthokke/bakki/und/list/ini, NO ormippikku, NO time).
+        if (isReminderListQuery(matchText, cleaned)) {
             return listReminders(context, useMl, source)
         }
 
-        // 1. Reminder FIRST (so "1 manikku food kazhikkan ormippikku" never hits time intent,
-        //    and unmatched reminder requests ask for clarification instead of hitting the LLM).
+        // 3. CREATE THIRD (only when create verb + time are present).
         val reminder = parseReminder(cleaned, System.currentTimeMillis())
         if (reminder != null) {
             val triggerClock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(reminder.triggerAtMs))
@@ -565,50 +653,36 @@ object LocalCommandRouter {
 
     private data class CancelMatch(val query: String, val cancelAll: Boolean)
 
-    private fun isReminderListQuery(lower: String, raw: String): Boolean {
-        if (Regex("^(?:(?:enthokke|ethokke|entokke)\\s+reminders?(?:\\s+(?:und|undu|aano|aanu|ulathu|ullathu))?|reminders?\\s+(?:list|ethokke|enthokke|entokke|und|undu|show|undo)(?:\\s+(?:parayu|para|please|pls))?|(?:list|show|what|which|my|pending|active|all)(?:\\s+(?:are|is|my|the|all|pending|active))?\\s+reminders?(?:\\s+(?:list|do i have|pending|today|now|please))?|reminders?)$", RegexOption.IGNORE_CASE).matches(lower)) {
-            return true
-        }
-        if (Regex("^(?:എന്തൊക്കെ|ഏതൊക്കെ|എന്ത്)\\s+(?:റിമൈൻഡർ|റിമൈൻഡറുകൾ|reminder)\\s*(?:ഉണ്ട്|ഉള്ളത്|പറയൂ|പറയാമോ)?$|^(?:റിമൈൻഡർ|റിമൈൻഡറുകൾ)\\s*(?:ലിസ്റ്റ്|എന്തൊക്കെ|ഏതൊക്കെ|ഉണ്ടോ|കാണിക്കൂ|പറയൂ)(?:\\s*(?:പറയൂ|പറയാമോ))?$").matches(raw)) {
-            return true
-        }
-        return false
+    private fun isReminderListQuery(matchText: String, raw: String): Boolean {
+        if (!Regex("\\breminders?\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)) return false
+        if (HAS_CREATE_VERB_RE.containsMatchIn(matchText)) return false
+        if (HAS_TIME_EXPR_RE.containsMatchIn(matchText) || HAS_TIME_EXPR_RE.containsMatchIn(raw)) return false
+        // Standalone "reminder" / "reminders" or any list/pending indicator word.
+        if (Regex("^reminders?$", RegexOption.IGNORE_CASE).matches(matchText)) return true
+        return Regex("\\b(?:enthokke|ethokke|entokke|bakki\\w*|und\\w*|list|ini|show|pending|active|what|which|ethra|ippo)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(matchText)
     }
 
-    private fun parseCancelReminder(raw: String): CancelMatch? {
-        val t = raw.trim()
-        // Cancel all: "all reminders cancel", "cancel all reminders", "ella reminder um cancel"
-        if (Regex("^(?:cancel|delete|remove|clear)\\s+(?:all|every)(?:\\s+(?:my|the))?\\s+reminders?$|^(?:all|ella|എല്ലാ)\\s+(?:reminders?|റിമൈൻഡറുകളും|റിമൈൻഡറും|റിമൈൻഡർ)\\s*(?:um|ഉം)?\\s*(?:cancel|delete|remove|clear|ക്യാൻസൽ|റദ്ദാക്കൂ)(?:\\s*(?:cheyyu|chey|ചെയ്യൂ|ചെയ്യുക))?$", RegexOption.IGNORE_CASE).matches(t)) {
-            return CancelMatch(query = "", cancelAll = true)
-        }
-        // Cancel last / generic: "reminder cancel cheyyu", "cancel reminder", "cancel last reminder"
-        if (Regex("^(?:(?:last|latest|recent|the|my|oru)\\s+)?(?:reminders?|റിമൈൻഡർ|റിമൈൻഡറുകൾ)\\s*(?:cancel|delete|remove|clear|stop|ക്യാൻസൽ|ക്യാൻസൽ|റദ്ദാക്കൂ|കളയൂ)(?:\\s*(?:cheyyu|cheyy|chey|ചെയ്യൂ|ചെയ്യുക|ചെയ്യണേ))?$|^(?:cancel|delete|remove|stop)\\s+(?:the\\s+|my\\s+|last\\s+|latest\\s+|recent\\s+)*(?:reminders?|റിമൈൻഡർ)$|^(?:അവസാന|ലാസ്റ്റ്)\\s+(?:റിമൈൻഡർ|reminder)\\s*(?:cancel|ക്യാൻസൽ|റദ്ദാക്കൂ)(?:\\s*(?:cheyyu|ചെയ്യൂ))?$", RegexOption.IGNORE_CASE).matches(t)) {
-            return CancelMatch(query = "", cancelAll = false)
-        }
-        // Cancel by task (Manglish/Malayalam): "chaya reminder cancel", "chaya reminder cancel cheyyu", "ചായ റിമൈൻഡർ ക്യാൻസൽ"
-        val afterRe = Regex(
-            "^(.+?)\\s+(?:reminders?|റിമൈൻഡർ|റിമൈൻഡറുകൾ)?\\s*(?:cancel|delete|remove|stop|ക്യാൻസൽ|റദ്ദാക്കൂ|കളയൂ)(?:\\s*(?:cheyyu|cheyy|chey|ചെയ്യൂ|ചെയ്യുക|ചെയ്യണേ))?$",
-            RegexOption.IGNORE_CASE
+    private fun parseCancelReminder(raw: String, matchText: String): CancelMatch? {
+        val hasRem = Regex("\\breminders?\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        val hasCancelWord = Regex("\\b(?:cancel|delete|remove|clear|stop|nirthu|nirth|venda|vendaa)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        if (!hasRem || !hasCancelWord) return null
+
+        val cancelAll = Regex("\\b(?:all|every|ella)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        if (cancelAll) return CancelMatch(query = "", cancelAll = true)
+
+        val fillerWords = setOf(
+            "reminder", "reminders", "cancel", "delete", "remove", "clear", "stop",
+            "nirthu", "nirth", "venda", "vendaa", "cheyyu", "cheyy", "chey", "please", "plz", "pls",
+            "last", "latest", "recent", "the", "my", "ente", "oru", "for", "about", "to", "a", "an",
+            "ippo", "ippol", "ini", "um", "aano", "aanu", "parayu"
         )
-        afterRe.find(t)?.let { m ->
-            val rawQ = m.groupValues[1]
-                .replace(Regex("\\s*(?:reminders?|റിമൈൻഡർ|last|latest|the|my|oru)$", RegexOption.IGNORE_CASE), "")
-                .trim()
-            val hasRemWord = Regex("reminder|റിമൈൻഡ", RegexOption.IGNORE_CASE).containsMatchIn(t)
-            if (hasRemWord && rawQ.isNotEmpty() && !Regex("^(?:last|latest|recent|the|my|all|ella|അവസാന|എല്ലാ)$", RegexOption.IGNORE_CASE).matches(rawQ)) {
-                return CancelMatch(query = rawQ, cancelAll = false)
-            }
-        }
-        // Cancel by task (English): "cancel chaya reminder", "cancel reminder for chaya", "delete food reminder"
-        val beforeRe = Regex(
-            "^(?:cancel|delete|remove|stop)\\s+(?:the\\s+|my\\s+)?(?:reminder(?:\\s+(?:for|about|to))?\\s+(.+)|(.+?)\\s+reminders?)$",
-            RegexOption.IGNORE_CASE
-        )
-        beforeRe.find(t)?.let { m ->
-            val q = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
-            if (q.isNotEmpty()) return CancelMatch(query = q, cancelAll = false)
-        }
-        return null
+        val taskTokens = matchText
+            .split(Regex("[\\s,.!?;:…—–।-]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in fillerWords }
+        val query = taskTokens.joinToString(" ").trim()
+        return CancelMatch(query = query, cancelAll = false)
     }
 
     private fun readPendingReminders(context: Context): MutableList<JSONObject> {
