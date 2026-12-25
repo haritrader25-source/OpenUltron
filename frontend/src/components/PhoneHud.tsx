@@ -197,9 +197,6 @@ export function PhoneHud(p: {
             <p className="ph-wake-heard">
               RMS: {rmsText} ({rmsCount}) · Blocked: {blockedReason || 'none'}
             </p>
-            <p className="ph-wake-heard">
-              exactAlarm:{exactAlarmGranted == null ? '?' : exactAlarmGranted ? 'YES' : 'NO'} · batteryOpt:{wakeStatus?.ignoringBatteryOpt ? 'IGNORED' : 'ACTIVE'}
-            </p>
             {stateTrace && <p className="ph-wake-heard">{stateTrace}</p>}
             {oneShotLog && <p className="ph-wake-heard">{oneShotLog}</p>}
             {lastCompare && <p className="ph-wake-heard">{lastCompare}</p>}
@@ -213,6 +210,11 @@ export function PhoneHud(p: {
               </details>
             )}
           </>
+        )}
+        {wakeStatus != null && (
+          <p className="ph-wake-heard">
+            exactAlarm:{exactAlarmGranted ? 'YES' : 'NO'} · batteryOpt:{wakeStatus.ignoringBatteryOpt ? 'IGNORED' : 'ACTIVE'}
+          </p>
         )}
         {(showExactAlarmBtn || showBatteryBtn) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>

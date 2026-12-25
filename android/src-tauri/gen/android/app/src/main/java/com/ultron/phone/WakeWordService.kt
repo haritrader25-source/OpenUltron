@@ -1555,7 +1555,7 @@ class WakeWordService : Service() {
                 speakHeadlessly("Please add a Gemini API key in the app first.")
                 return@execute
             }
-            val sysPrompt = "You are Ultron, a concise voice assistant. Reply in one to three short spoken sentences with no markdown. If the user speaks Malayalam, reply in Malayalam script (ml-IN). If the user speaks English, reply in English."
+            val sysPrompt = "You are Ultron, a concise voice assistant. Reply in one to three short spoken sentences with no markdown. If the user speaks Malayalam, reply in Malayalam script (ml-IN). If the user speaks English, reply in English. Never claim to set or confirm a reminder, alarm, or timer."
             val messages = JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sysPrompt))
                 put(JSONObject().put("role", "user").put("content", commandText))

@@ -1043,6 +1043,10 @@ export function UltronPage() {
           console.info(local.log);
           setTapDebug(local.log);
         }
+        if (local.intent?.startsWith('tool_reminder')) {
+          if (local.log) say({ role: 'system', text: local.log });
+          void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+        }
         say({ role: 'ultron', text: local.reply });
         go('speaking');
         await playBrowser(local.reply, runId);
@@ -1725,13 +1729,25 @@ export function UltronPage() {
 
   useEffect(() => {
     if (!onPhone()) return;
-    void getBatteryStatus()
-      .then((res) => setIgnoringBatteryOpt(!!res?.ignoring))
-      .catch(() => undefined);
-    // Load persisted reminderLog + exactAlarmGranted immediately even if wake is OFF.
-    void getWakeStatus()
-      .then((st) => setWakeStatus(st))
-      .catch(() => undefined);
+    const refresh = () => {
+      void getBatteryStatus()
+        .then((res) => setIgnoringBatteryOpt(!!res?.ignoring))
+        .catch(() => undefined);
+      // Load persisted reminderLog + exactAlarmGranted immediately even if wake is OFF.
+      void getWakeStatus()
+        .then((st) => setWakeStatus(st))
+        .catch(() => undefined);
+    };
+    refresh();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   const wakeToggleStartedRef = useRef(false);
