@@ -1,5 +1,6 @@
 package com.ultron.phone
 
+import android.app.ActivityManager
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -29,7 +30,7 @@ object MediaPlayerHelper {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"
 
     private val PLAY_VERB_RE = Regex(
-        "\\b(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*)?|open|id|idu|idumo|kekk\\w*|kaananam|kaanikku|start|put|vakk\\w*|vekk\\w*)\\b|പ്ലേ|കാണിക്കൂ|ഇടൂ|ഇട്|തുറക്കൂ|കേൾക്ക",
+        "\\b(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*|\\s*aak\\w*|\\s*ak\\w*)?|open(?:\\s*aak\\w*|\\s*ak\\w*|\\s*chey\\w*)?|aakki|akki|cheyyanam|thurannu|thuranu|thurakku|id|idu|idumo|kekk\\w*|kaananam|kaanikku|kaattu|start|put|vakk\\w*|vekk\\w*|vechu)\\b|പ്ലേ|കാണിക്കൂ|ഇടൂ|ഇട്|തുറന്നു|തുറക്കൂ|ഓപ്പൺ|ആക്കി|ചെയ്യണം|കേൾക്ക",
         RegexOption.IGNORE_CASE
     )
     private val MEDIA_NOUN_RE = Regex(
@@ -42,12 +43,27 @@ object MediaPlayerHelper {
             "(?:(?:youtube|youtubil|yt\\s*music|musicil|spotify|spotifyil|യൂട്യൂബ്|യൂട്യൂബിൽ|സ്പോട്ടിഫൈ|സ്പോട്ടിഫൈയിൽ)\\s*)?" +
             "(?:(?:official\\s+)?(?:trailer|teaser|song|paattu|pattu|video|music|bgm|ട്രെയിലർ|ടീസർ|പാട്ട്|വീഡിയോ)\\s*)?" +
             "(?:(?:youtube|youtubil|yt\\s*music|musicil|spotify|spotifyil|യൂട്യൂബ്|യൂട്യൂബിൽ|സ്പോട്ടിഫൈ|സ്പോട്ടിഫൈയിൽ)\\s*)?" +
-            "(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*)?|open|idu?|kaanikku|പ്ലേ\\s*ചെയ്യ?ൂ?|പ്ലേ|കാണിക്കൂ|ഇടൂ?)?" +
+            "(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*|\\s*cheyyanam)?|open(?:\\s*aakki|\\s*akki|\\s*chey\\w*)?|thurannu|thuranu|thurakku|aakki|akki|idu?|kaanikku|പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം)?|പ്ലേ|ഓപ്പൺ\\s*ആക്കി|ഓപ്പൺ|തുറക്കൂ|കാണിക്കൂ|ഇടൂ?)?" +
             "[\\s,.!?;:।]*$",
         RegexOption.IGNORE_CASE
     )
     private val YES_CONFIRM_RE = Regex(
-        "^(?:(?:hey|ok|okay|ultron)[\\s,.!?-]*)*(?:yes|yeah|yep|yup|sure|ok|okay|play|play\\s+it|athe|aa|haan|seri|play\\s+chey\\w*|അതെ|ശരി|പ്ലേ\\s*ചെയ്യ?ൂ?|ആ|ഉവ്വ്)[\\s,.!?;:।]*$",
+        "^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\\s,.!?-]*)*" +
+            "(?:yes|yeah|yep|yup|sure|ok|okay|athe|aa|haan|seri|do\\s+it|go\\s+ahead|" +
+            "play(?:\\s+(?:it|that|this|chey\\w*|cheyyanam))?|" +
+            "open(?:\\s+(?:it|that|this|aakki|akki|chey\\w*|cheyyanam))?|" +
+            "thurannu|thuranu|thurakku|aakki|akki|cheyyanam|" +
+            "അതെ|ശരി|ആ|ഉവ്വ്|പ്ലേ(?:\\s*ചെയ്യ?(?:ൂ|ണം)?)?|ഓപ്പൺ(?:\\s*ആക്കി)?|തുറക്കൂ)" +
+            "[\\s,.!?;:।]*$",
+        RegexOption.IGNORE_CASE
+    )
+    // Direct execute-last-media utterances even when assistant didn't ask a question ("open aakki", "play cheyyanam").
+    private val BARE_PLAY_ACTION_RE = Regex(
+        "^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\\s,.!?-]*)*" +
+            "(?:athu?|ithu?|it|that)?\\s*" +
+            "(?:play(?:\\s*(?:chey|cheyyu|cheyyanam|aakki|akki))?|open(?:\\s*(?:aakki|akki|chey|cheyyu|cheyyanam))?|thurakku|thurannu|aakki|akki|cheyyanam|" +
+            "പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം)?|ഓപ്പൺ\\s*ആക്കി|തുറക്കൂ)" +
+            "[\\s,.!?;:।]*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -64,11 +80,22 @@ object MediaPlayerHelper {
         val notInstalled: Boolean = false,
         val offerYoutube: Boolean = false,
         val log: String = "",
+        val correctedText: String = "",
+    )
+
+    data class LaunchResult(
+        val launched: Boolean,
+        val foregroundConfirmed: Boolean,
+        val intentUri: String,
+        val packageName: String,
+        val error: String,
+        val spokenText: String,
+        val log: String,
     )
 
     private fun isMalayalamPreferred(raw: String): Boolean =
         Regex("[\\u0D00-\\u0D7F]").containsMatchIn(raw) ||
-            Regex("\\b(chey|cheyyu|youtubil|spotifyil|musicil|athu|athinte|ithu|paattu|pattu|aanu|parayu)\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+            Regex("\\b(chey|cheyyu|cheyyanam|aakki|akki|thurannu|youtubil|spotifyil|musicil|athu|athinte|ithu|paattu|pattu|aanu|parayu)\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw)
 
     fun isInstalled(context: Context, packageName: String): Boolean {
         return try {
@@ -83,27 +110,45 @@ object MediaPlayerHelper {
     }
 
     /**
-     * Parses a spoken/typed media play request (or "yes" accepting a previous YouTube fallback offer).
+     * Parses a spoken/typed media play request (or "yes"/"open aakki"/"play cheyyanam" confirming a pending_action).
      * Returns null when the utterance is not a media playback request.
      */
     fun planMedia(context: Context, rawText: String): MediaPlan? {
-        val clean = rawText.trim()
+        val lastMedia = ConversationContext.getLastMediaSubject(context)
+        val currentTopic = ConversationContext.getCurrentTopic(context)
+        val strippedWake = rawText.trim()
             .replace(Regex("^(?:(?:hey|ok|okay)\\s+)?(?:ultron|friday|vision|jarvis)[\\s,.!?-]*", RegexOption.IGNORE_CASE), "")
             .replace(Regex("[\\s,.!?;:।]+$"), "")
             .trim()
-        if (clean.isEmpty()) return null
+        if (strippedWake.isEmpty()) return null
+
+        // STT fix in movie context: "driver" -> "trailer"
+        val clean = ConversationContext.correctMovieStt(strippedWake, lastMedia, currentTopic)
         val useMl = isMalayalamPreferred(clean)
 
-        // 0. Check pending YouTube offer when Spotify / YouTube Music wasn't installed.
+        // 0. Check pending_action saved when Ultron asked "Trailer play cheyyano?" or YouTube fallback offer.
+        val pendingAction = ConversationContext.consumePendingAction(context)
         val pendingOffer = ConversationContext.consumePendingMediaOffer(context)
-        if (pendingOffer.isNotEmpty() && YES_CONFIRM_RE.matches(clean)) {
-            return buildYoutubePlan(pendingOffer, useMl)
-        }
-        if (pendingOffer.isNotEmpty() && !YES_CONFIRM_RE.matches(clean)) {
-            // Re-clear already happened; continue parsing normally.
+        if (YES_CONFIRM_RE.matches(clean)) {
+            if (pendingOffer.isNotEmpty()) {
+                val p = buildYoutubePlan(pendingOffer, useMl)
+                Log.i(TAG, "pending_offer:executed query=\"$pendingOffer\"")
+                return p.copy(log = "pending_offer:executed ${p.log}", correctedText = clean)
+            }
+            if (pendingAction != null && pendingAction.query.isNotEmpty()) {
+                Log.i(TAG, "pending_action:executed app=${pendingAction.app} query=\"${pendingAction.query}\"")
+                val p = buildPlanForApp(context, pendingAction.app, pendingAction.query, useMl)
+                return p.copy(log = "pending_action:executed ${p.log}", correctedText = clean)
+            }
         }
 
-        // Must have a play verb + media/app cue (or explicit app + trailer/song).
+        // Bare action ("open aakki", "play cheyyanam") with remembered media subject.
+        if (BARE_PLAY_ACTION_RE.matches(clean) && lastMedia.isNotEmpty()) {
+            val p = buildYoutubePlan(lastMedia, useMl)
+            return p.copy(log = "media:bare_play ${p.log}", correctedText = clean)
+        }
+
+        // Must have a play verb + media/app cue.
         val hasPlayVerb = PLAY_VERB_RE.containsMatchIn(clean)
         val hasMediaCue = MEDIA_NOUN_RE.containsMatchIn(clean)
         if (!hasPlayVerb || !hasMediaCue) return null
@@ -118,22 +163,32 @@ object MediaPlayerHelper {
         val wantsTrailer = Regex("\\b(?:trailer|teaser|promo|glimpse)\\b|ട്രെയിലർ|ടീസർ").containsMatchIn(lower)
         val wantsSong = Regex("\\b(?:song|paattu|pattu|music|bgm)\\b|പാട്ട്|സോങ്").containsMatchIn(lower)
 
-        // Strip app names, play verbs, pronouns, and filler to get the clean subject/query.
+        // Strip app names, play verbs (incl. "thurannu", "open aakki", "play cheyyanam"), pronouns, and filler.
         var subject = clean
             .replace(Regex("\\b(?:on|in|from|via|using|with)\\s+(?:youtube\\s*music|yt\\s*music|youtube|spotify)\\b", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("\\b(?:youtube\\s*musicil|yt\\s*musicil|youtube\\s*music|yt\\s*music|musicil|youtubil|youtube|spotifyil|spotify|play\\s*cheyy\\w*|play\\s*chey\\w*|play|cheyyu|chey|open|start|please|pls|athinte|athu|ath|athe|ithu|ith|it|its|that|this|the|official|for\\s+me|kekk\\w*|kaananam|kaanikku|idu|id)\\b", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("യൂട്യൂബ്\\s*മ്യൂസിക്കിൽ|യൂട്യൂബ്\\s*മ്യൂസിക്|യൂട്യൂബിൽ|യൂട്യൂബ്|സ്പോട്ടിഫൈയിൽ|സ്പോട്ടിഫൈ|പ്ലേ\\s*ചെയ്യ?ൂ?|പ്ലേ|ചെയ്യ?ൂ?|കാണിക്കൂ|ഇടൂ?|അതിന്റെ|അത്|ഇത്|ട്രെയിലർ|ടീസർ|പാട്ട്|സോങ്|വീഡിയോ"), " ")
+            .replace(
+                Regex(
+                    "\\b(?:youtube\\s*musicil|yt\\s*musicil|youtube\\s*music|yt\\s*music|musicil|youtubil|youtube|spotifyil|spotify|" +
+                        "open\\s+aakki|open\\s+akki|open\\s+chey\\w*|play\\s*cheyyanam|play\\s*cheyy\\w*|play\\s*chey\\w*|play|" +
+                        "cheyyanam|cheyyu|chey|aakki|akki|thurannu|thuranu|thurakku|open|start|please|pls|" +
+                        "athinte|athu|ath|athe|ithu|ith|it|its|that|this|the|official|for\\s+me|kekk\\w*|kaananam|kaanikku|kaattu|idu|id|vechu)\\b",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+            .replace(
+                Regex("യൂട്യൂബ്\\s*മ്യൂസിക്കിൽ|യൂട്യൂബ്\\s*മ്യൂസിക്|യൂട്യൂബിൽ|യൂട്യൂബ്|സ്പോട്ടിഫൈയിൽ|സ്പോട്ടിഫൈ|ഓപ്പൺ\\s*ആക്കി|ഓപ്പൺ|ആക്കി|തുറന്നു|തുറക്കൂ|പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം)?|പ്ലേ|ചെയ്യ?(?:ൂ|ണം)?|കാണിക്കൂ|ഇടൂ?|അതിന്റെ|അത്|ഇത്|ട്രെയിലർ|ടീസർ|പാട്ട്|സോങ്|വീഡിയോ"),
+                " "
+            )
             .replace(Regex("\\b(?:trailer|teaser|song|paattu|pattu|video|music|bgm)\\b", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("[\\s,.!?;:।]+"), " ")
             .trim()
 
         // If utterance only had pronouns/app/verb ("athu YouTubil play chey", "athinte trailer play chey"), use remembered subject/topic!
         if (subject.length < 2 || PRONOUN_ONLY_RE.matches(clean)) {
-            val savedMedia = ConversationContext.getLastMediaSubject(context)
-            val topic = ConversationContext.getCurrentTopic(context)
             val fallback = when {
-                savedMedia.isNotEmpty() -> savedMedia
-                topic.isNotEmpty() -> topic
+                lastMedia.isNotEmpty() -> lastMedia
+                currentTopic.isNotEmpty() -> currentTopic
                 else -> ""
             }
             if (fallback.isNotEmpty()) {
@@ -145,31 +200,33 @@ object MediaPlayerHelper {
         }
 
         if (subject.length < 2) {
-            return null // Nothing clear to play; let LLM ask or handle naturally.
+            return null // Nothing clear to play; let LLM handle naturally.
         }
 
         val kindSuffix = when {
             wantsTrailer -> "trailer"
             wantsSong -> "song"
             else -> {
-                val lastMedia = ConversationContext.getLastMediaSubject(context).lowercase(Locale.ROOT)
-                val lastUser = ConversationContext.getLastUserText(context).lowercase(Locale.ROOT)
-                if (lastMedia.contains("trailer") || lastUser.contains("trailer") || lastUser.contains("ട്രെയിലർ")) "trailer"
-                else if (lastMedia.contains("song") || lastUser.contains("song") || lastUser.contains("പാട്ട്")) "song"
+                val lm = lastMedia.lowercase(Locale.ROOT)
+                val lu = ConversationContext.getLastUserText(context).lowercase(Locale.ROOT)
+                if (lm.contains("trailer") || lu.contains("trailer") || lu.contains("ട്രെയിലർ")) "trailer"
+                else if (lm.contains("song") || lu.contains("song") || lu.contains("പാട്ട്")) "song"
                 else ""
             }
         }
 
         val fullQuery = listOf(subject, kindSuffix).filter { it.isNotBlank() }.joinToString(" ").trim()
-        val display = fullQuery
-
-        // Save as latest media subject for follow-up replays.
         ConversationContext.setLastMediaSubject(context, fullQuery)
+        return buildPlanForApp(context, app, fullQuery, useMl).copy(correctedText = clean)
+    }
 
+    private fun buildPlanForApp(context: Context, app: String, fullQuery: String, useMl: Boolean): MediaPlan {
+        val display = fullQuery
         return when (app) {
             "spotify" -> {
                 if (!isInstalled(context, PKG_SPOTIFY)) {
                     ConversationContext.setPendingMediaOffer(context, fullQuery)
+                    ConversationContext.setPendingAction(context, "play_media", "youtube", fullQuery)
                     val msg = if (useMl) {
                         "നിന്റെ ഫോണിൽ Spotify ഇൻസ്റ്റാൾ ചെയ്തിട്ടില്ല. പകരം YouTube-ൽ $display പ്ലേ ചെയ്യണോ?"
                     } else {
@@ -177,13 +234,14 @@ object MediaPlayerHelper {
                     }
                     MediaPlan("spotify", fullQuery, display, msg, notInstalled = true, offerYoutube = true, log = "media:spotify not_installed query=\"$fullQuery\"")
                 } else {
-                    val msg = if (useMl) "$display Spotify-ൽ പ്ലേ ചെയ്യുന്നു." else "Spotify-ൽ $display play cheyyunnu."
+                    val msg = if (useMl) "$display Spotify-ൽ തുറക്കുന്നു." else "Opening $display on Spotify."
                     MediaPlan("spotify", fullQuery, display, msg, log = "media:spotify query=\"$fullQuery\"")
                 }
             }
             "youtube_music" -> {
                 if (!isInstalled(context, PKG_YT_MUSIC)) {
                     ConversationContext.setPendingMediaOffer(context, fullQuery)
+                    ConversationContext.setPendingAction(context, "play_media", "youtube", fullQuery)
                     val msg = if (useMl) {
                         "നിന്റെ ഫോണിൽ YouTube Music ഇൻസ്റ്റാൾ ചെയ്തിട്ടില്ല. പകരം YouTube-ൽ $display പ്ലേ ചെയ്യണോ?"
                     } else {
@@ -191,7 +249,7 @@ object MediaPlayerHelper {
                     }
                     MediaPlan("youtube_music", fullQuery, display, msg, notInstalled = true, offerYoutube = true, log = "media:yt_music not_installed query=\"$fullQuery\"")
                 } else {
-                    val msg = if (useMl) "$display YouTube Music-ൽ പ്ലേ ചെയ്യുന്നു." else "$display YouTube Music-ൽ play cheyyunnu."
+                    val msg = if (useMl) "$display YouTube Music-ൽ തുറക്കുന്നു." else "Opening $display on YouTube Music."
                     MediaPlan("youtube_music", fullQuery, display, msg, log = "media:yt_music query=\"$fullQuery\"")
                 }
             }
@@ -204,17 +262,17 @@ object MediaPlayerHelper {
         val url = if (videoId.isNotEmpty()) {
             "youtube://watch?v=$videoId"
         } else {
-            "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
+            ""
         }
         val confirm = if (useMl) {
-            "$query പ്ലേ ചെയ്യുന്നു."
+            "$query തുറക്കുന്നു."
         } else {
-            "$query play cheyyunnu."
+            "Opening $query."
         }
         val log = if (videoId.isNotEmpty()) {
-            "media:youtube videoId=$videoId query=\"$query\""
+            "media:youtube videoId=$videoId query=\"$query\" uri=$url"
         } else {
-            "media:youtube fallback=search query=\"$query\""
+            "media:youtube videoId=NONE query=\"$query\""
         }
         Log.i(TAG, log)
         return MediaPlan(
@@ -247,11 +305,19 @@ object MediaPlayerHelper {
             }
             val html = conn.inputStream.bufferedReader().use { r ->
                 val sb = StringBuilder()
-                val buf = CharArray(8192)
-                while (sb.length < 700_000) {
+                val buf = CharArray(16384)
+                var checkAt = 600_000
+                while (sb.length < 2_500_000) {
                     val n = r.read(buf)
                     if (n < 0) break
                     sb.append(buf, 0, n)
+                    if (sb.length >= checkAt) {
+                        val hit = YT_RENDERER_ID_RE.find(sb)
+                        if (hit != null) {
+                            return hit.groupValues[1]
+                        }
+                        checkAt = sb.length + 128_000
+                    }
                 }
                 sb.toString()
             }
@@ -266,10 +332,71 @@ object MediaPlayerHelper {
         }
     }
 
-    /** Launches the resolved media intent (must be called after speaking brief confirmation). */
-    fun launch(context: Context, app: String, query: String, videoId: String, url: String): Boolean {
-        val ctx = context.applicationContext
+    private fun isOurProcessForeground(): Boolean {
         return try {
+            val info = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(info)
+            info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Fires the real media intent and verifies whether our app actually left the foreground
+     * (meaning YouTube/Spotify/YT Music took over the screen). Never claims success unless
+     * the intent succeeded AND foreground handoff was confirmed.
+     */
+    fun launchWithResult(
+        context: Context,
+        app: String,
+        query: String,
+        videoId: String,
+        url: String,
+        hasWindowFocus: (() -> Boolean)? = null,
+    ): LaunchResult {
+        val ctx = context.applicationContext
+        val useMl = isMalayalamPreferred(query)
+        val pkg = when (app) {
+            "spotify" -> PKG_SPOTIFY
+            "youtube_music" -> PKG_YT_MUSIC
+            else -> PKG_YOUTUBE
+        }
+        val appName = when (app) {
+            "spotify" -> "Spotify"
+            "youtube_music" -> "YouTube Music"
+            else -> "YouTube"
+        }
+
+        // For YouTube, if no videoId was resolved, do NOT claim playback succeeded.
+        val resolvedUri = when (app) {
+            "spotify" -> "spotify:search:${Uri.encode(query)}"
+            "youtube_music" -> "https://music.youtube.com/search?q=${Uri.encode(query)}"
+            else -> when {
+                videoId.isNotEmpty() -> "youtube://watch?v=$videoId"
+                url.isNotBlank() -> url
+                else -> ""
+            }
+        }
+
+        if (app == "youtube" && resolvedUri.isEmpty()) {
+            val err = "No matching YouTube video ID found for \"$query\""
+            val logLine = "media:launch app=$app ok=false fg=false uri=NONE err=\"$err\""
+            Log.w(TAG, logLine)
+            ReminderDebugLog.append(ctx, logLine)
+            val msg = if (useMl) {
+                "$query YouTube-ൽ കണ്ടെത്താൻ കഴിഞ്ഞില്ല."
+            } else {
+                "Failed to find \"$query\" on YouTube."
+            }
+            return LaunchResult(false, false, "", pkg, err, msg, logLine)
+        }
+
+        val wasFocused = try { hasWindowFocus?.invoke() ?: isOurProcessForeground() } catch (_: Exception) { true }
+        var usedUri = resolvedUri
+        var launchError = ""
+
+        val started = try {
             when (app) {
                 "spotify" -> {
                     val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
@@ -279,16 +406,16 @@ object MediaPlayerHelper {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     if (playIntent.resolveActivity(ctx.packageManager) != null) {
+                        usedUri = "MEDIA_PLAY_FROM_SEARCH:$PKG_SPOTIFY?q=$query"
                         ctx.startActivity(playIntent)
-                        Log.i(TAG, "Launched Spotify MEDIA_PLAY_FROM_SEARCH query=\"$query\"")
                         true
                     } else {
                         val deep = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(query)}")).apply {
                             setPackage(PKG_SPOTIFY)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        usedUri = "spotify:search:${Uri.encode(query)}"
                         ctx.startActivity(deep)
-                        Log.i(TAG, "Launched Spotify deep link query=\"$query\"")
                         true
                     }
                 }
@@ -300,51 +427,102 @@ object MediaPlayerHelper {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     if (playIntent.resolveActivity(ctx.packageManager) != null) {
+                        usedUri = "MEDIA_PLAY_FROM_SEARCH:$PKG_YT_MUSIC?q=$query"
                         ctx.startActivity(playIntent)
-                        Log.i(TAG, "Launched YouTube Music MEDIA_PLAY_FROM_SEARCH query=\"$query\"")
                         true
                     } else {
                         val deep = Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=${Uri.encode(query)}")).apply {
                             setPackage(PKG_YT_MUSIC)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        usedUri = "https://music.youtube.com/search?q=${Uri.encode(query)}"
                         ctx.startActivity(deep)
-                        Log.i(TAG, "Launched YouTube Music search link query=\"$query\"")
                         true
                     }
                 }
                 else -> {
-                    if (videoId.isNotEmpty()) {
-                        val ytDeep = Intent(Intent.ACTION_VIEW, Uri.parse("youtube://watch?v=$videoId")).apply {
-                            setPackage(PKG_YOUTUBE)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        try {
-                            ctx.startActivity(ytDeep)
-                            Log.i(TAG, "Launched youtube://watch?v=$videoId")
-                            return true
-                        } catch (_: Exception) {
-                            val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            ctx.startActivity(web)
-                            Log.i(TAG, "Launched web YouTube watch?v=$videoId")
-                            return true
-                        }
-                    }
-                    val target = if (url.isNotBlank()) url else "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
-                    val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                    val ytDeep = Intent(Intent.ACTION_VIEW, Uri.parse(resolvedUri)).apply {
+                        setPackage(PKG_YOUTUBE)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    ctx.startActivity(fallback)
-                    true
+                    try {
+                        usedUri = resolvedUri
+                        ctx.startActivity(ytDeep)
+                        true
+                    } catch (e: Exception) {
+                        if (videoId.isNotEmpty()) {
+                            val webUri = "https://www.youtube.com/watch?v=$videoId"
+                            val web = Intent(Intent.ACTION_VIEW, Uri.parse(webUri)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            usedUri = webUri
+                            ctx.startActivity(web)
+                            true
+                        } else {
+                            throw e
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Media launch failed (app=$app, query=$query)", e)
+            launchError = e.message ?: e.javaClass.simpleName
+            Log.e(TAG, "Media launch failed (app=$app, uri=$usedUri, err=$launchError)", e)
             false
         }
+
+        if (!started) {
+            val logLine = "media:launch app=$app ok=false fg=false uri=$usedUri err=\"$launchError\""
+            Log.w(TAG, logLine)
+            ReminderDebugLog.append(ctx, logLine)
+            val msg = if (useMl) {
+                "$appName open cheyyan pattiyilla: $launchError"
+            } else {
+                "Failed to open $appName: $launchError"
+            }
+            return LaunchResult(false, false, usedUri, pkg, launchError, msg, logLine)
+        }
+
+        // Wait briefly (up to 900ms) for Android to hand focus/foreground over to YouTube/Spotify/YT Music.
+        var fgConfirmed = false
+        if (wasFocused) {
+            val deadline = System.currentTimeMillis() + 900L
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(150L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                val stillFocused = try {
+                    hasWindowFocus?.invoke() ?: isOurProcessForeground()
+                } catch (_: Exception) {
+                    true
+                }
+                if (!stillFocused || !isOurProcessForeground()) {
+                    fgConfirmed = true
+                    break
+                }
+            }
+        }
+
+        val logLine = "media:launch app=$app ok=true fg=$fgConfirmed uri=$usedUri err=none"
+        Log.i(TAG, logLine)
+        ReminderDebugLog.append(ctx, logLine)
+
+        val spoken = if (fgConfirmed) {
+            if (useMl) "$query $appName-ൽ open aakki." else "$query opened in $appName."
+        } else {
+            if (useMl) {
+                "$appName launch cheythu, pakshe screen-il open aayi ennu confirm cheyyan pattiyilla."
+            } else {
+                "Sent launch request to $appName, but could not confirm it came to foreground."
+            }
+        }
+        return LaunchResult(true, fgConfirmed, usedUri, pkg, "", spoken, logLine)
     }
+
+    /** Convenience wrapper for simple callers. */
+    fun launch(context: Context, app: String, query: String, videoId: String, url: String): Boolean =
+        launchWithResult(context, app, query, videoId, url).launched
 
     /** Lightweight web lookup for latest news / trailer questions inside WakeWordService (headless). */
     fun fetchLatestWebContext(rawQuery: String): String {

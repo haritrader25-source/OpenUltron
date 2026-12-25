@@ -218,6 +218,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
     : '';
   const styleRules =
     'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ' +
+    'Never claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher can open and verify apps. ' +
     'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
@@ -1213,23 +1214,40 @@ export function UltronPage() {
         }
         return finishTurn('tts_done');
       }
-      // YouTube / Spotify / YouTube Music playback commands (including pronouns like "athinte trailer play chey").
+      // YouTube / Spotify / YouTube Music playback commands (incl. "open aakki", "play chey", "play cheyyanam", "yes" for pending_action).
       if (onPhone()) {
         const media = await planMediaCommand(text);
         if (runId !== runIdRef.current) return;
-        if (media?.handled && media.confirmText) {
+        if (media?.handled) {
           if (media.log) {
             console.info(media.log);
             setTapDebug(media.log);
           }
-          say({ role: 'ultron', text: media.confirmText });
-          recordConversationTurn(text, media.confirmText);
-          go('speaking');
-          await playBrowser(media.confirmText, runId);
-          if (runId !== runIdRef.current) return;
-          if (!media.notInstalled) {
-            void launchMedia(media);
+          if (media.notInstalled && media.confirmText) {
+            say({ role: 'ultron', text: media.confirmText });
+            recordConversationTurn(text, media.confirmText);
+            go('speaking');
+            await playBrowser(media.confirmText, runId);
+            if (runId !== runIdRef.current) return;
+            abortRef.current = null;
+            return finishTurn('tts_done');
           }
+          const launchRes = await launchMedia(media);
+          if (runId !== runIdRef.current) return;
+          if (launchRes.log) {
+            console.info(launchRes.log);
+            setTapDebug(launchRes.log);
+          }
+          if (!launchRes.launched || !launchRes.foregroundConfirmed) {
+            if (launchRes.log) say({ role: 'system', text: launchRes.log });
+          }
+          const replyText = launchRes.spokenText || (launchRes.launched ? 'Opening media.' : 'Failed to open media.');
+          say({ role: 'ultron', text: replyText });
+          recordConversationTurn(text, replyText);
+          void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+          go('speaking');
+          await playBrowser(replyText, runId);
+          if (runId !== runIdRef.current) return;
           abortRef.current = null;
           return finishTurn('tts_done');
         }

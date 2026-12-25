@@ -21,9 +21,46 @@ object ConversationContext {
     private const val KEY_TOPIC = "current_topic"
     private const val KEY_LAST_MEDIA = "last_media_subject"
     private const val KEY_PENDING_MEDIA = "pending_media_offer"
+    private const val KEY_PENDING_ACTION = "pending_action"
     private const val KEY_LAST_USER = "last_user_text"
     const val HISTORY_LIMIT = 10
     private val lock = Any()
+
+    data class PendingAction(
+        val type: String, // "play_media"
+        val app: String,  // "youtube" | "spotify" | "youtube_music"
+        val query: String,
+    )
+
+    private val MOVIE_CONTEXT_RE = Regex(
+        "\\b(?:youtube|youtubil|spotify|spotifyil|movie|film|padam|padathinte|trailer|teaser|cinema|actor|hero|mammootty|mohanlal|athimanoharam|bazooka|empuraan|watch|play|open|thurannu|thuranu|aakki|akki)\\b|" +
+            "യൂട്യൂബ്|സ്പോട്ടിഫൈ|ട്രെയിലർ|ടീസർ|സിനിമ|പടം|പടത്തിന്റെ|ഓപ്പൺ|പ്ലേ",
+        RegexOption.IGNORE_CASE
+    )
+    private val PLAY_CONFIRM_QUESTION_RE = Regex(
+        "(?:(?:trailer|teaser|song|video|paattu|ട്രെയിലർ|ടീസർ|പാട്ട്|വീഡിയോ).{0,32}(?:play|open|പ്ലേ|തുറ)\\s*(?:cheyy?ano|cheyyam|ചെയ്യണോ|ചെയ്യാമോ))|" +
+            "(?:want\\s+me\\s+to\\s+play|shall\\s+i\\s+play|should\\s+i\\s+play|play\\s+cheyy?ano|open\\s+cheyy?ano|പ്ലേ\\s*ചെയ്യണോ|തുറക്കണോ)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Corrects common STT mishear "driver" -> "trailer" when in movie/media context. */
+    fun correctMovieStt(rawText: String, lastMedia: String = "", topic: String = ""): String {
+        val text = rawText.trim()
+        if (text.isEmpty()) return text
+        val hasDriver = Regex("\\bdriver\\b|ഡ്രൈവർ", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        if (!hasDriver) return text
+        val inMovieContext = MOVIE_CONTEXT_RE.containsMatchIn(text) ||
+            MOVIE_CONTEXT_RE.containsMatchIn(lastMedia) ||
+            MOVIE_CONTEXT_RE.containsMatchIn(topic)
+        if (!inMovieContext) return text
+        val fixed = text
+            .replace(Regex("\\bdriver\\b", RegexOption.IGNORE_CASE), "trailer")
+            .replace("ഡ്രൈവർ", "ട്രെയിലർ")
+        if (fixed != text) {
+            Log.i(TAG, "stt:fix \"driver\"->\"trailer\" in=\"$text\" out=\"$fixed\"")
+        }
+        return fixed
+    }
 
     private val FOLLOW_UP_RE = Regex(
         "^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\\s,.!?-]*)*" +
@@ -206,6 +243,65 @@ object ConversationContext {
         }
     }
 
+    fun setPendingAction(context: Context, type: String, app: String, query: String) {
+        val cleanQuery = query.trim().take(80)
+        if (cleanQuery.isEmpty()) return
+        val obj = JSONObject()
+            .put("type", type)
+            .put("app", app)
+            .put("query", cleanQuery)
+        synchronized(lock) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PENDING_ACTION, obj.toString())
+                .commit()
+        }
+        Log.i(TAG, "pending_action:saved type=$type app=$app query=\"$cleanQuery\"")
+    }
+
+    fun peekPendingAction(context: Context): PendingAction? {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PENDING_ACTION, "")?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            return try {
+                val obj = JSONObject(raw)
+                val q = obj.optString("query", "").trim()
+                if (q.isEmpty()) null
+                else PendingAction(
+                    type = obj.optString("type", "play_media"),
+                    app = obj.optString("app", "youtube"),
+                    query = q
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    fun consumePendingAction(context: Context): PendingAction? {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PENDING_ACTION, "")?.trim().orEmpty()
+            if (raw.isNotEmpty()) {
+                prefs.edit().remove(KEY_PENDING_ACTION).commit()
+            }
+            if (raw.isEmpty()) return null
+            return try {
+                val obj = JSONObject(raw)
+                val q = obj.optString("query", "").trim()
+                if (q.isEmpty()) null
+                else PendingAction(
+                    type = obj.optString("type", "play_media"),
+                    app = obj.optString("app", "youtube"),
+                    query = q
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     fun getLastUserText(context: Context): String {
         synchronized(lock) {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -244,6 +340,7 @@ object ConversationContext {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val editor = prefs.edit()
             var activeTopic = prefs.getString(KEY_TOPIC, "")?.trim().orEmpty()
+            val prevMedia = prefs.getString(KEY_LAST_MEDIA, "")?.trim().orEmpty()
 
             if (u.isNotEmpty()) {
                 editor.putString(KEY_LAST_USER, u.take(200))
@@ -258,9 +355,29 @@ object ConversationContext {
             }
 
             val mediaSubject = extractMediaSubject(u, a, activeTopic)
+            val effectiveMedia = mediaSubject.ifEmpty { prevMedia }
             if (mediaSubject.isNotEmpty()) {
                 editor.putString(KEY_LAST_MEDIA, mediaSubject)
                 Log.i(TAG, "last_media_subject=\"$mediaSubject\"")
+            }
+
+            // Whenever the assistant asks "Trailer play cheyyano?" / "Want me to play ...?", save pending_action so next "yes" executes it immediately.
+            if (a.isNotEmpty() && PLAY_CONFIRM_QUESTION_RE.containsMatchIn(a)) {
+                val lowerA = (a + " " + u).lowercase(Locale.ROOT)
+                val app = when {
+                    Regex("youtube\\s*music|yt\\s*music|യൂട്യൂബ്\\s*മ്യൂസിക്").containsMatchIn(lowerA) -> "youtube_music"
+                    Regex("spotify|സ്പോട്ടിഫൈ").containsMatchIn(lowerA) -> "spotify"
+                    else -> "youtube"
+                }
+                val actionQuery = effectiveMedia.ifEmpty { activeTopic }.trim()
+                if (actionQuery.isNotEmpty()) {
+                    val obj = JSONObject()
+                        .put("type", "play_media")
+                        .put("app", app)
+                        .put("query", actionQuery.take(80))
+                    editor.putString(KEY_PENDING_ACTION, obj.toString())
+                    Log.i(TAG, "pending_action:saved (from reply) app=$app query=\"$actionQuery\"")
+                }
             }
 
             val existing = try {
@@ -318,10 +435,11 @@ object ConversationContext {
                 .remove(KEY_TOPIC)
                 .remove(KEY_LAST_MEDIA)
                 .remove(KEY_PENDING_MEDIA)
+                .remove(KEY_PENDING_ACTION)
                 .remove(KEY_LAST_USER)
                 .commit()
         }
-        Log.i(TAG, "Cleared conversation context (history + current_topic + media state)")
+        Log.i(TAG, "Cleared conversation context (history + current_topic + media state + pending_action)")
     }
 
     fun buildSystemPrompt(
@@ -348,7 +466,8 @@ object ConversationContext {
             "$lengthRule " +
             "When useful, end with one short practical suggestion (for example, \"ട്രെയിലർ പ്ലേ ചെയ്യണോ?\" or \"Trailer play cheyyano?\"), otherwise finish cleanly without generic questions. " +
             "Never use markdown, bullet lists, code blocks, JSON, or emoji. " +
-            "Never claim to set or confirm a reminder, alarm, or timer." +
+            "Never claim to set or confirm a reminder, alarm, or timer. " +
+            "Never claim you already opened, played, or loaded a YouTube/Spotify video (like \"play cheythu\" or \"video load aayi\") — only the native launcher can open and verify apps." +
             latestRule +
             topicNote +
             (if (memoryBlock.isNotBlank()) " $memoryBlock" else "")

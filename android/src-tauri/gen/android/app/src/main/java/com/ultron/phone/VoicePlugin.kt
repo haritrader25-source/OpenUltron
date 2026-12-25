@@ -927,7 +927,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 "apply" -> WakeWordService.applyCalibrationThreshold(activity)
                 "reset" -> WakeWordService.resetCalibration(activity)
-                else -> WakeWordService.stopCalibration()
+                else -> WakeWordService.stopCalibration(activity)
             }
             invoke.resolve(buildWakeStatusJson())
         }
@@ -1152,6 +1152,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 out.put("notInstalled", plan.notInstalled)
                 out.put("offerYoutube", plan.offerYoutube)
                 out.put("log", plan.log)
+                out.put("correctedText", plan.correctedText)
+                if (plan.log.isNotEmpty()) ReminderDebugLog.append(activity, plan.log)
             }
             invoke.resolve(out)
         }.start()
@@ -1164,10 +1166,24 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         } catch (_: Exception) {
             LaunchMediaArgs()
         }
-        val launched = MediaPlayerHelper.launch(activity, args.app, args.query, args.videoId, args.url)
-        val out = JSObject()
-        out.put("launched", launched)
-        invoke.resolve(out)
+        Thread {
+            val result = MediaPlayerHelper.launchWithResult(
+                activity,
+                args.app,
+                args.query,
+                args.videoId,
+                args.url,
+                hasWindowFocus = { activity.hasWindowFocus() }
+            )
+            val out = JSObject()
+            out.put("launched", result.launched)
+            out.put("foregroundConfirmed", result.foregroundConfirmed)
+            out.put("intentUri", result.intentUri)
+            out.put("error", result.error)
+            out.put("spokenText", result.spokenText)
+            out.put("log", result.log)
+            invoke.resolve(out)
+        }.start()
     }
 
     @Command

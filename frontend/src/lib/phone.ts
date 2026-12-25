@@ -370,29 +370,54 @@ export type MediaPlan = {
   notInstalled?: boolean;
   offerYoutube?: boolean;
   log?: string;
+  correctedText?: string;
 };
 
-/** Resolve YouTube / Spotify / YouTube Music playback commands (including pronouns like "athinte trailer play chey"). */
+export type LaunchMediaResult = {
+  launched: boolean;
+  foregroundConfirmed: boolean;
+  intentUri?: string;
+  error?: string;
+  spokenText?: string;
+  log?: string;
+};
+
+/** Resolve YouTube / Spotify / YouTube Music playback commands (including pending_action yes / open aakki / play cheyyanam). */
 export async function planMediaCommand(text: string): Promise<MediaPlan> {
   try {
     return await invoke<MediaPlan>('plugin:ultronvoice|plan_media', { text });
-  } catch {
+  } catch (e) {
+    console.warn('[ultron] plan_media failed:', e);
     return { handled: false };
   }
 }
 
-/** Launch the resolved media intent (called right after speaking the short confirmation). */
-export async function launchMedia(plan: Pick<MediaPlan, 'app' | 'query' | 'videoId' | 'url'>): Promise<boolean> {
+/** Launch the resolved media intent and verify foreground handoff before claiming success. */
+export async function launchMedia(plan: Pick<MediaPlan, 'app' | 'query' | 'videoId' | 'url'>): Promise<LaunchMediaResult> {
   try {
-    const r = await invoke<{ launched?: boolean }>('plugin:ultronvoice|launch_media', {
+    const r = await invoke<Partial<LaunchMediaResult>>('plugin:ultronvoice|launch_media', {
       app: plan.app ?? 'youtube',
       query: plan.query ?? '',
       videoId: plan.videoId ?? '',
       url: plan.url ?? '',
     });
-    return !!r?.launched;
-  } catch {
-    return false;
+    return {
+      launched: !!r?.launched,
+      foregroundConfirmed: !!r?.foregroundConfirmed,
+      intentUri: r?.intentUri ?? '',
+      error: r?.error ?? '',
+      spokenText: r?.spokenText ?? '',
+      log: r?.log ?? '',
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return {
+      launched: false,
+      foregroundConfirmed: false,
+      error: msg,
+      spokenText: `Failed to launch media: ${msg}`,
+      log: `media:launch ok=false fg=false err="${msg}"`,
+    };
   }
 }
 

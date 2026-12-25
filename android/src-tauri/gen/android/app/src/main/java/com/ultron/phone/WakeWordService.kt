@@ -422,12 +422,15 @@ class WakeWordService : Service() {
             return norm
         }
 
+        @Volatile private var calStartedTempService: Boolean = false
+
         fun startCalibration(context: Context, mode: String) {
             val clean = when (mode.trim().lowercase(Locale.ROOT)) {
                 "ultron" -> "ultron"
                 "noise" -> "noise"
                 else -> "off"
             }
+            val wasOff = !enabled && !running
             synchronized(calLock) {
                 if (clean == "ultron") {
                     calUltronScores.clear()
@@ -440,30 +443,60 @@ class WakeWordService : Service() {
                     calNoiseMaxWord = ""
                     calNoiseHits = 0
                 }
+                if (clean != "off" && calibrationMode == "off") {
+                    calStartedTempService = wasOff
+                }
                 calLastEvent = if (clean == "off") "" else "Listening ($clean)..."
                 calStartedAtMs = if (clean == "off") 0L else System.currentTimeMillis()
                 calibrationMode = clean
             }
-            Log.i(TAG, "wake:calibration_mode=$clean")
+            Log.i(TAG, "wake:calibration_mode=$clean tempService=$calStartedTempService")
             if (clean != "off") {
                 paused = false
                 val svc = instance
-                if (svc != null) {
+                if (svc != null && running && enabled) {
+                    svc.headlessActive = false
+                    svc.wakeTriggeredForSession = false
+                    svc.stopCommandRecognizer()
+                    svc.resumeVoskIfReady()
+                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    // Start Vosk service temporarily (even if wake toggle was OFF) so calibration always hears live audio.
+                    enabled = true
+                    start(context, preferredLang)
+                } else {
+                    calLastEvent = "Microphone permission required"
+                }
+            } else {
+                finishCalibrationService(context)
+            }
+        }
+
+        private fun finishCalibrationService(context: Context) {
+            val shouldStopTemp = synchronized(calLock) {
+                val s = calStartedTempService
+                calStartedTempService = false
+                s
+            }
+            if (shouldStopTemp) {
+                stop(context)
+            } else {
+                val svc = instance
+                if (svc != null && enabled) {
+                    paused = false
                     svc.headlessActive = false
                     svc.wakeTriggeredForSession = false
                     svc.resumeVoskIfReady()
-                } else if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    start(context, preferredLang)
                 }
             }
         }
 
-        fun stopCalibration() {
+        fun stopCalibration(context: Context? = null) {
             synchronized(calLock) {
                 calibrationMode = "off"
                 calStartedAtMs = 0L
             }
             Log.i(TAG, "wake:calibration_mode=off")
+            if (context != null) finishCalibrationService(context)
         }
 
         fun applyCalibrationThreshold(context: Context): Double {
@@ -495,6 +528,7 @@ class WakeWordService : Service() {
             lastScoreLog = line
             ReminderDebugLog.append(context, line)
             Log.i(TAG, line)
+            finishCalibrationService(context)
             return thr
         }
 
@@ -520,6 +554,7 @@ class WakeWordService : Service() {
             lastScoreLog = line
             ReminderDebugLog.append(context, line)
             Log.i(TAG, line)
+            finishCalibrationService(context)
             return thr
         }
 
@@ -2086,24 +2121,27 @@ class WakeWordService : Service() {
         debugState = "Thinking..."
         updateNotification("Thinking...")
         worker.execute {
-            // 1b. Media playback commands ("YouTubil trailer play chey", "Spotifyil X song play chey", "athinte trailer play chey").
+            // 1b. Media playback commands ("YouTube thurannu X trailer open aakki", "Spotifyil X song play chey", "yes"/"open aakki").
             val mediaPlan = MediaPlayerHelper.planMedia(this, commandText)
             if (mediaPlan != null) {
                 Log.i(TAG, mediaPlan.log)
-                ConversationContext.recordTurn(this, commandText, mediaPlan.confirmText)
-                recordHeadlessTurn(commandText, mediaPlan.confirmText)
-                speakHeadlessly(mediaPlan.confirmText)
-                if (!mediaPlan.notInstalled) {
-                    mainHandler.postDelayed({
-                        MediaPlayerHelper.launch(
-                            this,
-                            mediaPlan.app,
-                            mediaPlan.query,
-                            mediaPlan.videoId,
-                            mediaPlan.url
-                        )
-                    }, 1_400L)
+                ReminderDebugLog.append(this, mediaPlan.log)
+                if (mediaPlan.notInstalled) {
+                    ConversationContext.recordTurn(this, commandText, mediaPlan.confirmText)
+                    recordHeadlessTurn(commandText, mediaPlan.confirmText)
+                    speakHeadlessly(mediaPlan.confirmText)
+                    return@execute
                 }
+                val result = MediaPlayerHelper.launchWithResult(
+                    this,
+                    mediaPlan.app,
+                    mediaPlan.query,
+                    mediaPlan.videoId,
+                    mediaPlan.url
+                )
+                ConversationContext.recordTurn(this, commandText, result.spokenText)
+                recordHeadlessTurn(commandText, result.spokenText)
+                speakHeadlessly(result.spokenText)
                 return@execute
             }
 
