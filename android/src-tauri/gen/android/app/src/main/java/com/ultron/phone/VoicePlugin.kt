@@ -67,7 +67,7 @@ class QrArgs {
 }
 
 @InvokeArg
-class RouteArgs {
+class RouteLocalArgs {
     var text: String = ""
 }
 
