@@ -55,8 +55,8 @@ jobs:
       - name: Compute monotonic version
         run: |
           RUN_NUM="${{ github.run_number }}"
-          PATCH=$(( RUN_NUM - 30 ))
-          if [ "$PATCH" -lt 5 ]; then PATCH=5; fi
+          PATCH=$(( RUN_NUM - 31 ))
+          if [ "$PATCH" -lt 6 ]; then PATCH=6; fi
           VERSION_NAME="1.0.${PATCH}"
           VERSION_CODE=$(( 1000000 + RUN_NUM ))
           APK_NAME="Ultron-${VERSION_NAME}.apk"

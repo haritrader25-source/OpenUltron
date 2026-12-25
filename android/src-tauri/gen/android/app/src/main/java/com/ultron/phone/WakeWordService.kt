@@ -914,7 +914,7 @@ class WakeWordService : Service() {
         fun speakExternalAnnouncement(context: Context, text: String) {
             val svc = instance
             if (svc != null && !svc.voskDestroyed && svc.ttsReady && !svc.headlessActive) {
-                svc.mainHandler.post {
+                mainHandler.post {
                     svc.speakHeadlessly(text, isReminder = false)
                 }
             } else {
