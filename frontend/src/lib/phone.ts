@@ -167,14 +167,14 @@ export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
 export type ListenResult = { text: string; done?: boolean; reason?: string };
 
 /** Listen for one sentence with completion metadata (done/reason on timeout/watchdog/manual stop). */
-export async function listenOnceDetailed(lang: string): Promise<ListenResult> {
-  const r = await invoke<Partial<ListenResult>>('plugin:ultronvoice|listen', { lang });
+export async function listenOnceDetailed(lang: string, fromWake = false): Promise<ListenResult> {
+  const r = await invoke<Partial<ListenResult>>('plugin:ultronvoice|listen', { lang, fromWake });
   return { text: r?.text ?? '', done: !!r?.done, reason: r?.reason };
 }
 
 /** Listen for one sentence. Resolves '' on silence or no match. */
 export async function listenOnce(lang: string): Promise<string> {
-  const r = await listenOnceDetailed(lang);
+  const r = await listenOnceDetailed(lang, false);
   return r.text;
 }
 
@@ -185,6 +185,8 @@ export async function speakNative(text: string, lang: string): Promise<void> {
 export function stopNative(resumeWake = true, reason = 'manual_stop'): void {
   void invoke('plugin:ultronvoice|stop', { resumeWake, reason }).catch(() => undefined);
 }
+
+export type WakeSensitivityLevel = 'low' | 'medium' | 'high';
 
 export type WakeStatus = {
   enabled: boolean;
@@ -226,10 +228,20 @@ export type WakeStatus = {
   reminderLog: string;
   lockedChatCount?: number;
   memoryCount?: number;
+  wakeSensitivity?: WakeSensitivityLevel;
+  wakeScoreLog?: string;
 };
 
-export async function startWakeWord(lang: string, requestPermissions = false): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|start_wake', { lang, requestPermissions });
+export async function startWakeWord(
+  lang: string,
+  requestPermissions = false,
+  sensitivity: WakeSensitivityLevel = 'medium',
+): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|start_wake', { lang, requestPermissions, sensitivity });
+}
+
+export async function setWakeSensitivity(sensitivity: WakeSensitivityLevel): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|set_wake_sensitivity', { sensitivity });
 }
 
 export async function stopWakeWord(): Promise<WakeStatus> {

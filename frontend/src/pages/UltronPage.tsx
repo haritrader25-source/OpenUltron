@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -79,6 +79,7 @@ type Settings = {
   creator: string; // used only on this PC, never sent to the cloud model
   autoListen: boolean; // start listening automatically without pressing Space
   wakeWord: boolean;
+  wakeSensitivity: WakeSensitivityLevel;
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
   bargeIn: boolean; // talking while Ultron speaks interrupts it
@@ -99,6 +100,7 @@ const DEFAULTS: Settings = {
   creator: '',
   autoListen: false,
   wakeWord: false,
+  wakeSensitivity: 'medium',
   sensitivity: 3,
   pauseMs: 1600,
   bargeIn: true,
@@ -891,8 +893,9 @@ export function UltronPage() {
         listenRetryTimerRef.current = null;
       }
       const listenLang = langOverride || settingsRef.current.lang;
+      const fromWake = wakeTurnRef.current;
       go('listening');
-      void listenOnceDetailed(listenLang).then(
+      void listenOnceDetailed(listenLang, fromWake).then(
         (res) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
           if (res.done) {
@@ -902,7 +905,7 @@ export function UltronPage() {
             manualTapRef.current = false;
             go('idle');
             const reason = res.reason || 'timeout';
-            if (reason === 'timeout' || reason === 'watchdog' || reason === 'manual_stop') {
+            if (reason === 'wake_timeout' || reason === 'timeout' || reason === 'watchdog' || reason === 'manual_stop') {
               const line = `state:COMMAND->WAKE (${reason})`;
               console.info(line);
               setTapDebug(line);
@@ -1871,9 +1874,11 @@ export function UltronPage() {
       oneShotLog: '',
       exactAlarmGranted: prev?.exactAlarmGranted ?? false,
       reminderLog: prev?.reminderLog ?? '',
+      wakeSensitivity: settingsRef.current.wakeSensitivity || 'medium',
+      wakeScoreLog: prev?.wakeScoreLog ?? '',
     }));
     console.info('[ultron] toggleWakeWord ON -> calling startWakeWord(requestPermissions=true)');
-    void startWakeWord(settingsRef.current.lang, true)
+    void startWakeWord(settingsRef.current.lang, true, settingsRef.current.wakeSensitivity || 'medium')
       .then((st) => {
         console.info('[ultron] startWakeWord ok:', st);
         setWakeBridge('Bridge: ok');
@@ -1887,6 +1892,20 @@ export function UltronPage() {
         setWakeBridge(`Bridge ERR: ${msg}`);
       });
   }, [update, ignoringBatteryOpt]);
+
+  const updateWakeSensitivity = useCallback(
+    (level: WakeSensitivityLevel) => {
+      update({ wakeSensitivity: level });
+      if (!onPhone()) return;
+      void setWakeSensitivity(level)
+        .then((st) => setWakeStatus(st))
+        .catch((e) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.warn('[ultron] setWakeSensitivity failed:', msg);
+        });
+    },
+    [update],
+  );
 
   // Android: if wake word was already enabled, resume the Vosk foreground service WITHOUT
   // prompting for permissions at app start (permissions are only requested at toggle ON).
@@ -1909,7 +1928,7 @@ export function UltronPage() {
       wakeToggleStartedRef.current = false;
     } else {
       setWakeBridge('Bridge: calling start_wake...');
-      void startWakeWord(settings.lang, false)
+      void startWakeWord(settings.lang, false, settingsRef.current.wakeSensitivity || 'medium')
         .then((st) => {
           if (cancelled) return;
           console.info('[ultron] startWakeWord ok:', st);
@@ -2806,6 +2825,23 @@ export function UltronPage() {
             <label className="jv-check">
               <input type="checkbox" checked={settings.wakeWord} onChange={(e) => toggleWakeWord(e.target.checked)} />
               Say “Ultron” to start (follow-ups within 30 s don’t need it)
+            </label>
+            <label>
+              Wake sensitivity{' '}
+              <output>
+                {settings.wakeSensitivity === 'low' ? 'Low' : settings.wakeSensitivity === 'high' ? 'High' : 'Medium'}
+              </output>
+              <input
+                type="range"
+                min="1"
+                max="3"
+                step="1"
+                value={settings.wakeSensitivity === 'low' ? 1 : settings.wakeSensitivity === 'high' ? 3 : 2}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  updateWakeSensitivity(v === 1 ? 'low' : v === 3 ? 'high' : 'medium');
+                }}
+              />
             </label>
             {onPhone() && !ignoringBatteryOpt && (
               <button type="button" className="jv-reset" onClick={openBatteryOpt}>

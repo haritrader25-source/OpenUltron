@@ -125,6 +125,8 @@ export function PhoneHud(p: {
   const wakeAlias = wakeStatus?.lastWakeAlias || '';
   const lastCompare = wakeStatus?.lastCompare || '';
   const wakeCount = wakeStatus?.wakeCount ?? 0;
+  const wakeSensitivity = wakeStatus?.wakeSensitivity || 'medium';
+  const wakeScoreLog = wakeStatus?.wakeScoreLog || '';
   const aliasCount = wakeStatus?.aliasCount ?? 0;
   const ourGroupLoaded = wakeStatus?.ourGroupLoaded ?? false;
   const grammarEnabled = wakeStatus?.grammarEnabled ?? false;
@@ -189,7 +191,7 @@ export function PhoneHud(p: {
         {p.wakeEnabled && (
           <>
             <p className="ph-wake-heard">
-              service:{serviceState} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · {langMode}
+              service:{serviceState} · sens:{wakeSensitivity} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · {langMode}
             </p>
             <p className="ph-wake-heard">
               entry:#{entryCount} · start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · poll:#{pollCount} · #{restartCount}
@@ -198,6 +200,7 @@ export function PhoneHud(p: {
               RMS: {rmsText} ({rmsCount}) · Blocked: {blockedReason || 'none'}
             </p>
             {stateTrace && <p className="ph-wake-heard">{stateTrace}</p>}
+            {wakeScoreLog && <p className="ph-wake-heard">{wakeScoreLog}</p>}
             {oneShotLog && <p className="ph-wake-heard">{oneShotLog}</p>}
             {lastCompare && <p className="ph-wake-heard">{lastCompare}</p>}
             <p className="ph-wake-heard">{bridgeLine}</p>

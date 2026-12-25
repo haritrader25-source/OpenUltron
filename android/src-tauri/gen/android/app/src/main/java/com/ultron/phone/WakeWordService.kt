@@ -97,8 +97,79 @@ class WakeWordService : Service() {
         private const val POST_TTS_COOLDOWN_MS = 800L
         private const val HANDOFF_RESUME_MS = 300L
         private const val COMMAND_WATCHDOG_MS = 10_000L
-        private const val PARTIAL_WAKE_DEBOUNCE_MS = 550L
+        private const val WAKE_NO_COMMAND_TIMEOUT_MS = 3_000L
+        private const val SPEECH_GAP_RESET_MS = 900L
+        private const val PARTIAL_WAKE_DEBOUNCE_MS = 450L
         private const val TTS_SAFETY_TIMEOUT_MS = 30_000L
+        private const val PREF_SENSITIVITY = "wake_sensitivity"
+
+        data class SensitivityConfig(
+            val level: String,
+            val primaryThreshold: Double,
+            val aliasThreshold: Double,
+            val ambiguousThreshold: Double,
+            val maxContinuousMs: Long,
+            val maxBeforeReal: Int,
+            val maxBeforeTotal: Int,
+            val maxAfterUnk: Int,
+            val maxAfterReal: Int,
+        )
+
+        fun normalizeSensitivity(raw: String?): String = when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            "low", "1" -> "low"
+            "high", "3" -> "high"
+            else -> "medium"
+        }
+
+        fun sensitivityConfig(level: String): SensitivityConfig = when (normalizeSensitivity(level)) {
+            "low" -> SensitivityConfig(
+                level = "low",
+                primaryThreshold = 0.86,
+                aliasThreshold = 0.93,
+                ambiguousThreshold = 0.96,
+                maxContinuousMs = 1_800L,
+                maxBeforeReal = 0,
+                maxBeforeTotal = 0,
+                maxAfterUnk = 1,
+                maxAfterReal = 5,
+            )
+            "high" -> SensitivityConfig(
+                level = "high",
+                primaryThreshold = 0.52,
+                aliasThreshold = 0.66,
+                ambiguousThreshold = 0.74,
+                maxContinuousMs = 2_800L,
+                maxBeforeReal = 1,
+                maxBeforeTotal = 2,
+                maxAfterUnk = 2,
+                maxAfterReal = 10,
+            )
+            else -> SensitivityConfig(
+                level = "medium",
+                primaryThreshold = 0.72,
+                aliasThreshold = 0.84,
+                ambiguousThreshold = 0.90,
+                maxContinuousMs = 2_000L,
+                maxBeforeReal = 0,
+                maxBeforeTotal = 1,
+                maxAfterUnk = 1,
+                maxAfterReal = 8,
+            )
+        }
+
+        private val PRIMARY_STRONG_ALIASES: Set<String> = setOf(
+            "ultron", "ultron one", "ultran", "altron", "altron one", "oltron", "eltron", "alltron", "iltron",
+            "ul tron", "all tron", "al tron", "ol tron", "el tron", "alt ron", "ultra on", "ultra one", "ultra run",
+            "friday", "hey friday", "vision", "hey vision", "jarvis", "hey jarvis", "jar vis", "hey jar vis",
+        )
+
+        private val AMBIGUOUS_ALIASES: Set<String> = setOf(
+            "all gone", "are done", "our gun", "are gun", "how gone", "ive done", "have done",
+            "al gone", "old ron", "our group", "our gone", "how gun", "al gun",
+            "jar is", "jar this", "jar his", "jar miss", "jar bus", "all ron", "our ron",
+        )
+
+        private val LEADING_FILLER_WORDS: Set<String> = setOf("hey", "ok", "okay")
 
         enum class WakeState(val short: String, val label: String) {
             OFF("OFF", "Off"),
@@ -318,6 +389,32 @@ class WakeWordService : Service() {
         @Volatile var wakeCount: Int = 0
         @Volatile var wakeSeq: Long = 0L
         @Volatile var wakeText: String = ""
+        @Volatile var wakeSensitivity: String = "medium"
+        @Volatile var lastScoreLog: String = ""
+
+        fun loadSensitivity(context: Context): String {
+            val saved = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(PREF_SENSITIVITY, "medium")
+            val norm = normalizeSensitivity(saved)
+            wakeSensitivity = norm
+            return norm
+        }
+
+        fun setSensitivity(context: Context, raw: String): String {
+            val norm = normalizeSensitivity(raw)
+            wakeSensitivity = norm
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PREF_SENSITIVITY, norm)
+                .commit()
+            val cfg = sensitivityConfig(norm)
+            val line = "wake:sens=$norm thr=${"%.2f".format(Locale.US, cfg.primaryThreshold)}/${"%.2f".format(Locale.US, cfg.aliasThreshold)} cont=${cfg.maxContinuousMs}ms"
+            lastScoreLog = line
+            Log.i(TAG, line)
+            return norm
+        }
 
         @Volatile private var instance: WakeWordService? = null
 
@@ -785,6 +882,14 @@ class WakeWordService : Service() {
     private var voskRestartRunnable: Runnable? = null
     private var partialWakeRunnable: Runnable? = null
     private var headlessCooldownRunnable: Runnable? = null
+    private var headlessNoCommandRunnable: Runnable? = null
+    @Volatile private var headlessSpeechDetected = false
+
+    // Continuous speech tracking (including [unk]) so talking to someone for >2s won't false-wake.
+    private var speechBurstStartMs: Long = 0L
+    private var lastSpeechActivityMs: Long = 0L
+    private var wakeFirstSeenInBurstMs: Long = -1L
+    private var lastSeenWakeAlias: String = ""
 
     // Headless lock-screen / screen-off / background turn components (never launch Activity).
     private var commandRecognizer: SpeechRecognizer? = null
@@ -800,9 +905,10 @@ class WakeWordService : Service() {
         super.onCreate()
         instance = this
         voskDestroyed = false
+        val sens = loadSensitivity(this)
         Log.i(TAG, "Runtime ALIASES (${ALIASES.size}): ${ALIASES.joinToString(", ")}")
         Log.i(TAG, "Runtime grammar:ON (${GRAMMAR_PHRASES.size} phrases): ${GRAMMAR_PHRASES.joinToString(", ")}")
-        Log.i(TAG, "Runtime ALIAS_MAP has 'friday': ${"friday" in ALIAS_MAP}, 'vision': ${"vision" in ALIAS_MAP}, 'jarvis': ${"jarvis" in ALIAS_MAP}, 'our group': ${hasOurGroupAlias()}")
+        Log.i(TAG, "Runtime ALIAS_MAP has 'friday': ${"friday" in ALIAS_MAP}, 'vision': ${"vision" in ALIAS_MAP}, 'jarvis': ${"jarvis" in ALIAS_MAP}, 'our group': ${hasOurGroupAlias()}, sens=$sens")
         createNotificationChannel()
         initServiceTts()
     }
@@ -1222,6 +1328,16 @@ class WakeWordService : Service() {
                 Log.w(TAG, "Vosk grammar init failed; falling back to free-form (grammar:OFF)", e)
                 Recognizer(model, VOSK_SAMPLE_RATE)
             }
+            try {
+                recognizer.setWords(true)
+            } catch (e: Exception) {
+                Log.w(TAG, "Vosk setWords(true) failed", e)
+            }
+            try {
+                recognizer.setPartialWords(true)
+            } catch (_: Exception) {
+                // Optional on older builds; final results still carry word confidence from setWords(true).
+            }
             val grammarTag = "grammar:${if (grammarEnabled) "ON" else "OFF"}"
             val svc = SpeechService(recognizer, VOSK_SAMPLE_RATE)
             voskService = svc
@@ -1232,52 +1348,150 @@ class WakeWordService : Service() {
             blockedReason = ""
             langMode = "vosk ($grammarTag)"
             lastError = ""
+            speechBurstStartMs = 0L
+            lastSpeechActivityMs = 0L
+            wakeFirstSeenInBurstMs = -1L
+            lastSeenWakeAlias = ""
             transitionState(WakeState.WAKE_LISTENING)
-            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) $grammarTag aliases=${ALIASES.size}")
+            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) $grammarTag aliases=${ALIASES.size} sens=$wakeSensitivity")
 
-            fun scheduleDebouncedWake(rawText: String, outcome: OneShotOutcome) {
+            fun scheduleDebouncedWake(rawText: String, outcome: OneShotOutcome, scoreLine: String) {
                 clearPartialWakeDebounce()
                 val r = Runnable {
                     partialWakeRunnable = null
                     if (wakeTriggeredForSession || paused || headlessActive || voskDestroyed) return@Runnable
+                    lastScoreLog = scoreLine
                     handleWakeDetected(rawText, outcome)
                 }
                 partialWakeRunnable = r
                 mainHandler.postDelayed(r, PARTIAL_WAKE_DEBOUNCE_MS)
             }
 
-            fun evaluateVoskUtterance(source: String, rawText: String) {
-                val normalized = normalizeAliasKey(rawText)
-                val outcome = extractOneShotWake(rawText)
-                if (outcome == null) {
-                    // Silent no-match: update Heard line only, never change status or spam logs/notifications.
+            fun evaluateVoskUtterance(source: String, hypothesis: String?, rawText: String, nowMs: Long) {
+                val cfg = sensitivityConfig(wakeSensitivity)
+                val tokens = rawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                val words = parseVoskWords(hypothesis, if (source == "partial") "partial_result" else "result")
+                val strippedForMatch = tokens.filterNot { it == "[unk]" }.joinToString(" ").trim()
+                val normalized = normalizeAliasKey(strippedForMatch)
+                val outcome = extractOneShotWake(strippedForMatch)
+
+                // Find wake phrase position inside the FULL token stream (including [unk] tokens).
+                val matchedAlias = when (outcome) {
+                    is OneShotOutcome.WakeOnly -> outcome.alias
+                    is OneShotOutcome.OneShot -> outcome.alias
+                    is OneShotOutcome.Fallback -> outcome.alias
+                    null -> findEmbeddedAlias(tokens)
+                }
+
+                if (matchedAlias == null) {
                     lastCompare = "heard=\"$normalized\" match:NO"
                     Log.d(TAG, "Vosk $source silent no-match heard=\"$normalized\"")
                     return
                 }
-                val alias = when (outcome) {
-                    is OneShotOutcome.WakeOnly -> outcome.alias
-                    is OneShotOutcome.OneShot -> outcome.alias
-                    is OneShotOutcome.Fallback -> outcome.alias
+
+                val pos = locatePhraseTokens(tokens, matchedAlias)
+                val beforeTokens = if (pos != null) tokens.subList(0, pos.first) else emptyList()
+                val afterTokens = if (pos != null) tokens.subList(pos.second, tokens.size) else emptyList()
+                val beforeReal = beforeTokens.count { it != "[unk]" && normalizeAliasKey(it) !in LEADING_FILLER_WORDS }
+                val beforeUnk = beforeTokens.count { it == "[unk]" }
+                val beforeTotal = beforeReal + beforeUnk
+                val afterReal = afterTokens.count { it != "[unk]" }
+                val afterUnk = afterTokens.count { it == "[unk]" }
+
+                // Continuous speech before wake: track wall-clock burst start at the moment the wake word FIRST appears,
+                // and also compare word timestamps inside the utterance if Vosk provided them.
+                val aliasKey = normalizeAliasKey(matchedAlias)
+                if (wakeFirstSeenInBurstMs < 0L || aliasKey != lastSeenWakeAlias) {
+                    wakeFirstSeenInBurstMs = if (speechBurstStartMs > 0L) (nowMs - speechBurstStartMs).coerceAtLeast(0L) else 0L
+                    lastSeenWakeAlias = aliasKey
                 }
+                val tsBeforeMs = computeTimestampBeforeWakeMs(words, matchedAlias)
+                val contBeforeMs = maxOf(wakeFirstSeenInBurstMs, tsBeforeMs)
+
+                // Compute acoustic confidence score from Vosk word confidences when available.
+                val confScore = computeWakeConfidence(words, matchedAlias)
+                val scoreStr = if (confScore >= 0.0) "%.2f".format(Locale.US, confScore) else "n/a"
+                val isPrimary = isPrimaryStrongAlias(matchedAlias)
+                val isAmbiguous = aliasKey in AMBIGUOUS_ALIASES
+                val threshold = when {
+                    isAmbiguous -> cfg.ambiguousThreshold
+                    isPrimary -> cfg.primaryThreshold
+                    else -> cfg.aliasThreshold
+                }
+
+                // Gate 1: Reject near-miss / non-leading match when extractOneShotWake itself didn't match.
+                if (outcome == null) {
+                    val line = "wake:score=$scoreStr reject reason=surrounding_words(before=$beforeTotal,after=${afterReal + afterUnk}) alias=\"$matchedAlias\" sens=${cfg.level}"
+                    lastScoreLog = line
+                    lastCompare = "heard=\"$normalized\" match:NO"
+                    Log.i(TAG, line)
+                    return
+                }
+
+                // Gate 2: Reject if speech was already continuous for >2s before "Ultron" (talking to someone).
+                if (contBeforeMs > cfg.maxContinuousMs) {
+                    clearPartialWakeDebounce()
+                    val line = "wake:score=$scoreStr reject reason=continuous_speech(${contBeforeMs}ms>${cfg.maxContinuousMs}ms) alias=\"$matchedAlias\" sens=${cfg.level}"
+                    lastScoreLog = line
+                    lastCompare = "heard=\"$normalized\" match:NO"
+                    Log.i(TAG, line)
+                    return
+                }
+
+                // Gate 3: Reject if too many words immediately before/after wake word in same sentence.
+                val tooManyBefore = beforeReal > cfg.maxBeforeReal ||
+                    beforeTotal > cfg.maxBeforeTotal ||
+                    (cfg.level == "medium" && beforeUnk == 1 && contBeforeMs > 1_200L)
+                val tooManyAfter = afterUnk > cfg.maxAfterUnk || afterReal > cfg.maxAfterReal
+                if (tooManyBefore || tooManyAfter) {
+                    clearPartialWakeDebounce()
+                    val line = "wake:score=$scoreStr reject reason=surrounding_words(before=$beforeTotal,afterReal=$afterReal,afterUnk=$afterUnk) alias=\"$matchedAlias\" sens=${cfg.level}"
+                    lastScoreLog = line
+                    lastCompare = "heard=\"$normalized\" match:NO"
+                    Log.i(TAG, line)
+                    return
+                }
+
+                // Gate 4: Confidence threshold check.
+                if (confScore >= 0.0) {
+                    if (confScore < threshold) {
+                        clearPartialWakeDebounce()
+                        val line = "wake:score=$scoreStr reject reason=low_conf(<${"%.2f".format(Locale.US, threshold)}) alias=\"$matchedAlias\" sens=${cfg.level}"
+                        lastScoreLog = line
+                        lastCompare = "heard=\"$normalized\" match:NO"
+                        Log.i(TAG, line)
+                        return
+                    }
+                } else if (source == "partial") {
+                    // Without word conf on partial: hold ambiguous/weak aliases for final result (real conf).
+                    if (!isPrimary || isAmbiguous || beforeTotal > 0 || afterUnk > 0 || contBeforeMs > 1_200L) {
+                        val line = "wake:score=pending(no_conf) alias=\"$matchedAlias\" sens=${cfg.level}"
+                        lastScoreLog = line
+                        Log.d(TAG, line)
+                        return
+                    }
+                }
+
+                val passLine = "wake:score=$scoreStr pass alias=\"$matchedAlias\" sens=${cfg.level} contMs=$contBeforeMs before=$beforeTotal after=${afterReal + afterUnk}"
+                lastScoreLog = passLine
                 lastCompare = "heard=\"$normalized\" match:YES"
-                Log.i(TAG, "Vosk $source heard=\"$normalized\" match:YES (wake:$alias, type=${outcome.javaClass.simpleName})")
+                Log.i(TAG, "Vosk $source heard=\"$normalized\" match:YES (wake:$matchedAlias, type=${outcome.javaClass.simpleName}) $passLine")
 
                 if (source == "partial") {
                     when (outcome) {
                         is OneShotOutcome.OneShot -> {
                             clearPartialWakeDebounce()
-                            handleWakeDetected(rawText, outcome)
+                            handleWakeDetected(strippedForMatch, outcome)
                         }
                         is OneShotOutcome.WakeOnly,
                         is OneShotOutcome.Fallback -> {
                             // Debounce so trailing words in one breath can arrive before stopping Vosk.
-                            scheduleDebouncedWake(rawText, outcome)
+                            scheduleDebouncedWake(strippedForMatch, outcome, passLine)
                         }
                     }
                 } else {
                     clearPartialWakeDebounce()
-                    handleWakeDetected(rawText, outcome)
+                    handleWakeDetected(strippedForMatch, outcome)
                 }
             }
 
@@ -1285,21 +1499,40 @@ class WakeWordService : Service() {
                 override fun onPartialResult(hypothesis: String?) {
                     if (wakeTriggeredForSession || paused || headlessActive) return
                     val text = extractVoskText(hypothesis, "partial")
-                    if (text.isEmpty() || text == "[unk]" || text.replace("[unk]", "").trim().isEmpty()) return
+                    if (text.isEmpty()) return
+                    val now = System.currentTimeMillis()
+                    if (lastSpeechActivityMs == 0L || now - lastSpeechActivityMs > SPEECH_GAP_RESET_MS) {
+                        speechBurstStartMs = now
+                        wakeFirstSeenInBurstMs = -1L
+                        lastSeenWakeAlias = ""
+                    }
+                    lastSpeechActivityMs = now
+                    if (text == "[unk]" || text.replace("[unk]", "").trim().isEmpty()) return
                     speechFired = true
                     partialText = text
                     lastHeard = text
-                    evaluateVoskUtterance("partial", text)
+                    evaluateVoskUtterance("partial", hypothesis, text, now)
                 }
 
                 override fun onResult(hypothesis: String?) {
                     if (wakeTriggeredForSession || paused || headlessActive) return
                     val text = extractVoskText(hypothesis, "text")
+                    val now = System.currentTimeMillis()
                     partialText = ""
-                    if (text.isEmpty() || text == "[unk]" || text.replace("[unk]", "").trim().isEmpty()) return
-                    speechFired = true
-                    lastHeard = text
-                    evaluateVoskUtterance("final", text)
+                    if (text.isNotEmpty()) {
+                        if (lastSpeechActivityMs == 0L || now - lastSpeechActivityMs > SPEECH_GAP_RESET_MS) {
+                            speechBurstStartMs = now
+                        }
+                        lastSpeechActivityMs = now
+                    }
+                    val cleaned = text.replace("[unk]", "").trim()
+                    if (text.isNotEmpty() && cleaned.isNotEmpty()) {
+                        speechFired = true
+                        lastHeard = cleaned
+                        evaluateVoskUtterance("final", hypothesis, text, now)
+                    }
+                    wakeFirstSeenInBurstMs = -1L
+                    lastSeenWakeAlias = ""
                 }
 
                 override fun onFinalResult(hypothesis: String?) {
@@ -1329,6 +1562,97 @@ class WakeWordService : Service() {
             status = "error"
             scheduleVoskRestart(VOSK_RESTART_MS, silent = false)
         }
+    }
+
+    private data class VoskWord(val word: String, val conf: Double, val start: Double, val end: Double)
+
+    private fun parseVoskWords(hypothesis: String?, arrayKey: String): List<VoskWord> {
+        if (hypothesis.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONObject(hypothesis).optJSONArray(arrayKey) ?: return emptyList()
+            val out = ArrayList<VoskWord>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val w = obj.optString("word", "").trim()
+                if (w.isEmpty()) continue
+                val conf = if (obj.has("conf")) obj.optDouble("conf", -1.0) else -1.0
+                val start = obj.optDouble("start", -1.0)
+                val end = obj.optDouble("end", -1.0)
+                out.add(VoskWord(w, conf, start, end))
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun isPrimaryStrongAlias(alias: String): Boolean {
+        val key = normalizeAliasKey(alias)
+        return key in PRIMARY_STRONG_ALIASES || key.startsWith("ultron") || key.startsWith("altron")
+    }
+
+    private fun findEmbeddedAlias(tokens: List<String>): String? {
+        val nonUnk = tokens.filter { it != "[unk]" }.map { normalizeAliasKey(it) }.filter { it.isNotEmpty() }
+        if (nonUnk.isEmpty()) return null
+        val joined = nonUnk.joinToString(" ")
+        for (alias in ALIASES.sortedByDescending { it.length }) {
+            val key = normalizeAliasKey(alias)
+            if (key.isEmpty()) continue
+            if (Regex("(?:^|\\s)${Regex.escape(key)}(?:\\s|$)").containsMatchIn(joined)) {
+                return alias
+            }
+        }
+        return null
+    }
+
+    private fun locatePhraseTokens(tokens: List<String>, phrase: String): Pair<Int, Int>? {
+        val target = normalizeAliasKey(phrase).split(" ").filter { it.isNotEmpty() }
+        if (target.isEmpty()) return null
+        val normTokens = tokens.map { if (it == "[unk]") "[unk]" else normalizeAliasKey(it) }
+        for (i in 0..(normTokens.size - target.size)) {
+            var ok = true
+            for (j in target.indices) {
+                if (normTokens[i + j] != target[j]) {
+                    ok = false
+                    break
+                }
+            }
+            if (ok) return i to (i + target.size)
+        }
+        // Fallback: match ignoring [unk] gaps inside multi-word alias.
+        val realIdx = mutableListOf<Pair<Int, String>>()
+        normTokens.forEachIndexed { idx, t -> if (t != "[unk]" && t.isNotEmpty()) realIdx.add(idx to t) }
+        for (i in 0..(realIdx.size - target.size)) {
+            var ok = true
+            for (j in target.indices) {
+                if (realIdx[i + j].second != target[j]) {
+                    ok = false
+                    break
+                }
+            }
+            if (ok) return realIdx[i].first to (realIdx[i + target.size - 1].first + 1)
+        }
+        return null
+    }
+
+    private fun computeWakeConfidence(words: List<VoskWord>, alias: String): Double {
+        if (words.isEmpty()) return -1.0
+        val tokens = words.map { it.word }
+        val pos = locatePhraseTokens(tokens, alias) ?: return -1.0
+        val confs = words.subList(pos.first, pos.second).map { it.conf }.filter { it >= 0.0 }
+        if (confs.isEmpty()) return -1.0
+        val minConf = confs.minOrNull() ?: return -1.0
+        val avgConf = confs.average()
+        return (minConf * 0.6 + avgConf * 0.4).coerceIn(0.0, 1.0)
+    }
+
+    private fun computeTimestampBeforeWakeMs(words: List<VoskWord>, alias: String): Long {
+        if (words.isEmpty()) return 0L
+        val firstStart = words.firstOrNull { it.start >= 0.0 }?.start ?: return 0L
+        val pos = locatePhraseTokens(words.map { it.word }, alias) ?: return 0L
+        val wakeStart = words.getOrNull(pos.first)?.start ?: return 0L
+        if (wakeStart < 0.0) return 0L
+        return ((wakeStart - firstStart) * 1000.0).toLong().coerceAtLeast(0L)
     }
 
     private fun extractVoskText(json: String?, key: String): String {
@@ -1424,7 +1748,14 @@ class WakeWordService : Service() {
         }
     }
 
+    private fun clearHeadlessNoCommandTimeout() {
+        headlessNoCommandRunnable?.let { mainHandler.removeCallbacks(it) }
+        headlessNoCommandRunnable = null
+    }
+
     private fun stopCommandRecognizer() {
+        clearHeadlessNoCommandTimeout()
+        headlessSpeechDetected = false
         val r = commandRecognizer
         commandRecognizer = null
         if (r != null) {
@@ -1447,6 +1778,7 @@ class WakeWordService : Service() {
         stopCommandRecognizer()
         val lang = if (commandUseForcedLang) preferredLang else null
         transitionState(WakeState.COMMAND)
+        headlessSpeechDetected = false
         val r = try {
             SpeechRecognizer.createSpeechRecognizer(this).also { commandRecognizer = it }
         } catch (e: Exception) {
@@ -1459,7 +1791,11 @@ class WakeWordService : Service() {
             override fun onReadyForSpeech(params: Bundle?) {
                 Log.i(TAG, "Headless command ready (lang=${lang ?: "default"})")
             }
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() {
+                if (commandRecognizer !== r) return
+                headlessSpeechDetected = true
+                clearHeadlessNoCommandTimeout()
+            }
             override fun onRmsChanged(rmsdB: Float) {
                 rmsDb = rmsdB
                 rmsCount += 1
@@ -1468,16 +1804,22 @@ class WakeWordService : Service() {
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {
+                if (commandRecognizer !== r) return
                 val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (t.isNotEmpty()) partialText = t
+                if (t.isNotEmpty()) {
+                    headlessSpeechDetected = true
+                    clearHeadlessNoCommandTimeout()
+                    partialText = t
+                }
             }
             override fun onResults(results: Bundle) {
                 if (commandRecognizer !== r) return
+                clearHeadlessNoCommandTimeout()
                 val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 stopCommandRecognizer()
                 partialText = ""
                 if (text.isEmpty()) {
-                    Log.i(TAG, "Headless command empty; resuming Vosk")
+                    Log.i(TAG, "wake:no_command_sleep (empty) -> WAKE")
                     finishHeadlessTurn(cooldownMs = 300L)
                     return
                 }
@@ -1487,9 +1829,10 @@ class WakeWordService : Service() {
             }
             override fun onError(error: Int) {
                 if (commandRecognizer !== r) return
+                clearHeadlessNoCommandTimeout()
                 val isSilentError = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (isSilentError) {
-                    Log.d(TAG, "Headless command silent onError=$error (lang=${lang ?: "default"})")
+                    Log.i(TAG, "wake:no_command_sleep (onError=$error) -> WAKE")
                 } else {
                     Log.w(TAG, "Headless command onError=$error (lang=${lang ?: "default"})")
                     lastError = "Cmd error $error"
@@ -1507,12 +1850,22 @@ class WakeWordService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             if (!lang.isNullOrBlank()) putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 5_000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2_000L)
         }
         try {
             r.startListening(intent)
+            val sleepTask = Runnable {
+                headlessNoCommandRunnable = null
+                if (commandRecognizer !== r || !headlessActive || headlessSpeechDetected) return@Runnable
+                Log.i(TAG, "wake:no_command_sleep (3s) -> WAKE")
+                lastScoreLog = "wake:no_command_sleep (3s)"
+                stopCommandRecognizer()
+                finishHeadlessTurn(cooldownMs = 300L)
+            }
+            headlessNoCommandRunnable = sleepTask
+            mainHandler.postDelayed(sleepTask, WAKE_NO_COMMAND_TIMEOUT_MS)
         } catch (e: Exception) {
             Log.e(TAG, "Headless startListening failed", e)
             lastError = "Cmd start: ${e.message ?: e.javaClass.simpleName}"
@@ -1847,6 +2200,7 @@ class WakeWordService : Service() {
         cancelPendingResume()
         clearCommandWatchdog()
         clearHeadlessCooldown()
+        clearHeadlessNoCommandTimeout()
         clearPartialWakeDebounce()
         enabled = false
         paused = false
@@ -1880,6 +2234,7 @@ class WakeWordService : Service() {
         cancelPendingResume()
         clearCommandWatchdog()
         clearHeadlessCooldown()
+        clearHeadlessNoCommandTimeout()
         clearPartialWakeDebounce()
         clearTtsSafetyTimeout()
         clearVoskRestart()
