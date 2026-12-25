@@ -164,18 +164,26 @@ export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
 // Android's WebView has no Web Speech API, so the app's VoicePlugin (Kotlin)
 // uses the phone's own recognizer and text-to-speech.
 
+export type ListenResult = { text: string; done?: boolean; reason?: string };
+
+/** Listen for one sentence with completion metadata (done/reason on timeout/watchdog/manual stop). */
+export async function listenOnceDetailed(lang: string): Promise<ListenResult> {
+  const r = await invoke<Partial<ListenResult>>('plugin:ultronvoice|listen', { lang });
+  return { text: r?.text ?? '', done: !!r?.done, reason: r?.reason };
+}
+
 /** Listen for one sentence. Resolves '' on silence or no match. */
 export async function listenOnce(lang: string): Promise<string> {
-  const r = await invoke<{ text?: string }>('plugin:ultronvoice|listen', { lang });
-  return r?.text ?? '';
+  const r = await listenOnceDetailed(lang);
+  return r.text;
 }
 
 export async function speakNative(text: string, lang: string): Promise<void> {
   await invoke('plugin:ultronvoice|speak', { text, lang });
 }
 
-export function stopNative(): void {
-  void invoke('plugin:ultronvoice|stop').catch(() => undefined);
+export function stopNative(resumeWake = true, reason = 'manual_stop'): void {
+  void invoke('plugin:ultronvoice|stop', { resumeWake, reason }).catch(() => undefined);
 }
 
 export type WakeStatus = {
@@ -231,8 +239,8 @@ export async function pauseWakeWord(): Promise<WakeStatus> {
   return invoke<WakeStatus>('plugin:ultronvoice|pause_wake');
 }
 
-export async function resumeWakeWord(): Promise<WakeStatus> {
-  return invoke<WakeStatus>('plugin:ultronvoice|resume_wake');
+export async function resumeWakeWord(reason = 'tts_done'): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|resume_wake', { reason });
 }
 
 export async function getWakeStatus(): Promise<WakeStatus> {

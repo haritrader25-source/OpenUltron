@@ -95,6 +95,8 @@ class WakeWordService : Service() {
         private const val VOSK_RESTART_MS = 1_000L
         private const val COMMAND_START_DELAY_MS = 250L
         private const val POST_TTS_COOLDOWN_MS = 800L
+        private const val HANDOFF_RESUME_MS = 300L
+        private const val COMMAND_WATCHDOG_MS = 10_000L
         private const val PARTIAL_WAKE_DEBOUNCE_MS = 550L
         private const val TTS_SAFETY_TIMEOUT_MS = 30_000L
 
@@ -280,6 +282,8 @@ class WakeWordService : Service() {
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var toneGenerator: ToneGenerator? = null
         @Volatile private var postTtsCooldownRunnable: Runnable? = null
+        @Volatile private var commandWatchdogRunnable: Runnable? = null
+        @Volatile var onCommandWatchdog: (() -> Unit)? = null
         private val stateHistory = ArrayDeque<String>()
         private val stateLock = Any()
 
@@ -323,7 +327,7 @@ class WakeWordService : Service() {
             WakeState.OFF
         }
 
-        fun transitionState(next: WakeState) {
+        fun transitionState(next: WakeState, reason: String? = null) {
             val prev: WakeState
             val trace: String
             synchronized(stateLock) {
@@ -348,8 +352,9 @@ class WakeWordService : Service() {
                 trace = "state:" + stateHistory.joinToString("->")
                 stateTrace = trace
             }
-            if (prev != next) {
-                Log.i(TAG, "state:${prev.short}->${next.short} ($trace)")
+            if (prev != next || !reason.isNullOrBlank()) {
+                val suffix = if (!reason.isNullOrBlank()) " ($reason)" else ""
+                Log.i(TAG, "state:${prev.short}->${next.short}$suffix [$trace]")
             }
             if (running) {
                 val notifText = when (next) {
@@ -362,47 +367,89 @@ class WakeWordService : Service() {
             }
         }
 
+        fun clearCommandWatchdog() {
+            commandWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+            commandWatchdogRunnable = null
+        }
+
         fun cancelPendingResume() {
             postTtsCooldownRunnable?.let { mainHandler.removeCallbacks(it) }
             postTtsCooldownRunnable = null
         }
 
-        fun enterCommand() {
+        fun enterCommand(context: Context? = null) {
             cancelPendingResume()
+            clearCommandWatchdog()
             paused = true
             partialText = ""
+            speechFired = false
             transitionState(WakeState.COMMAND)
+
+            val appCtx = context?.applicationContext ?: instance?.applicationContext ?: return
+            if (!enabled) return
+            val watchdog = Runnable {
+                commandWatchdogRunnable = null
+                if (!enabled) return@Runnable
+                if (currentWakeState() == WakeState.COMMAND && !speechFired) {
+                    Log.w(TAG, "state:COMMAND->WAKE (watchdog) - >10s with speech:NO")
+                    try {
+                        onCommandWatchdog?.invoke()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "onCommandWatchdog callback failed", e)
+                    }
+                    forceResumeToWake(appCtx, "watchdog", HANDOFF_RESUME_MS)
+                }
+            }
+            commandWatchdogRunnable = watchdog
+            mainHandler.postDelayed(watchdog, COMMAND_WATCHDOG_MS)
         }
 
         fun enterSpeaking() {
             cancelPendingResume()
+            clearCommandWatchdog()
             paused = true
             partialText = ""
             transitionState(WakeState.SPEAKING)
         }
 
-        fun resumeAfterTts(context: Context, cooldownMs: Long = POST_TTS_COOLDOWN_MS) {
+        /**
+         * Forces COMMAND/SPEAKING -> WAKE_LISTENING and restarts the Vosk wake recognizer.
+         * Never self-cancels just because currentWakeState() is COMMAND or SPEAKING; only
+         * skipped if a subsequent enterCommand()/enterSpeaking()/stop() explicitly cancels it.
+         */
+        fun forceResumeToWake(context: Context, reason: String, cooldownMs: Long = HANDOFF_RESUME_MS) {
             cancelPendingResume()
+            clearCommandWatchdog()
             if (!enabled) return
-            Log.i(TAG, "Scheduling WAKE resume after ${cooldownMs}ms post-TTS cooldown")
+            val appCtx = context.applicationContext
+            debugState = "Waking..."
+            Log.i(TAG, "Scheduling state:${currentWakeState().short}->WAKE ($reason) in ${cooldownMs}ms")
             val r = Runnable {
                 postTtsCooldownRunnable = null
                 if (!enabled) return@Runnable
-                if (currentWakeState() == WakeState.COMMAND) {
-                    Log.i(TAG, "Post-TTS resume cancelled: in COMMAND state")
-                    return@Runnable
-                }
                 paused = false
-                transitionState(WakeState.WAKE_LISTENING)
                 val svc = instance
                 if (svc != null) {
+                    svc.headlessActive = false
+                    svc.wakeTriggeredForSession = false
+                }
+                transitionState(WakeState.WAKE_LISTENING, reason)
+                if (svc != null) {
                     svc.resumeVoskIfReady()
-                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    start(context, preferredLang)
+                } else if (ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    start(appCtx, preferredLang)
                 }
             }
             postTtsCooldownRunnable = r
-            mainHandler.postDelayed(r, cooldownMs)
+            if (cooldownMs <= 0L) {
+                r.run()
+            } else {
+                mainHandler.postDelayed(r, cooldownMs)
+            }
+        }
+
+        fun resumeAfterTts(context: Context, cooldownMs: Long = POST_TTS_COOLDOWN_MS) {
+            forceResumeToWake(context, "tts_done", cooldownMs)
         }
 
         fun normalizeWakeText(text: String): String {
@@ -978,6 +1025,7 @@ class WakeWordService : Service() {
 
     private fun pauseListeningForExternal() {
         cancelPendingResume()
+        clearCommandWatchdog()
         clearHeadlessCooldown()
         paused = true
         stopVoskListening()
@@ -1788,6 +1836,7 @@ class WakeWordService : Service() {
 
     private fun shutdownAndStop() {
         cancelPendingResume()
+        clearCommandWatchdog()
         clearHeadlessCooldown()
         clearPartialWakeDebounce()
         enabled = false
@@ -1820,6 +1869,7 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         voskDestroyed = true
         cancelPendingResume()
+        clearCommandWatchdog()
         clearHeadlessCooldown()
         clearPartialWakeDebounce()
         clearTtsSafetyTimeout()

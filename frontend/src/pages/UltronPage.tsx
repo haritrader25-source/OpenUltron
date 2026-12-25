@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -892,9 +892,24 @@ export function UltronPage() {
       }
       const listenLang = langOverride || settingsRef.current.lang;
       go('listening');
-      void listenOnce(listenLang).then(
-        (said) => {
+      void listenOnceDetailed(listenLang).then(
+        (res) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
+          if (res.done) {
+            emptyListenCountRef.current = 0;
+            phoneEarsRef.current = false;
+            wakeTurnRef.current = false;
+            manualTapRef.current = false;
+            go('idle');
+            const reason = res.reason || 'timeout';
+            if (reason === 'timeout' || reason === 'watchdog' || reason === 'manual_stop') {
+              const line = `state:COMMAND->WAKE (${reason})`;
+              console.info(line);
+              setTapDebug(line);
+            }
+            return;
+          }
+          const said = res.text;
           if (!said) {
             emptyListenCountRef.current += 1;
             console.warn('[ultron] empty listen result', emptyListenCountRef.current);
@@ -918,7 +933,13 @@ export function UltronPage() {
           wakeTurnRef.current = false;
           manualTapRef.current = false;
           go('idle');
-          if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
+          if (settingsRef.current.wakeWord) {
+            void resumeWakeWord('timeout').catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error('[ultron] resumeWakeWord failed:', msg);
+              setWakeBridge(`Bridge ERR: ${msg}`);
+            });
+          }
           console.warn('[ultron] listen error:', e);
           setLog((l) => [...l, { role: 'system', text: `Microphone: ${(e as Error)?.message ?? e}` }]);
         },
@@ -1001,7 +1022,7 @@ export function UltronPage() {
     markSpoke(); // keep filtering echo of the cut-off reply
     abortRef.current?.abort();
     abortRef.current = null;
-    if (onPhone()) stopNative();
+    if (onPhone()) stopNative(false, 'interrupt');
     else speechSynthesis.cancel();
     try {
       sourceRef.current?.stop();
@@ -1010,6 +1031,30 @@ export function UltronPage() {
     }
     sourceRef.current = null;
   }, []);
+
+  /** End a spoken turn: on phone with wakeWord ON, always return to WAKE instead of looping COMMAND. */
+  const finishTurn = useCallback(
+    (reason = 'tts_done') => {
+      if (onPhone() && settingsRef.current.wakeWord) {
+        const from = phaseRef.current === 'speaking' ? 'SPEAKING' : 'COMMAND';
+        wakeTurnRef.current = false;
+        phoneEarsRef.current = false;
+        manualTapRef.current = false;
+        go('idle');
+        const line = `state:${from}->WAKE (${reason})`;
+        console.info(line);
+        setTapDebug(line);
+        void resumeWakeWord(reason).catch((e) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.error('[ultron] resumeWakeWord failed:', msg);
+          setWakeBridge(`Bridge ERR: ${msg}`);
+        });
+        return;
+      }
+      resume();
+    },
+    [go, resume],
+  );
 
   // ------------------------------------------------------------- conversation
   const respond = useCallback(
@@ -1070,24 +1115,7 @@ export function UltronPage() {
         if (local.intent?.startsWith('tool_reminder')) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
         }
-        go('idle');
-        if (onPhone() && wakeTurnRef.current) {
-          wakeTurnRef.current = false;
-          phoneEarsRef.current = false;
-          if (settingsRef.current.wakeWord) {
-            void resumeWakeWord().catch((e) => {
-              const msg = e instanceof Error ? e.message : String(e);
-              console.error('[ultron] resumeWakeWord failed:', msg);
-              setWakeBridge(`Bridge ERR: ${msg}`);
-            });
-          }
-          return;
-        }
-        resume();
-        if (onPhone() && !phoneEarsRef.current && settingsRef.current.wakeWord) {
-          void resumeWakeWord().catch(() => undefined);
-        }
-        return;
+        return finishTurn('tts_done');
       }
       const command = onPhone() ? parseCommand(text, isSynced()) : null;
       const did = (onPhone() && !isSynced() && memoryCommand(text)) || (command && (await runCommand(command)));
@@ -1098,7 +1126,7 @@ export function UltronPage() {
         await playBrowser(did, runId);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
-        return resume();
+        return finishTurn('tts_done');
       }
       if (onPhone() && flyingRef.current) {
         const said = await fly(text, loadLink(), abort.signal);
@@ -1108,7 +1136,7 @@ export function UltronPage() {
         await playBrowser(said, runId);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
-        return resume();
+        return finishTurn('tts_done');
       }
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
@@ -1116,7 +1144,7 @@ export function UltronPage() {
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
         say({ role: 'ultron', text: 'Fresh start.' });
         abortRef.current = null;
-        return resume();
+        return finishTurn('tts_done');
       }
       // The last reply was cut off by this question: keep what it said, so the model
       // knows that turn happened (otherwise it redoes old requests).
@@ -1191,7 +1219,7 @@ export function UltronPage() {
         say({ role: 'system', text: 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
         setSetup('start');
         abortRef.current = null;
-        return resume();
+        return finishTurn('tts_done');
       }
 
       let full = '';
@@ -1316,19 +1344,9 @@ export function UltronPage() {
       markSpoke();
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
-      go('idle');
-      if (onPhone() && wakeTurnRef.current) {
-        wakeTurnRef.current = false;
-        phoneEarsRef.current = false;
-        if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
-      } else {
-        resume();
-        if (onPhone() && !phoneEarsRef.current && settingsRef.current.wakeWord) {
-          void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
-        }
-      }
+      finishTurn('tts_done');
     },
-    [go, orbBeat, playBrowser, playKokoro, resume, say],
+    [finishTurn, go, orbBeat, playBrowser, playKokoro, resume, say],
   );
 
   /** Speak a server event (fired reminder, morning brief) without asking the model. */
@@ -1351,9 +1369,9 @@ export function UltronPage() {
         } else await playBrowser(part, runId);
       }
       markSpoke();
-      if (runId === runIdRef.current) resume();
+      if (runId === runIdRef.current) finishTurn('tts_done');
     },
-    [go, playBrowser, playKokoro, resume, say],
+    [finishTurn, go, playBrowser, playKokoro, say],
   );
 
   // Reminders and the morning brief. While this page is listening it speaks
@@ -1430,7 +1448,7 @@ export function UltronPage() {
         interrupt();
       }
       // "stop" / "wait" just silences Ultron (already done above); no reply.
-      if (STOP_WORDS.test(said)) return resume();
+      if (STOP_WORDS.test(said)) return finishTurn('manual_stop');
 
       const decision = resolveHeardCommand({
         raw: said,
@@ -1477,7 +1495,7 @@ export function UltronPage() {
       if (effectiveManualTap) console.info('MIC direct:', decision.command);
       await respond(decision.command, true);
     },
-    [interrupt, orbBeat, playWakeChime, respond, resume],
+    [finishTurn, interrupt, orbBeat, playWakeChime, respond, resume],
   );
   heardRef.current = (said, fromMic) => void handleHeard(said, fromMic);
   bargeRef.current = () => {
@@ -1574,10 +1592,23 @@ export function UltronPage() {
   const onCore = useCallback(() => {
     const p = phaseRef.current;
     if (p === 'thinking' || p === 'speaking') {
-      manualTapRef.current = true;
-      setTapDebug('tap:manual gate:skipped');
-      interrupt();
-      resume();
+      if (onPhone() && settingsRef.current.wakeWord) {
+        phoneEarsRef.current = false;
+        wakeTurnRef.current = false;
+        manualTapRef.current = false;
+        const from = p === 'speaking' ? 'SPEAKING' : 'COMMAND';
+        const line = `state:${from}->WAKE (manual_stop)`;
+        console.info(line);
+        setTapDebug(line);
+        interrupt();
+        stopNative(true, 'manual_stop');
+        go('idle');
+      } else {
+        manualTapRef.current = true;
+        setTapDebug('tap:manual gate:skipped');
+        interrupt();
+        resume();
+      }
     } else if (onPhone()) {
       const next = !phoneEarsRef.current;
       phoneEarsRef.current = next;
@@ -1586,11 +1617,19 @@ export function UltronPage() {
       if (next) {
         setTapDebug('tap:manual gate:skipped');
         console.info('tap:manual gate:skipped (mic tap)');
+        resume();
       } else {
-        stopNative();
-        if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
+        if (listenRetryTimerRef.current !== null) {
+          window.clearTimeout(listenRetryTimerRef.current);
+          listenRetryTimerRef.current = null;
+        }
+        emptyListenCountRef.current = 0;
+        const line = 'state:COMMAND->WAKE (manual_stop)';
+        console.info(line);
+        setTapDebug(line);
+        stopNative(settingsRef.current.wakeWord, 'manual_stop');
+        go('idle');
       }
-      resume();
     } else if (streamRef.current) {
       manualTapRef.current = false;
       stopMic();
@@ -1600,7 +1639,7 @@ export function UltronPage() {
       console.info('tap:manual gate:skipped (mic tap)');
       void startMic();
     }
-  }, [interrupt, resume, startMic, stopMic]);
+  }, [go, interrupt, resume, startMic, stopMic]);
 
   const ask = (t: string) => {
     interrupt();
