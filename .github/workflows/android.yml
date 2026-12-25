@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -52,6 +52,49 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - name: Compute monotonic version
+        run: |
+          RUN_NUM="${{ github.run_number }}"
+          PATCH=$(( RUN_NUM - 30 ))
+          if [ "$PATCH" -lt 5 ]; then PATCH=5; fi
+          VERSION_NAME="1.0.${PATCH}"
+          VERSION_CODE=$(( 1000000 + RUN_NUM ))
+          APK_NAME="Ultron-${VERSION_NAME}.apk"
+          echo "ULTRON_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "ULTRON_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "ULTRON_APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          node -e "
+            const fs = require('fs');
+            const p = 'android/src-tauri/tauri.conf.json';
+            const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            cfg.version = '${VERSION_NAME}';
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
+          "
+          echo "Building ${APK_NAME} (versionCode=${VERSION_CODE}, versionName=${VERSION_NAME})"
+
+      - name: Decode fixed signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              echo "::warning::Signing secrets unavailable on pull request; skipping fixed signing."
+              exit 0
+            fi
+            echo "::error::Missing ANDROID_KEYSTORE_* repository secrets! Refusing to fall back to a random debug keystore."
+            exit 1
+          fi
+          KS_PATH="${RUNNER_TEMP}/ultron-fixed.p12"
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KS_PATH"
+          echo "ULTRON_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
+          echo "ULTRON_KEYSTORE_PASSWORD=${KEYSTORE_PASS}" >> "$GITHUB_ENV"
+          echo "ULTRON_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+          echo "ULTRON_KEY_PASSWORD=${KEY_PASS}" >> "$GITHUB_ENV"
+          echo "Decoded fixed keystore to ULTRON_KEYSTORE_PATH"
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -60,14 +103,51 @@ jobs:
         working-directory: frontend
         run: npm run build:tauri
 
-      - name: Build Android debug APK
+      - name: Build signed Android APK
         working-directory: android
         run: |
           chmod +x src-tauri/gen/android/gradlew
           ../frontend/node_modules/.bin/tauri android build --apk --debug --target aarch64
 
-      - uses: actions/upload-artifact@v4
+      - name: Package & verify signed APK
+        run: |
+          mkdir -p dist
+          RAW_APK="$(find android/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          if [ -z "$RAW_APK" ]; then
+            echo "::error::No built APK found!"
+            exit 1
+          fi
+          cp "$RAW_APK" "dist/${ULTRON_APK_NAME}"
+          ls -lh "dist/${ULTRON_APK_NAME}"
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+          echo "=== APK metadata ==="
+          "${BUILD_TOOLS}/aapt2" dump badging "dist/${ULTRON_APK_NAME}" | grep -E "^package:"
+          echo "=== APK signature certificate ==="
+          "${BUILD_TOOLS}/apksigner" verify --print-certs "dist/${ULTRON_APK_NAME}" | grep -E "Signer #1|certificate SHA-256|certificate SHA-1|certificate DN"
+
+      - name: Upload versioned APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: OpenUltron-debug-apk
-          path: android/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          name: Ultron-${{ env.ULTRON_VERSION_NAME }}
+          path: dist/${{ env.ULTRON_APK_NAME }}
           if-no-files-found: error
+
+      - name: Publish GitHub Release for in-app updates
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${ULTRON_VERSION_NAME}"
+          NOTES="Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key so it updates cleanly in place over previous builds without uninstalling."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
+          else
+            gh release create "$TAG" "dist/${ULTRON_APK_NAME}" \
+              --title "Ultron ${ULTRON_VERSION_NAME}" \
+              --notes "$NOTES" \
+              --target "${{ github.sha }}"
+          fi
+
+      - name: Remove decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/ultron-fixed.p12"

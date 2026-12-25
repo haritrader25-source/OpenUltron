@@ -114,6 +114,21 @@ class LaunchMediaArgs {
     var url: String = ""
 }
 
+@InvokeArg
+class OpenUrlArgs {
+    var url: String = ""
+}
+
+@InvokeArg
+class ExportBackupArgs {
+    var localStorageJson: String = "{}"
+}
+
+@InvokeArg
+class ImportBackupArgs {
+    var json: String = ""
+}
+
 /**
  * The phone's own ears and voice for the Ultron HUD (Android's WebView has no
  * Web Speech API). listen: one sentence via SpeechRecognizer. speak: Android
@@ -1182,6 +1197,104 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("error", result.error)
             out.put("spokenText", result.spokenText)
             out.put("log", result.log)
+            invoke.resolve(out)
+        }.start()
+    }
+
+    @Command
+    fun appInfo(invoke: Invoke) {
+        val out = JSObject()
+        try {
+            @Suppress("DEPRECATION")
+            val pi = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            val versionName = pi.versionName ?: "1.0.5"
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
+            out.put("packageName", activity.packageName)
+            out.put("versionName", versionName)
+            out.put("versionCode", versionCode)
+        } catch (e: Exception) {
+            out.put("packageName", activity.packageName)
+            out.put("versionName", "unknown")
+            out.put("versionCode", 0L)
+        }
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun openUpdateUrl(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(OpenUrlArgs::class.java)
+        } catch (_: Exception) {
+            OpenUrlArgs()
+        }
+        val url = args.url.trim()
+        // Only allow HTTPS links pointing at this repository's GitHub releases/actions.
+        if (!url.startsWith("https://github.com/haritrader25-source/OpenUltron/")) {
+            invoke.reject("Blocked non-OpenUltron update URL")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            invoke.resolve(JSObject().put("opened", true))
+        } catch (e: Exception) {
+            invoke.reject("Could not open browser: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    @Command
+    fun exportBackup(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExportBackupArgs::class.java)
+        } catch (_: Exception) {
+            ExportBackupArgs()
+        }
+        Thread {
+            val (versionName, versionCode) = try {
+                @Suppress("DEPRECATION")
+                val pi = activity.packageManager.getPackageInfo(activity.packageName, 0)
+                val vc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pi.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    pi.versionCode.toLong()
+                }
+                Pair(pi.versionName ?: "1.0.5", vc)
+            } catch (_: Exception) {
+                Pair("1.0.5", 0L)
+            }
+            val res = AppBackup.exportToDownloads(activity, args.localStorageJson, versionName, versionCode)
+            val out = JSObject()
+            out.put("saved", res.saved)
+            out.put("location", res.location)
+            out.put("filename", res.filename)
+            out.put("json", res.json)
+            out.put("error", res.error)
+            invoke.resolve(out)
+        }.start()
+    }
+
+    @Command
+    fun importBackup(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ImportBackupArgs::class.java)
+        } catch (_: Exception) {
+            ImportBackupArgs()
+        }
+        Thread {
+            val res = AppBackup.importFromJson(activity, args.json)
+            val out = JSObject()
+            out.put("ok", res.ok)
+            out.put("summary", res.summary)
+            out.put("localStorageJson", res.localStorageJson)
+            out.put("error", res.error)
             invoke.resolve(out)
         }.start()
     }

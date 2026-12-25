@@ -421,6 +421,182 @@ export async function launchMedia(plan: Pick<MediaPlan, 'app' | 'query' | 'video
   }
 }
 
+export type AppInfo = { packageName: string; versionName: string; versionCode: number };
+
+export async function getAppInfo(): Promise<AppInfo> {
+  try {
+    const r = await invoke<Partial<AppInfo>>('plugin:ultronvoice|app_info');
+    return {
+      packageName: r?.packageName ?? 'com.ultron.phone',
+      versionName: r?.versionName ?? '1.0.5',
+      versionCode: r?.versionCode ?? 0,
+    };
+  } catch {
+    return { packageName: 'com.ultron.phone', versionName: 'unknown', versionCode: 0 };
+  }
+}
+
+export type UpdateCheckResult = {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  downloadUrl: string;
+  apkName: string;
+  releaseUrl: string;
+  notes: string;
+  error?: string;
+};
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
+/** Check GitHub Releases for a newer signed Ultron-*.apk build (no auth required). */
+export async function checkForUpdate(currentVersion: string): Promise<UpdateCheckResult> {
+  try {
+    const resp = await fetch('https://api.github.com/repos/haritrader25-source/OpenUltron/releases?per_page=10', {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!resp.ok) throw new Error(`GitHub HTTP ${resp.status}`);
+    const list = (await resp.json()) as Array<{
+      tag_name?: string;
+      html_url?: string;
+      body?: string;
+      draft?: boolean;
+      prerelease?: boolean;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    }>;
+    const apkRelease = list.find(
+      (r) => !r.draft && !r.prerelease && r.assets?.some((a) => /^Ultron-.*\.apk$/i.test(a.name ?? '')),
+    );
+    if (!apkRelease) {
+      return {
+        currentVersion,
+        latestVersion: currentVersion,
+        updateAvailable: false,
+        downloadUrl: '',
+        apkName: '',
+        releaseUrl: 'https://github.com/haritrader25-source/OpenUltron/releases',
+        notes: '',
+      };
+    }
+    const asset = apkRelease.assets!.find((a) => /^Ultron-.*\.apk$/i.test(a.name ?? ''))!;
+    const latestVersion = (apkRelease.tag_name ?? '').replace(/^v/i, '').trim() || currentVersion;
+    const isNewer = currentVersion !== 'unknown' && compareSemver(latestVersion, currentVersion) > 0;
+    return {
+      currentVersion,
+      latestVersion,
+      updateAvailable: isNewer,
+      downloadUrl: asset.browser_download_url ?? '',
+      apkName: asset.name ?? `Ultron-${latestVersion}.apk`,
+      releaseUrl: apkRelease.html_url ?? '',
+      notes: (apkRelease.body ?? '').slice(0, 240),
+    };
+  } catch (e) {
+    return {
+      currentVersion,
+      latestVersion: currentVersion,
+      updateAvailable: false,
+      downloadUrl: '',
+      apkName: '',
+      releaseUrl: 'https://github.com/haritrader25-source/OpenUltron/releases',
+      notes: '',
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+export async function openUpdateUrl(url: string): Promise<void> {
+  await invoke('plugin:ultronvoice|open_update_url', { url });
+}
+
+export type BackupExportResult = {
+  saved: boolean;
+  location: string;
+  filename: string;
+  json: string;
+  error?: string;
+};
+
+const BACKUP_LS_KEYS = [
+  'ultron.settings',
+  'ultron.phone',
+  'ultron.phone.queue',
+  'ultron.phone.memory',
+  'ultron.phone.city',
+  'ultron.currentTopic',
+  'ultron.freshFrom',
+];
+
+export async function exportBackup(): Promise<BackupExportResult> {
+  const ls: Record<string, string> = {};
+  for (const k of BACKUP_LS_KEYS) {
+    try {
+      const v = localStorage.getItem(k);
+      if (v != null) ls[k] = v;
+    } catch {
+      /* ignore */
+    }
+  }
+  // Never export raw API keys inside the plain JSON phone link blob.
+  if (ls['ultron.phone']) {
+    try {
+      const parsed = JSON.parse(ls['ultron.phone']) as Record<string, unknown>;
+      for (const secretKey of ['key', 'cloudKey', 'nvidia', 'openrouter', 'google', 'claude', 'openai']) {
+        delete parsed[secretKey];
+      }
+      ls['ultron.phone'] = JSON.stringify(parsed);
+    } catch {
+      /* ignore */
+    }
+  }
+  return invoke<BackupExportResult>('plugin:ultronvoice|export_backup', {
+    localStorageJson: JSON.stringify(ls),
+  });
+}
+
+export type BackupImportResult = {
+  ok: boolean;
+  summary: string;
+  localStorageJson: string;
+  error?: string;
+};
+
+export async function importBackup(json: string): Promise<BackupImportResult> {
+  const res = await invoke<BackupImportResult>('plugin:ultronvoice|import_backup', { json });
+  if (res.ok && res.localStorageJson) {
+    try {
+      const parsed = JSON.parse(res.localStorageJson) as Record<string, string>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!BACKUP_LS_KEYS.includes(k) || typeof v !== 'string') continue;
+        if (k === 'ultron.phone') {
+          // Preserve existing API keys / pairing key on this phone when restoring non-secret settings.
+          try {
+            const cur = JSON.parse(localStorage.getItem(k) || '{}') as Record<string, unknown>;
+            const incoming = JSON.parse(v) as Record<string, unknown>;
+            localStorage.setItem(k, JSON.stringify({ ...cur, ...incoming }));
+            continue;
+          } catch {
+            /* fall through */
+          }
+        }
+        localStorage.setItem(k, v);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return res;
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);

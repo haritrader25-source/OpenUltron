@@ -32,6 +32,10 @@ fn main() {
                     "conv_clear",
                     "plan_media",
                     "launch_media",
+                    "app_info",
+                    "open_update_url",
+                    "export_backup",
+                    "import_backup",
                     "consume_locked_chat",
                 ]),
             )

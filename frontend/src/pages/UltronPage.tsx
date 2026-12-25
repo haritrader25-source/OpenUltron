@@ -16,6 +16,7 @@ import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE } from '../components/UltronTour';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { WakeCalibration } from '../components/WakeCalibration';
+import { AppUpdateBackup } from '../components/AppUpdateBackup';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
@@ -3059,6 +3060,14 @@ export function UltronPage() {
                 <input type="checkbox" checked={!!settings.debugLogs} onChange={(e) => update({ debugLogs: e.target.checked })} />
                 Debug (show service, RMS, poll &amp; wake logs)
               </label>
+            )}
+            {onPhone() && (
+              <AppUpdateBackup
+                onRestored={() => {
+                  setSettings(loadSettings());
+                  void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+                }}
+              />
             )}
 
             {!onPhone() && (<>

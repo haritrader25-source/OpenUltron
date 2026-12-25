@@ -14,6 +14,16 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val ultronKeystorePath = System.getenv("ULTRON_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val ultronKeystoreFile = ultronKeystorePath?.let { file(it) }?.takeIf { it.exists() }
+val ultronKeystorePassword = System.getenv("ULTRON_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val ultronKeyAlias = System.getenv("ULTRON_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val ultronKeyPassword = System.getenv("ULTRON_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val hasFixedSigning = ultronKeystoreFile != null &&
+    ultronKeystorePassword != null &&
+    ultronKeyAlias != null &&
+    ultronKeyPassword != null
+
 android {
     compileSdk = 37
     namespace = "com.ultron.phone"
@@ -22,8 +32,21 @@ android {
         applicationId = "com.ultron.phone"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionCode = System.getenv("ULTRON_VERSION_CODE")?.toIntOrNull()
+            ?: tauriProperties.getProperty("tauri.android.versionCode", "1000005").toInt()
+        versionName = System.getenv("ULTRON_VERSION_NAME")?.takeIf { it.isNotBlank() }
+            ?: tauriProperties.getProperty("tauri.android.versionName", "1.0.5")
+    }
+    signingConfigs {
+        if (hasFixedSigning) {
+            create("ultronFixed") {
+                storeFile = ultronKeystoreFile
+                storePassword = ultronKeystorePassword
+                keyAlias = ultronKeyAlias
+                keyPassword = ultronKeyPassword
+                storeType = "PKCS12"
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -31,6 +54,9 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
+            if (hasFixedSigning) {
+                signingConfig = signingConfigs.getByName("ultronFixed")
+            }
             packaging {
                 jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
                 jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
@@ -39,6 +65,9 @@ android {
             }
         }
         getByName("release") {
+            if (hasFixedSigning) {
+                signingConfig = signingConfigs.getByName("ultronFixed")
+            }
             optimization {
                enable = true
             }
