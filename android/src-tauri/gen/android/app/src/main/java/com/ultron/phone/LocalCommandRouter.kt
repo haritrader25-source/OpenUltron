@@ -121,6 +121,15 @@ object LocalCommandRouter {
         val lower = cleaned.lowercase(Locale.ROOT)
         val useMl = isMalayalamPreferred(cleaned)
 
+        // 0. Reminder list & cancel FIRST (deterministic, never hits LLM or clarification guard).
+        val cancelMatch = parseCancelReminder(cleaned)
+        if (cancelMatch != null) {
+            return cancelReminder(context, cancelMatch.query, cancelMatch.cancelAll, useMl, source)
+        }
+        if (isReminderListQuery(lower, cleaned)) {
+            return listReminders(context, useMl, source)
+        }
+
         // 1. Reminder FIRST (so "1 manikku food kazhikkan ormippikku" never hits time intent,
         //    and unmatched reminder requests ask for clarification instead of hitting the LLM).
         val reminder = parseReminder(cleaned, System.currentTimeMillis())
@@ -554,26 +563,194 @@ object LocalCommandRouter {
         return null
     }
 
-    /**
-     * Schedules an exact voice-first reminder via AlarmManager (no ringtone).
-     * Returns null (and logs reminder:scheduled exact=false) when exact alarm permission is denied
-     * — never silently falls back to an inexact alarm that Doze can defer.
-     */
-    fun scheduleExactReminder(context: Context, reminder: ParsedReminder): Int? {
-        val triggerClock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(reminder.triggerAtMs))
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val canExact = ReminderDebugLog.canScheduleExactAlarms(context)
-        if (!canExact) {
-            ReminderDebugLog.append(context, "reminder:scheduled triggerAt=$triggerClock exact=false reason=canScheduleExactAlarms_false")
-            return null
-        }
+    private data class CancelMatch(val query: String, val cancelAll: Boolean)
 
-        val id = ((System.currentTimeMillis() / 1000L) % Int.MAX_VALUE).toInt().let { if (it <= 0) 1001 else it }
+    private fun isReminderListQuery(lower: String, raw: String): Boolean {
+        if (Regex("^(?:(?:enthokke|ethokke|entokke)\\s+reminders?(?:\\s+(?:und|undu|aano|aanu|ulathu|ullathu))?|reminders?\\s+(?:list|ethokke|enthokke|entokke|und|undu|show|undo)(?:\\s+(?:parayu|para|please|pls))?|(?:list|show|what|which|my|pending|active|all)(?:\\s+(?:are|is|my|the|all|pending|active))?\\s+reminders?(?:\\s+(?:list|do i have|pending|today|now|please))?|reminders?)$", RegexOption.IGNORE_CASE).matches(lower)) {
+            return true
+        }
+        if (Regex("^(?:എന്തൊക്കെ|ഏതൊക്കെ|എന്ത്)\\s+(?:റിമൈൻഡർ|റിമൈൻഡറുകൾ|reminder)\\s*(?:ഉണ്ട്|ഉള്ളത്|പറയൂ|പറയാമോ)?$|^(?:റിമൈൻഡർ|റിമൈൻഡറുകൾ)\\s*(?:ലിസ്റ്റ്|എന്തൊക്കെ|ഏതൊക്കെ|ഉണ്ടോ|കാണിക്കൂ|പറയൂ)(?:\\s*(?:പറയൂ|പറയാമോ))?$").matches(raw)) {
+            return true
+        }
+        return false
+    }
+
+    private fun parseCancelReminder(raw: String): CancelMatch? {
+        val t = raw.trim()
+        // Cancel all: "all reminders cancel", "cancel all reminders", "ella reminder um cancel"
+        if (Regex("^(?:cancel|delete|remove|clear)\\s+(?:all|every)(?:\\s+(?:my|the))?\\s+reminders?$|^(?:all|ella|എല്ലാ)\\s+(?:reminders?|റിമൈൻഡറുകളും|റിമൈൻഡറും|റിമൈൻഡർ)\\s*(?:um|ഉം)?\\s*(?:cancel|delete|remove|clear|ക്യാൻസൽ|റദ്ദാക്കൂ)(?:\\s*(?:cheyyu|chey|ചെയ്യൂ|ചെയ്യുക))?$", RegexOption.IGNORE_CASE).matches(t)) {
+            return CancelMatch(query = "", cancelAll = true)
+        }
+        // Cancel last / generic: "reminder cancel cheyyu", "cancel reminder", "cancel last reminder"
+        if (Regex("^(?:(?:last|latest|recent|the|my|oru)\\s+)?(?:reminders?|റിമൈൻഡർ|റിമൈൻഡറുകൾ)\\s*(?:cancel|delete|remove|clear|stop|ക്യാൻസൽ|ക്യാൻസൽ|റദ്ദാക്കൂ|കളയൂ)(?:\\s*(?:cheyyu|cheyy|chey|ചെയ്യൂ|ചെയ്യുക|ചെയ്യണേ))?$|^(?:cancel|delete|remove|stop)\\s+(?:the\\s+|my\\s+|last\\s+|latest\\s+|recent\\s+)*(?:reminders?|റിമൈൻഡർ)$|^(?:അവസാന|ലാസ്റ്റ്)\\s+(?:റിമൈൻഡർ|reminder)\\s*(?:cancel|ക്യാൻസൽ|റദ്ദാക്കൂ)(?:\\s*(?:cheyyu|ചെയ്യൂ))?$", RegexOption.IGNORE_CASE).matches(t)) {
+            return CancelMatch(query = "", cancelAll = false)
+        }
+        // Cancel by task (Manglish/Malayalam): "chaya reminder cancel", "chaya reminder cancel cheyyu", "ചായ റിമൈൻഡർ ക്യാൻസൽ"
+        val afterRe = Regex(
+            "^(.+?)\\s+(?:reminders?|റിമൈൻഡർ|റിമൈൻഡറുകൾ)?\\s*(?:cancel|delete|remove|stop|ക്യാൻസൽ|റദ്ദാക്കൂ|കളയൂ)(?:\\s*(?:cheyyu|cheyy|chey|ചെയ്യൂ|ചെയ്യുക|ചെയ്യണേ))?$",
+            RegexOption.IGNORE_CASE
+        )
+        afterRe.find(t)?.let { m ->
+            val rawQ = m.groupValues[1]
+                .replace(Regex("\\s*(?:reminders?|റിമൈൻഡർ|last|latest|the|my|oru)$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val hasRemWord = Regex("reminder|റിമൈൻഡ", RegexOption.IGNORE_CASE).containsMatchIn(t)
+            if (hasRemWord && rawQ.isNotEmpty() && !Regex("^(?:last|latest|recent|the|my|all|ella|അവസാന|എല്ലാ)$", RegexOption.IGNORE_CASE).matches(rawQ)) {
+                return CancelMatch(query = rawQ, cancelAll = false)
+            }
+        }
+        // Cancel by task (English): "cancel chaya reminder", "cancel reminder for chaya", "delete food reminder"
+        val beforeRe = Regex(
+            "^(?:cancel|delete|remove|stop)\\s+(?:the\\s+|my\\s+)?(?:reminder(?:\\s+(?:for|about|to))?\\s+(.+)|(.+?)\\s+reminders?)$",
+            RegexOption.IGNORE_CASE
+        )
+        beforeRe.find(t)?.let { m ->
+            val q = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
+            if (q.isNotEmpty()) return CancelMatch(query = q, cancelAll = false)
+        }
+        return null
+    }
+
+    private fun readPendingReminders(context: Context): MutableList<JSONObject> {
+        val now = System.currentTimeMillis()
+        val prefs = context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
+        val arr = try {
+            JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]")
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        val active = mutableListOf<JSONObject>()
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val at = obj.optLong("at", 0L)
+            if (at > now - 30_000L) {
+                active.add(obj)
+            } else {
+                changed = true
+            }
+        }
+        if (changed) writeReminders(context, active)
+        return active
+    }
+
+    private fun writeReminders(context: Context, list: List<JSONObject>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_ITEMS, arr.toString()).commit()
+    }
+
+    private fun listReminders(context: Context, useMl: Boolean, source: String): RouteResult {
+        val pending = readPendingReminders(context).sortedBy { it.optLong("at", 0L) }
+        val log = "reminder:list count=${pending.size}"
+        ReminderDebugLog.append(context, log)
+        Log.i(TAG, "route:tool_reminder_list source=$source $log")
+        if (pending.isEmpty()) {
+            val reply = if (useMl) "ഇപ്പോൾ റിമൈൻഡറുകൾ ഒന്നുമില്ല." else "You have no pending reminders."
+            return RouteResult("tool_reminder_list", reply, log)
+        }
+        val parts = pending.map { obj ->
+            val time = formatConfirmClock(obj.optLong("at", 0L))
+            val task = obj.optString("task", "reminder")
+            if (useMl) "$time-ന് $task" else "$time, $task"
+        }
+        val reply = if (useMl) {
+            if (pending.size == 1) "നിങ്ങൾക്ക് 1 റിമൈൻഡർ ഉണ്ട്: ${parts[0]}."
+            else "നിങ്ങൾക്ക് ${pending.size} റിമൈൻഡറുകൾ ഉണ്ട്: ${parts.joinToString(", ")}."
+        } else {
+            if (pending.size == 1) "You have 1 reminder: ${parts[0]}."
+            else "You have ${pending.size} reminders: ${parts.joinToString("; ")}."
+        }
+        return RouteResult("tool_reminder_list", reply, log)
+    }
+
+    private fun cancelReminder(context: Context, query: String, cancelAll: Boolean, useMl: Boolean, source: String): RouteResult {
+        val pending = readPendingReminders(context)
+        if (pending.isEmpty()) {
+            val log = "reminder:cancelled count=0 reason=none_pending"
+            ReminderDebugLog.append(context, log)
+            val reply = if (useMl) "ക്യാൻസൽ ചെയ്യാൻ റിമൈൻഡറുകൾ ഒന്നുമില്ല." else "There are no pending reminders to cancel."
+            return RouteResult("tool_reminder_cancel", reply, log)
+        }
+        if (cancelAll) {
+            for (obj in pending) cancelAlarmIntent(context, obj.optInt("id", -1))
+            val count = pending.size
+            writeReminders(context, emptyList())
+            val log = "reminder:cancelled all=true count=$count"
+            ReminderDebugLog.append(context, log)
+            Log.i(TAG, "route:tool_reminder_cancel source=$source $log")
+            val reply = if (useMl) "എല്ലാ $count റിമൈൻഡറുകളും ക്യാൻസൽ ചെയ്തു." else "Cancelled all $count reminders."
+            return RouteResult("tool_reminder_cancel", reply, log)
+        }
+        val target = if (query.isBlank()) {
+            pending.last()
+        } else {
+            val q = query.lowercase(Locale.ROOT).trim()
+            val qWords = q.split(Regex("\\s+")).filter { it.length >= 2 }
+            pending.asReversed().firstOrNull { obj ->
+                val task = obj.optString("task", "").lowercase(Locale.ROOT)
+                task.contains(q) || qWords.any { w -> task.contains(w) }
+            }
+        }
+        if (target == null) {
+            val log = "reminder:cancelled count=0 query=\"$query\""
+            ReminderDebugLog.append(context, log)
+            val reply = if (useMl) "$query എന്ന് ഒരു റിമൈൻഡർ കണ്ടെത്തിയില്ല." else "I couldn't find a reminder matching $query."
+            return RouteResult("tool_reminder_cancel", reply, log)
+        }
+        val targetId = target.optInt("id", -1)
+        val targetTask = target.optString("task", "reminder")
+        val targetTime = formatConfirmClock(target.optLong("at", 0L))
+        cancelAlarmIntent(context, targetId)
+        val remaining = pending.filter { it.optInt("id", -1) != targetId }
+        writeReminders(context, remaining)
+        val log = "reminder:cancelled id=$targetId task=$targetTask"
+        ReminderDebugLog.append(context, log)
+        Log.i(TAG, "route:tool_reminder_cancel source=$source $log")
+        val reply = if (useMl) {
+            "$targetTime-നുള്ള $targetTask റിമൈൻഡർ ക്യാൻസൽ ചെയ്തു."
+        } else {
+            "Cancelled your $targetTime reminder for $targetTask."
+        }
+        return RouteResult("tool_reminder_cancel", reply, log)
+    }
+
+    private fun cancelAlarmIntent(context: Context, id: Int) {
+        if (id <= 0) return
+        try {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
+                action = ReminderAlarmReceiver.ACTION_TRIGGER
+            }
+            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getBroadcast(context, id, intent, piFlags)
+            alarmManager.cancel(pi)
+            pi.cancel()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to cancel alarm id=$id", e)
+        }
+    }
+
+    private fun nextReminderId(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
+        val next = (prefs.getInt("next_id", 1000) + 1).coerceAtLeast(1001)
+        prefs.edit().putInt("next_id", next).commit()
+        return next
+    }
+
+    private fun scheduleAlarmForEntry(context: Context, id: Int, triggerAtMs: Long, task: String, speechText: String): Boolean {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (!ReminderDebugLog.canScheduleExactAlarms(context)) return false
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             action = ReminderAlarmReceiver.ACTION_TRIGGER
             putExtra(ReminderAlarmReceiver.EXTRA_ID, id)
-            putExtra(ReminderAlarmReceiver.EXTRA_TASK, reminder.task)
-            putExtra(ReminderAlarmReceiver.EXTRA_SPEECH, reminder.speechText)
+            putExtra(ReminderAlarmReceiver.EXTRA_TASK, task)
+            putExtra(ReminderAlarmReceiver.EXTRA_SPEECH, speechText)
         }
         val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -581,21 +758,57 @@ object LocalCommandRouter {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
         val pendingIntent = PendingIntent.getBroadcast(context, id, intent, piFlags)
-
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
             } else {
-                alarmManager.setExact(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pendingIntent)
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
             }
-            saveReminder(context, id, reminder)
-            ReminderDebugLog.append(context, "reminder:scheduled triggerAt=$triggerClock exact=true id=$id")
-            id
+            true
         } catch (se: SecurityException) {
             Log.e(TAG, "Exact alarm SecurityException for id=$id", se)
-            ReminderDebugLog.append(context, "reminder:scheduled triggerAt=$triggerClock exact=false reason=security_exception")
-            null
+            false
         }
+    }
+
+    /** Called by BootReceiver after reboot/update to re-arm all upcoming persisted reminders. */
+    fun rescheduleAllPending(context: Context) {
+        val now = System.currentTimeMillis()
+        val pending = readPendingReminders(context).filter { it.optLong("at", 0L) > now + 1_000L }
+        writeReminders(context, pending)
+        var rescheduled = 0
+        for (obj in pending) {
+            val id = obj.optInt("id", -1)
+            val at = obj.optLong("at", 0L)
+            val task = obj.optString("task", "reminder")
+            val speech = obj.optString("speech", "Time to $task.")
+            if (id > 0 && scheduleAlarmForEntry(context, id, at, task, speech)) {
+                rescheduled += 1
+            }
+        }
+        ReminderDebugLog.append(context, "reminder:rescheduled count=$rescheduled total=${pending.size}")
+    }
+
+    /**
+     * Schedules an exact voice-first reminder via AlarmManager (no ringtone).
+     * Returns null (and logs reminder:scheduled exact=false) when exact alarm permission is denied
+     * — never silently falls back to an inexact alarm that Doze can defer.
+     */
+    fun scheduleExactReminder(context: Context, reminder: ParsedReminder): Int? {
+        val triggerClock = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(reminder.triggerAtMs))
+        if (!ReminderDebugLog.canScheduleExactAlarms(context)) {
+            ReminderDebugLog.append(context, "reminder:scheduled triggerAt=$triggerClock exact=false reason=canScheduleExactAlarms_false")
+            return null
+        }
+        val id = nextReminderId(context)
+        val ok = scheduleAlarmForEntry(context, id, reminder.triggerAtMs, reminder.task, reminder.speechText)
+        if (!ok) {
+            ReminderDebugLog.append(context, "reminder:scheduled triggerAt=$triggerClock exact=false reason=security_exception")
+            return null
+        }
+        saveReminder(context, id, reminder)
+        ReminderDebugLog.append(context, "reminder:scheduled triggerAt=$triggerClock exact=true id=$id")
+        return id
     }
 
     private fun saveReminder(context: Context, id: Int, reminder: ParsedReminder) {
@@ -608,7 +821,7 @@ object LocalCommandRouter {
                 put("task", reminder.task)
                 put("speech", reminder.speechText)
             })
-            prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
+            prefs.edit().putString(KEY_ITEMS, arr.toString()).commit()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist reminder id=$id", e)
         }
@@ -623,7 +836,7 @@ object LocalCommandRouter {
                 val obj = arr.optJSONObject(i) ?: continue
                 if (obj.optInt("id", -1) != id) kept.put(obj)
             }
-            prefs.edit().putString(KEY_ITEMS, kept.toString()).apply()
+            prefs.edit().putString(KEY_ITEMS, kept.toString()).commit()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to remove reminder id=$id", e)
         }

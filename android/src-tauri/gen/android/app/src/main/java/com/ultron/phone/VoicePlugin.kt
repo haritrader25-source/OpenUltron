@@ -380,6 +380,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("oneShotLog", WakeWordService.oneShotLog)
         put("exactAlarmGranted", ReminderDebugLog.canScheduleExactAlarms(activity))
         put("reminderLog", ReminderDebugLog.read(activity))
+        put("lockedChatCount", LockedChatHistory.count(activity))
     }
 
     private fun startWakeInternal() {
@@ -864,6 +865,14 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("reply", result.reply)
             out.put("log", result.log)
         }
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun consumeLockedChat(invoke: Invoke) {
+        val items = LockedChatHistory.drain(activity)
+        val out = JSObject()
+        out.put("itemsJson", items.toString())
         invoke.resolve(out)
     }
 

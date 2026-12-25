@@ -150,6 +150,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         ReminderDebugLog.append(context, "reminder:fired id=$id task=$task")
         LocalCommandRouter.removeReminder(context, id)
 
+        val firedTime = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
+        LockedChatHistory.append(
+            context,
+            id = "rem-$id",
+            role = "ultron",
+            text = "⏰ Reminder: $task ($firedTime)",
+        )
+
         // Check DND / silent mode FIRST — never bypass it.
         val (skipVoice, detail) = isDndOrSilent(context)
         if (skipVoice) {

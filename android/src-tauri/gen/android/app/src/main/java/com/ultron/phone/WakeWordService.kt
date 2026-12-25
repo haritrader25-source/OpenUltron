@@ -1538,10 +1538,18 @@ class WakeWordService : Service() {
         ReminderAlarmReceiver.postFallbackSoundNotification(this, info.first, info.second, info.third, reason)
     }
 
+    private fun recordHeadlessTurn(commandText: String, replyText: String) {
+        val turnId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        LockedChatHistory.append(this, id = "u-$turnId", role = "user", text = commandText, tsMs = now)
+        LockedChatHistory.append(this, id = "a-$turnId", role = "ultron", text = replyText, tsMs = now + 1L)
+    }
+
     private fun answerHeadlessly(commandText: String) {
         // 1. Shared deterministic offline tools FIRST (time, date/day, battery, voice-first reminders).
         val local = LocalCommandRouter.route(this, commandText, source = "service")
         if (local != null) {
+            recordHeadlessTurn(commandText, local.reply)
             speakHeadlessly(local.reply)
             return
         }
@@ -1552,7 +1560,9 @@ class WakeWordService : Service() {
         worker.execute {
             val routes = pickHeadlessRoute(readVaultJson())
             if (routes.isEmpty()) {
-                speakHeadlessly("Please add a Gemini API key in the app first.")
+                val msg = "Please add a Gemini API key in the app first."
+                recordHeadlessTurn(commandText, msg)
+                speakHeadlessly(msg)
                 return@execute
             }
             val sysPrompt = "You are Ultron, a concise voice assistant. Reply in one to three short spoken sentences with no markdown. If the user speaks Malayalam, reply in Malayalam script (ml-IN). If the user speaks English, reply in English. Never claim to set or confirm a reminder, alarm, or timer."
@@ -1598,6 +1608,7 @@ class WakeWordService : Service() {
                         .orEmpty()
                     if (reply.isNotEmpty()) {
                         Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (len=${reply.length})")
+                        recordHeadlessTurn(commandText, reply)
                         speakHeadlessly(reply)
                         return@execute
                     }
@@ -1607,7 +1618,9 @@ class WakeWordService : Service() {
                     conn?.disconnect()
                 }
             }
-            speakHeadlessly("Sorry, I could not reach the brain right now.")
+            val failMsg = "Sorry, I could not reach the brain right now."
+            recordHeadlessTurn(commandText, failMsg)
+            speakHeadlessly(failMsg)
         }
     }
 

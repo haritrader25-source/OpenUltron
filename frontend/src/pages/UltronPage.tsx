@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -1727,6 +1727,23 @@ export function UltronPage() {
       });
   }, []);
 
+  const seenLockedChatIdsRef = useRef<Set<string>>(new Set());
+  const flushLockedChat = useCallback(() => {
+    if (!onPhone()) return;
+    void consumeLockedChat().then((items) => {
+      if (!items.length) return;
+      const fresh: Line[] = [];
+      for (const item of items) {
+        if (!item?.id || !item?.text || seenLockedChatIdsRef.current.has(item.id)) continue;
+        seenLockedChatIdsRef.current.add(item.id);
+        fresh.push({ role: item.role === 'user' ? 'user' : item.role === 'system' ? 'system' : 'ultron', text: item.text, meta: item.time });
+      }
+      if (fresh.length) {
+        setLog((l) => [...l, ...fresh].slice(-60));
+      }
+    });
+  }, []);
+
   useEffect(() => {
     if (!onPhone()) return;
     const refresh = () => {
@@ -1737,6 +1754,7 @@ export function UltronPage() {
       void getWakeStatus()
         .then((st) => setWakeStatus(st))
         .catch(() => undefined);
+      flushLockedChat();
     };
     refresh();
     const onVis = () => {
@@ -1748,7 +1766,7 @@ export function UltronPage() {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, []);
+  }, [flushLockedChat]);
 
   const wakeToggleStartedRef = useRef(false);
   const toggleWakeWord = useCallback((next: boolean) => {
@@ -1870,6 +1888,7 @@ export function UltronPage() {
           setWakePollCount((c) => c + 1);
           setWakeStatus(st);
           setIgnoringBatteryOpt(!!st.ignoringBatteryOpt);
+          if ((st.lockedChatCount ?? 0) > 0) flushLockedChat();
           if (lastWakeSeqRef.current === null) {
             lastWakeSeqRef.current = st.wakeSeq;
             return;

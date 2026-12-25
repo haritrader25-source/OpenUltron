@@ -24,6 +24,7 @@ fn main() {
                     "request_battery_optimization",
                     "route_local",
                     "request_exact_alarm",
+                    "consume_locked_chat",
                 ]),
             )
             .plugin(

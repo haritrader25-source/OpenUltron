@@ -216,6 +216,7 @@ export type WakeStatus = {
   oneShotLog: string;
   exactAlarmGranted: boolean;
   reminderLog: string;
+  lockedChatCount?: number;
 };
 
 export async function startWakeWord(lang: string, requestPermissions = false): Promise<WakeStatus> {
@@ -248,6 +249,25 @@ export async function requestIgnoreBatteryOptimization(): Promise<{ ignoring: bo
 
 export async function requestExactAlarmPermission(): Promise<{ granted: boolean }> {
   return invoke<{ granted: boolean }>('plugin:ultronvoice|request_exact_alarm');
+}
+
+export type LockedChatItem = {
+  id: string;
+  role: 'user' | 'ultron' | 'system';
+  text: string;
+  ts: number;
+  time?: string;
+};
+
+export async function consumeLockedChat(): Promise<LockedChatItem[]> {
+  try {
+    const r = await invoke<{ itemsJson?: string }>('plugin:ultronvoice|consume_locked_chat');
+    if (!r?.itemsJson) return [];
+    const parsed = JSON.parse(r.itemsJson) as unknown;
+    return Array.isArray(parsed) ? (parsed as LockedChatItem[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export type LocalRouteResult = {
