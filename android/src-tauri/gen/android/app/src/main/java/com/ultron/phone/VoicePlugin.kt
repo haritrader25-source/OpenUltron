@@ -129,6 +129,67 @@ class ImportBackupArgs {
     var json: String = ""
 }
 
+@InvokeArg
+class BriefingConfigArgs {
+    var city: String = "Kochi"
+    var earningsTarget: Int = 1500
+    var includeWeather: Boolean = true
+    var includeReminders: Boolean = true
+    var includeEarnings: Boolean = true
+    var includeNews: Boolean = true
+}
+
+@InvokeArg
+class ExpenseListArgs {
+    var month: String = ""
+}
+
+@InvokeArg
+class ExpenseAddArgs {
+    var amount: Double = 0.0
+    var category: String = ""
+    var note: String = ""
+    var date: String = ""
+}
+
+@InvokeArg
+class ExpenseUpdateArgs {
+    var id: String = ""
+    var amount: Double = 0.0
+    var category: String = ""
+    var note: String = ""
+    var date: String = ""
+}
+
+@InvokeArg
+class ExpenseDeleteArgs {
+    var id: String = ""
+}
+
+@InvokeArg
+class NotifReaderConfigArgs {
+    var enabled: Boolean = false
+    var readWhatsApp: Boolean = true
+    var readCalls: Boolean = true
+    var readSms: Boolean = false
+    var muteDuringCall: Boolean = true
+    var perAppJson: String = ""
+}
+
+@InvokeArg
+class UpdateConfigArgs {
+    var workerUrl: String = ""
+    var password: String = ""
+}
+
+@InvokeArg
+class UpdateDownloadArgs {
+    var assetId: String = ""
+    var apkName: String = ""
+    var expectedSize: Long = 0L
+    var localStorageJson: String = "{}"
+}
+
 /**
  * The phone's own ears and voice for the Ultron HUD (Android's WebView has no
  * Web Speech API). listen: one sentence via SpeechRecognizer. speak: Android
@@ -1197,6 +1258,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("error", result.error)
             out.put("spokenText", result.spokenText)
             out.put("log", result.log)
+            out.put("needsOverlayPermission", result.needsOverlayPermission)
             invoke.resolve(out)
         }.start()
     }
@@ -1207,7 +1269,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         try {
             @Suppress("DEPRECATION")
             val pi = activity.packageManager.getPackageInfo(activity.packageName, 0)
-            val versionName = pi.versionName ?: "1.0.5"
+            val versionName = pi.versionName ?: "1.0.6"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pi.longVersionCode
             } else {
@@ -1233,7 +1295,6 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             OpenUrlArgs()
         }
         val url = args.url.trim()
-        // Only allow HTTPS links pointing at this repository's GitHub releases/actions.
         if (!url.startsWith("https://github.com/haritrader25-source/OpenUltron/")) {
             invoke.reject("Blocked non-OpenUltron update URL")
             return
@@ -1266,9 +1327,9 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                     @Suppress("DEPRECATION")
                     pi.versionCode.toLong()
                 }
-                Pair(pi.versionName ?: "1.0.5", vc)
+                Pair(pi.versionName ?: "1.0.6", vc)
             } catch (_: Exception) {
-                Pair("1.0.5", 0L)
+                Pair("1.0.6", 0L)
             }
             val res = AppBackup.exportToDownloads(activity, args.localStorageJson, versionName, versionCode)
             val out = JSObject()
@@ -1297,6 +1358,231 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("error", res.error)
             invoke.resolve(out)
         }.start()
+    }
+
+    @Command
+    fun backupStatus(invoke: Invoke) {
+        invoke.resolve(JSObject(AppBackup.getStatusJson(activity).toString()))
+    }
+
+    @Command
+    fun backupPickFolder(invoke: Invoke) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            }
+            activity.startActivityForResult(intent, MainActivity.REQ_PICK_BACKUP_FOLDER)
+            invoke.resolve(JSObject().put("launched", true))
+        } catch (e: Exception) {
+            invoke.reject("Could not open folder picker: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    @Command
+    fun backupAutoDaily(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExportBackupArgs::class.java)
+        } catch (_: Exception) {
+            ExportBackupArgs()
+        }
+        Thread {
+            val res = AppBackup.maybeRunDailyAutoBackup(activity, args.localStorageJson)
+            val out = JSObject()
+            out.put("ran", res != null)
+            out.put("saved", res?.saved ?: false)
+            out.put("location", res?.location ?: "")
+            invoke.resolve(out)
+        }.start()
+    }
+
+    @Command
+    fun localActivityLog(invoke: Invoke) {
+        invoke.resolve(JSObject().put("itemsJson", LocalActivityLog.readJson(activity)))
+    }
+
+    @Command
+    fun localActivityClear(invoke: Invoke) {
+        LocalActivityLog.clear(activity)
+        invoke.resolve()
+    }
+
+    @Command
+    fun requestOverlayPermission(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(activity)) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(intent)
+            } catch (_: Exception) {}
+        }
+        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(activity)
+        invoke.resolve(JSObject().put("granted", granted))
+    }
+
+    @Command
+    fun dailyBriefingGet(invoke: Invoke) {
+        Thread {
+            val text = DailyBriefing.generate(activity)
+            invoke.resolve(JSObject().put("text", text))
+        }.start()
+    }
+
+    @Command
+    fun dailyBriefingConfigGet(invoke: Invoke) {
+        invoke.resolve(JSObject(DailyBriefing.getConfigJson(activity).toString()))
+    }
+
+    @Command
+    fun dailyBriefingConfigSet(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(BriefingConfigArgs::class.java)
+        } catch (_: Exception) {
+            BriefingConfigArgs()
+        }
+        DailyBriefing.saveConfig(
+            activity,
+            args.city,
+            args.earningsTarget,
+            args.includeWeather,
+            args.includeReminders,
+            args.includeEarnings,
+            args.includeNews
+        )
+        invoke.resolve(JSObject(DailyBriefing.getConfigJson(activity).toString()))
+    }
+
+    @Command
+    fun expensesList(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExpenseListArgs::class.java)
+        } catch (_: Exception) {
+            ExpenseListArgs()
+        }
+        val month = args.month.ifBlank { ExpenseStore.currentMonthStr() }
+        invoke.resolve(JSObject(ExpenseStore.monthlySummaryJson(activity, month).toString()))
+    }
+
+    @Command
+    fun expensesAdd(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExpenseAddArgs::class.java)
+        } catch (_: Exception) {
+            ExpenseAddArgs()
+        }
+        if (args.amount <= 0.0) {
+            invoke.reject("Amount must be greater than 0")
+            return
+        }
+        val item = ExpenseStore.add(activity, args.amount, args.category, args.note, args.date)
+        invoke.resolve(JSObject().put("ok", true).put("id", item.id).put("category", item.category))
+    }
+
+    @Command
+    fun expensesUpdate(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExpenseUpdateArgs::class.java)
+        } catch (_: Exception) {
+            ExpenseUpdateArgs()
+        }
+        val ok = ExpenseStore.update(activity, args.id, args.amount, args.category, args.note, args.date)
+        invoke.resolve(JSObject().put("ok", ok))
+    }
+
+    @Command
+    fun expensesDelete(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExpenseDeleteArgs::class.java)
+        } catch (_: Exception) {
+            ExpenseDeleteArgs()
+        }
+        val ok = ExpenseStore.delete(activity, args.id)
+        invoke.resolve(JSObject().put("ok", ok))
+    }
+
+    @Command
+    fun notifReaderStatus(invoke: Invoke) {
+        invoke.resolve(JSObject(UltronNotificationListener.getConfigJson(activity).toString()))
+    }
+
+    @Command
+    fun notifReaderOpenSettings(invoke: Invoke) {
+        try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            invoke.resolve(JSObject().put("opened", true))
+        } catch (e: Exception) {
+            invoke.reject("Could not open notification settings: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    @Command
+    fun notifReaderSetConfig(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(NotifReaderConfigArgs::class.java)
+        } catch (_: Exception) {
+            NotifReaderConfigArgs()
+        }
+        UltronNotificationListener.saveConfig(
+            activity,
+            args.enabled,
+            args.readWhatsApp,
+            args.readCalls,
+            args.readSms,
+            args.muteDuringCall,
+            args.perAppJson
+        )
+        invoke.resolve(JSObject(UltronNotificationListener.getConfigJson(activity).toString()))
+    }
+
+    @Command
+    fun updateConfigGet(invoke: Invoke) {
+        invoke.resolve(JSObject(UpdateManager.getConfigJson(activity).toString()))
+    }
+
+    @Command
+    fun updateConfigSet(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(UpdateConfigArgs::class.java)
+        } catch (_: Exception) {
+            UpdateConfigArgs()
+        }
+        invoke.resolve(JSObject(UpdateManager.saveConfig(activity, args.workerUrl, args.password).toString()))
+    }
+
+    @Command
+    fun updateCheck(invoke: Invoke) {
+        Thread {
+            invoke.resolve(JSObject(UpdateManager.checkLatest(activity).toString()))
+        }.start()
+    }
+
+    @Command
+    fun updateStartDownload(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(UpdateDownloadArgs::class.java)
+        } catch (_: Exception) {
+            UpdateDownloadArgs()
+        }
+        UpdateManager.startDownloadAndInstall(activity, args.assetId, args.apkName, args.expectedSize, args.localStorageJson)
+        invoke.resolve(JSObject(UpdateManager.getStatusJson(activity).toString()))
+    }
+
+    @Command
+    fun updateStatus(invoke: Invoke) {
+        invoke.resolve(JSObject(UpdateManager.getStatusJson(activity).toString()))
+    }
+
+    @Command
+    fun updateRequestInstallPermission(invoke: Invoke) {
+        UpdateManager.openInstallPermissionSettings(activity)
+        invoke.resolve(JSObject().put("canInstall", UpdateManager.canInstallPackages(activity)))
     }
 
     @Command

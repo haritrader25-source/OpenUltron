@@ -380,9 +380,10 @@ export type LaunchMediaResult = {
   error?: string;
   spokenText?: string;
   log?: string;
+  needsOverlayPermission?: boolean;
 };
 
-/** Resolve YouTube / Spotify / YouTube Music playback commands (including pending_action yes / open aakki / play cheyyanam). */
+/** Resolve YouTube / Spotify / YouTube Music playback commands (including pending_action yes / cheyy / open aakki / play cheyyanam). */
 export async function planMediaCommand(text: string): Promise<MediaPlan> {
   try {
     return await invoke<MediaPlan>('plugin:ultronvoice|plan_media', { text });
@@ -408,6 +409,7 @@ export async function launchMedia(plan: Pick<MediaPlan, 'app' | 'query' | 'video
       error: r?.error ?? '',
       spokenText: r?.spokenText ?? '',
       log: r?.log ?? '',
+      needsOverlayPermission: !!r?.needsOverlayPermission,
     };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -417,8 +419,35 @@ export async function launchMedia(plan: Pick<MediaPlan, 'app' | 'query' | 'video
       error: msg,
       spokenText: `Failed to launch media: ${msg}`,
       log: `media:launch ok=false fg=false err="${msg}"`,
+      needsOverlayPermission: false,
     };
   }
+}
+
+export async function requestOverlayPermission(): Promise<boolean> {
+  try {
+    const r = await invoke<{ granted?: boolean }>('plugin:ultronvoice|request_overlay_permission');
+    return !!r?.granted;
+  } catch {
+    return false;
+  }
+}
+
+export type LocalActivityEntry = { ts: number; tool: string; result: string };
+
+export async function getLocalActivityLog(): Promise<LocalActivityEntry[]> {
+  try {
+    const r = await invoke<{ itemsJson?: string }>('plugin:ultronvoice|local_activity_log');
+    if (!r?.itemsJson) return [];
+    const parsed = JSON.parse(r.itemsJson) as unknown;
+    return Array.isArray(parsed) ? (parsed as LocalActivityEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function clearLocalActivityLog(): Promise<void> {
+  await invoke('plugin:ultronvoice|local_activity_clear').catch(() => undefined);
 }
 
 export type AppInfo = { packageName: string; versionName: string; versionCode: number };
@@ -428,7 +457,7 @@ export async function getAppInfo(): Promise<AppInfo> {
     const r = await invoke<Partial<AppInfo>>('plugin:ultronvoice|app_info');
     return {
       packageName: r?.packageName ?? 'com.ultron.phone',
-      versionName: r?.versionName ?? '1.0.5',
+      versionName: r?.versionName ?? '1.0.6',
       versionCode: r?.versionCode ?? 0,
     };
   } catch {
@@ -436,86 +465,103 @@ export async function getAppInfo(): Promise<AppInfo> {
   }
 }
 
-export type UpdateCheckResult = {
+export type UpdateConfig = { workerUrl: string; hasPassword: boolean; canInstall: boolean };
+
+export async function getUpdateConfig(): Promise<UpdateConfig> {
+  try {
+    const r = await invoke<Partial<UpdateConfig>>('plugin:ultronvoice|update_config_get');
+    return { workerUrl: r?.workerUrl ?? '', hasPassword: !!r?.hasPassword, canInstall: !!r?.canInstall };
+  } catch {
+    return { workerUrl: '', hasPassword: false, canInstall: false };
+  }
+}
+
+export async function saveUpdateConfig(workerUrl: string, password: string): Promise<{ ok: boolean; error?: string }> {
+  return invoke<{ ok: boolean; error?: string }>('plugin:ultronvoice|update_config_set', { workerUrl, password });
+}
+
+export type PrivateUpdateCheck = {
+  ok: boolean;
+  notConfigured?: boolean;
   currentVersion: string;
-  latestVersion: string;
-  updateAvailable: boolean;
-  downloadUrl: string;
-  apkName: string;
-  releaseUrl: string;
-  notes: string;
+  latestVersion?: string;
+  updateAvailable?: boolean;
+  changelog?: string;
+  apkName?: string;
+  size?: number;
+  assetId?: string;
+  publishedAt?: string;
   error?: string;
 };
 
-function compareSemver(a: string, b: string): number {
-  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i++) {
-    const da = pa[i] ?? 0;
-    const db = pb[i] ?? 0;
-    if (da !== db) return da > db ? 1 : -1;
-  }
-  return 0;
-}
-
-/** Check GitHub Releases for a newer signed Ultron-*.apk build (no auth required). */
-export async function checkForUpdate(currentVersion: string): Promise<UpdateCheckResult> {
+export async function checkPrivateUpdate(): Promise<PrivateUpdateCheck> {
   try {
-    const resp = await fetch('https://api.github.com/repos/haritrader25-source/OpenUltron/releases?per_page=10', {
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!resp.ok) throw new Error(`GitHub HTTP ${resp.status}`);
-    const list = (await resp.json()) as Array<{
-      tag_name?: string;
-      html_url?: string;
-      body?: string;
-      draft?: boolean;
-      prerelease?: boolean;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    }>;
-    const apkRelease = list.find(
-      (r) => !r.draft && !r.prerelease && r.assets?.some((a) => /^Ultron-.*\.apk$/i.test(a.name ?? '')),
-    );
-    if (!apkRelease) {
-      return {
-        currentVersion,
-        latestVersion: currentVersion,
-        updateAvailable: false,
-        downloadUrl: '',
-        apkName: '',
-        releaseUrl: 'https://github.com/haritrader25-source/OpenUltron/releases',
-        notes: '',
-      };
-    }
-    const asset = apkRelease.assets!.find((a) => /^Ultron-.*\.apk$/i.test(a.name ?? ''))!;
-    const latestVersion = (apkRelease.tag_name ?? '').replace(/^v/i, '').trim() || currentVersion;
-    const isNewer = currentVersion !== 'unknown' && compareSemver(latestVersion, currentVersion) > 0;
-    return {
-      currentVersion,
-      latestVersion,
-      updateAvailable: isNewer,
-      downloadUrl: asset.browser_download_url ?? '',
-      apkName: asset.name ?? `Ultron-${latestVersion}.apk`,
-      releaseUrl: apkRelease.html_url ?? '',
-      notes: (apkRelease.body ?? '').slice(0, 240),
-    };
+    return await invoke<PrivateUpdateCheck>('plugin:ultronvoice|update_check');
   } catch (e) {
-    return {
-      currentVersion,
-      latestVersion: currentVersion,
-      updateAvailable: false,
-      downloadUrl: '',
-      apkName: '',
-      releaseUrl: 'https://github.com/haritrader25-source/OpenUltron/releases',
-      notes: '',
-      error: e instanceof Error ? e.message : String(e),
-    };
+    return { ok: false, currentVersion: 'unknown', error: e instanceof Error ? e.message : String(e) };
   }
 }
 
-export async function openUpdateUrl(url: string): Promise<void> {
-  await invoke('plugin:ultronvoice|open_update_url', { url });
+export type UpdateDownloadStatus = {
+  state: 'idle' | 'backing_up' | 'downloading' | 'installing' | 'needs_permission' | 'error';
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  error: string;
+  statusText: string;
+  canInstall: boolean;
+};
+
+export async function startPrivateUpdateDownload(assetId: string, apkName: string, expectedSize: number): Promise<UpdateDownloadStatus> {
+  return invoke<UpdateDownloadStatus>('plugin:ultronvoice|update_start_download', {
+    assetId,
+    apkName,
+    expectedSize,
+    localStorageJson: collectBackupLocalStorageJson(),
+  });
+}
+
+export async function getPrivateUpdateStatus(): Promise<UpdateDownloadStatus> {
+  return invoke<UpdateDownloadStatus>('plugin:ultronvoice|update_status');
+}
+
+export async function requestInstallPermission(): Promise<boolean> {
+  try {
+    const r = await invoke<{ canInstall?: boolean }>('plugin:ultronvoice|update_request_install_permission');
+    return !!r?.canInstall;
+  } catch {
+    return false;
+  }
+}
+
+export type BackupStatus = {
+  folderLabel: string;
+  hasCustomFolder: boolean;
+  lastAutoDay: string;
+  lastAutoLocation: string;
+  lastAutoAt: string;
+};
+
+export async function getBackupStatus(): Promise<BackupStatus> {
+  try {
+    return await invoke<BackupStatus>('plugin:ultronvoice|backup_status');
+  } catch {
+    return { folderLabel: 'Downloads (default)', hasCustomFolder: false, lastAutoDay: '', lastAutoLocation: '', lastAutoAt: '' };
+  }
+}
+
+export async function pickBackupFolder(): Promise<void> {
+  await invoke('plugin:ultronvoice|backup_pick_folder');
+}
+
+export async function runDailyAutoBackup(): Promise<{ ran: boolean; saved: boolean; location: string }> {
+  try {
+    return await invoke<{ ran: boolean; saved: boolean; location: string }>('plugin:ultronvoice|backup_auto_daily', {
+      localStorageJson: collectBackupLocalStorageJson(),
+    });
+  } catch {
+    return { ran: false, saved: false, location: '' };
+  }
 }
 
 export type BackupExportResult = {
@@ -536,7 +582,7 @@ const BACKUP_LS_KEYS = [
   'ultron.freshFrom',
 ];
 
-export async function exportBackup(): Promise<BackupExportResult> {
+export function collectBackupLocalStorageJson(): string {
   const ls: Record<string, string> = {};
   for (const k of BACKUP_LS_KEYS) {
     try {
@@ -558,8 +604,12 @@ export async function exportBackup(): Promise<BackupExportResult> {
       /* ignore */
     }
   }
+  return JSON.stringify(ls);
+}
+
+export async function exportBackup(): Promise<BackupExportResult> {
   return invoke<BackupExportResult>('plugin:ultronvoice|export_backup', {
-    localStorageJson: JSON.stringify(ls),
+    localStorageJson: collectBackupLocalStorageJson(),
   });
 }
 
@@ -578,7 +628,6 @@ export async function importBackup(json: string): Promise<BackupImportResult> {
       for (const [k, v] of Object.entries(parsed)) {
         if (!BACKUP_LS_KEYS.includes(k) || typeof v !== 'string') continue;
         if (k === 'ultron.phone') {
-          // Preserve existing API keys / pairing key on this phone when restoring non-secret settings.
           try {
             const cur = JSON.parse(localStorage.getItem(k) || '{}') as Record<string, unknown>;
             const incoming = JSON.parse(v) as Record<string, unknown>;
@@ -595,6 +644,84 @@ export async function importBackup(json: string): Promise<BackupImportResult> {
     }
   }
   return res;
+}
+
+export type BriefingConfig = {
+  city: string;
+  earningsTarget: number;
+  includeWeather: boolean;
+  includeReminders: boolean;
+  includeEarnings: boolean;
+  includeNews: boolean;
+};
+
+export async function getDailyBriefing(): Promise<string> {
+  const r = await invoke<{ text?: string }>('plugin:ultronvoice|daily_briefing_get');
+  return r?.text ?? '';
+}
+
+export async function getBriefingConfig(): Promise<BriefingConfig> {
+  try {
+    return await invoke<BriefingConfig>('plugin:ultronvoice|daily_briefing_config_get');
+  } catch {
+    return { city: 'Kochi', earningsTarget: 1500, includeWeather: true, includeReminders: true, includeEarnings: true, includeNews: true };
+  }
+}
+
+export async function saveBriefingConfig(cfg: BriefingConfig): Promise<BriefingConfig> {
+  return invoke<BriefingConfig>('plugin:ultronvoice|daily_briefing_config_set', cfg);
+}
+
+export type ExpenseItem = { id: string; amount: number; category: string; date: string; note: string; ts: number };
+export type ExpenseSummary = {
+  month: string;
+  total: number;
+  todayTotal: number;
+  count: number;
+  categories: Array<{ category: string; total: number }>;
+  items: ExpenseItem[];
+};
+
+export async function listExpenses(month = ''): Promise<ExpenseSummary> {
+  return invoke<ExpenseSummary>('plugin:ultronvoice|expenses_list', { month });
+}
+
+export async function addExpense(amount: number, category: string, note: string, date = ''): Promise<{ ok: boolean; id: string; category: string }> {
+  return invoke<{ ok: boolean; id: string; category: string }>('plugin:ultronvoice|expenses_add', { amount, category, note, date });
+}
+
+export async function updateExpense(id: string, amount: number, category: string, note: string, date: string): Promise<{ ok: boolean }> {
+  return invoke<{ ok: boolean }>('plugin:ultronvoice|expenses_update', { id, amount, category, note, date });
+}
+
+export async function deleteExpense(id: string): Promise<{ ok: boolean }> {
+  return invoke<{ ok: boolean }>('plugin:ultronvoice|expenses_delete', { id });
+}
+
+export type NotifReaderConfig = {
+  permissionGranted: boolean;
+  enabled: boolean;
+  readWhatsApp: boolean;
+  readCalls: boolean;
+  readSms: boolean;
+  muteDuringCall: boolean;
+  perApp?: Record<string, boolean>;
+};
+
+export async function getNotifReaderStatus(): Promise<NotifReaderConfig> {
+  try {
+    return await invoke<NotifReaderConfig>('plugin:ultronvoice|notif_reader_status');
+  } catch {
+    return { permissionGranted: false, enabled: false, readWhatsApp: true, readCalls: true, readSms: false, muteDuringCall: true };
+  }
+}
+
+export async function openNotifReaderSettings(): Promise<void> {
+  await invoke('plugin:ultronvoice|notif_reader_open_settings');
+}
+
+export async function saveNotifReaderConfig(cfg: Omit<NotifReaderConfig, 'permissionGranted' | 'perApp'> & { perAppJson?: string }): Promise<NotifReaderConfig> {
+  return invoke<NotifReaderConfig>('plugin:ultronvoice|notif_reader_set_config', cfg);
 }
 
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */

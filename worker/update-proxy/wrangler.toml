@@ -1,0 +1,11 @@
+name = "openultron-update-proxy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+GITHUB_REPO = "haritrader25-source/OpenUltron"
+
+# Do NOT put secrets in this file!
+# Set both secrets with Wrangler:
+#   npx wrangler secret put GITHUB_TOKEN
+#   npx wrangler secret put UPDATE_PASSWORD

@@ -250,6 +250,13 @@ object LocalCommandRouter {
         val matchText = malayalamToManglishForMatch(cleaned)
         val useMl = isMalayalamPreferred(cleaned)
 
+        // 0. DAILY BRIEFING ("good morning", "suprabhatham", "daily briefing").
+        if (DailyBriefing.isBriefingCommand(cleaned)) {
+            val log = "route:tool_briefing source=$source"
+            Log.i(TAG, log)
+            return RouteResult("tool_briefing", "", log)
+        }
+
         // 0a. MEMORY DELETE ("athu marannu kalayu: <fact>", "forget <fact>").
         val memDel = parseMemoryDelete(cleaned, matchText)
         if (memDel != null) {
@@ -266,6 +273,29 @@ object LocalCommandRouter {
         val memSave = parseExplicitMemorySave(cleaned, matchText, prevUserText)
         if (memSave != null) {
             return handleMemorySave(context, memSave, useMl, source, saveSource = "explicit")
+        }
+
+        // 0d. EXPENSE MONTHLY SUMMARY ("Ee maasam ethra chilavaayi", "this month expenses").
+        if (ExpenseStore.isMonthlyQuery(cleaned)) {
+            val reply = ExpenseStore.spokenMonthlySummary(context, useMl)
+            val log = "route:tool_expense_summary source=$source"
+            Log.i(TAG, log)
+            LocalActivityLog.append(context, "expense_query", log)
+            return RouteResult("tool_expense_summary", reply, log)
+        }
+
+        // 0e. EXPENSE SAVE ("Petrolinu 300 poyi", "Chaya 20").
+        val parsedExpense = ExpenseStore.parseExpense(cleaned)
+        if (parsedExpense != null) {
+            val saved = ExpenseStore.add(context, parsedExpense.amount, parsedExpense.category, parsedExpense.note)
+            val amtStr = ExpenseStore.formatAmount(saved.amount)
+            val reply = if (useMl) {
+                "സേവ് ചെയ്തു: ${saved.note} ₹$amtStr (${saved.category})."
+            } else {
+                "Saved expense: ${saved.note} ₹$amtStr (${saved.category})."
+            }
+            val log = "expense:saved amount=$amtStr cat=${saved.category} date=${saved.date} note=\"${saved.note}\""
+            return RouteResult("tool_expense_add", reply, log)
         }
 
         // 1. CANCEL FIRST (deterministic: reminder + cancel/nirthu/venda, before list and create).
@@ -927,6 +957,25 @@ object LocalCommandRouter {
             }
         }
         ReminderDebugLog.append(context, "reminder:rescheduled count=$rescheduled total=${pending.size}")
+    }
+
+    /** Returns a concise one-line summary of reminders scheduled for today (used by DailyBriefing). */
+    fun todayRemindersSummary(context: Context): String {
+        val now = System.currentTimeMillis()
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val today = dayFmt.format(Date(now))
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+        val todays = readPendingReminders(context)
+            .filter {
+                val at = it.optLong("at", 0L)
+                at > now && dayFmt.format(Date(at)) == today
+            }
+            .sortedBy { it.optLong("at", 0L) }
+        if (todays.isEmpty()) return "No reminders scheduled for today."
+        val items = todays.take(5).joinToString(", ") {
+            "${it.optString("task", "reminder")} at ${timeFmt.format(Date(it.optLong("at", 0L)))}"
+        }
+        return "Today's reminders (${todays.size}): $items."
     }
 
     /**

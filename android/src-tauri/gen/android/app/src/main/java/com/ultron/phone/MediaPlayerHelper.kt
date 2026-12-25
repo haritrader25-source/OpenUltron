@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Log
 import java.net.HttpURLConnection
 import java.net.URL
@@ -30,7 +32,7 @@ object MediaPlayerHelper {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"
 
     private val PLAY_VERB_RE = Regex(
-        "\\b(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*|\\s*aak\\w*|\\s*ak\\w*)?|open(?:\\s*aak\\w*|\\s*ak\\w*|\\s*chey\\w*)?|aakki|akki|cheyyanam|thurannu|thuranu|thurakku|id|idu|idumo|kekk\\w*|kaananam|kaanikku|kaattu|start|put|vakk\\w*|vekk\\w*|vechu)\\b|പ്ലേ|കാണിക്കൂ|ഇടൂ|ഇട്|തുറന്നു|തുറക്കൂ|ഓപ്പൺ|ആക്കി|ചെയ്യണം|കേൾക്ക",
+        "\\b(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*|\\s*aak\\w*|\\s*ak\\w*)?|open(?:\\s*aak\\w*|\\s*ak\\w*|\\s*chey\\w*)?|aakki|akki|cheyyanam|cheyyu|cheyy|chey|keri|keru|thurannu|thuranu|thurakku|id|idu|idumo|kekk\\w*|kaananam|kaanikku|kanikku|kanikk|kaattu|start|put|vakk\\w*|vekk\\w*|vechu)\\b|പ്ലേ|കാണിക്കൂ|കാണിക്കു|കാണണം|ഇടൂ|ഇട്|തുറന്നു|തുറക്കൂ|കേറി|ഓപ്പൺ|ആക്കി|ചെയ്യണം|ചെയ്യ്|ചെയ്|കേൾക്ക",
         RegexOption.IGNORE_CASE
     )
     private val MEDIA_NOUN_RE = Regex(
@@ -43,7 +45,7 @@ object MediaPlayerHelper {
             "(?:(?:youtube|youtubil|yt\\s*music|musicil|spotify|spotifyil|യൂട്യൂബ്|യൂട്യൂബിൽ|സ്പോട്ടിഫൈ|സ്പോട്ടിഫൈയിൽ)\\s*)?" +
             "(?:(?:official\\s+)?(?:trailer|teaser|song|paattu|pattu|video|music|bgm|ട്രെയിലർ|ടീസർ|പാട്ട്|വീഡിയോ)\\s*)?" +
             "(?:(?:youtube|youtubil|yt\\s*music|musicil|spotify|spotifyil|യൂട്യൂബ്|യൂട്യൂബിൽ|സ്പോട്ടിഫൈ|സ്പോട്ടിഫൈയിൽ)\\s*)?" +
-            "(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*|\\s*cheyyanam)?|open(?:\\s*aakki|\\s*akki|\\s*chey\\w*)?|thurannu|thuranu|thurakku|aakki|akki|idu?|kaanikku|പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം)?|പ്ലേ|ഓപ്പൺ\\s*ആക്കി|ഓപ്പൺ|തുറക്കൂ|കാണിക്കൂ|ഇടൂ?)?" +
+            "(?:play(?:\\s*chey\\w*|\\s*cheyy\\w*|\\s*cheyyanam)?|open(?:\\s*aakki|\\s*akki|\\s*chey\\w*)?|keri|thurannu|thuranu|thurakku|aakki|akki|cheyyu?|chey|idu?|kaanikku|kanikku|kanikk|പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം|്)?|പ്ലേ|ഓപ്പൺ\\s*ആക്കി|ഓപ്പൺ|കേറി|തുറക്കൂ|കാണിക്കൂ|കാണിക്കു|ഇടൂ?)?" +
             "[\\s,.!?;:।]*$",
         RegexOption.IGNORE_CASE
     )
@@ -52,17 +54,17 @@ object MediaPlayerHelper {
             "(?:yes|yeah|yep|yup|sure|ok|okay|athe|aa|haan|seri|do\\s+it|go\\s+ahead|" +
             "play(?:\\s+(?:it|that|this|chey\\w*|cheyyanam))?|" +
             "open(?:\\s+(?:it|that|this|aakki|akki|chey\\w*|cheyyanam))?|" +
-            "thurannu|thuranu|thurakku|aakki|akki|cheyyanam|" +
-            "അതെ|ശരി|ആ|ഉവ്വ്|പ്ലേ(?:\\s*ചെയ്യ?(?:ൂ|ണം)?)?|ഓപ്പൺ(?:\\s*ആക്കി)?|തുറക്കൂ)" +
+            "cheyy|chey|cheyyu|cheyyanam|kanikku|kaanikku|thurannu|thuranu|thurakku|aakki|akki|" +
+            "അതെ|ശരി|ആ|ഉവ്വ്|ചെയ്യ്|ചെയ്|പ്ലേ(?:\\s*ചെയ്യ?(?:ൂ|ണം|്)?)?|ഓപ്പൺ(?:\\s*ആക്കി)?|തുറക്കൂ|കാണിക്കൂ|കാണിക്കു)" +
             "[\\s,.!?;:।]*$",
         RegexOption.IGNORE_CASE
     )
-    // Direct execute-last-media utterances even when assistant didn't ask a question ("open aakki", "play cheyyanam").
+    // Direct execute-last-media utterances even when assistant didn't ask a question ("open aakki", "play cheyyanam", "cheyy").
     private val BARE_PLAY_ACTION_RE = Regex(
         "^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\\s,.!?-]*)*" +
             "(?:athu?|ithu?|it|that)?\\s*" +
-            "(?:play(?:\\s*(?:chey|cheyyu|cheyyanam|aakki|akki))?|open(?:\\s*(?:aakki|akki|chey|cheyyu|cheyyanam))?|thurakku|thurannu|aakki|akki|cheyyanam|" +
-            "പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം)?|ഓപ്പൺ\\s*ആക്കി|തുറക്കൂ)" +
+            "(?:play(?:\\s*(?:chey|cheyy|cheyyu|cheyyanam|aakki|akki))?|open(?:\\s*(?:aakki|akki|chey|cheyy|cheyyu|cheyyanam))?|thurakku|thurannu|aakki|akki|cheyyanam|cheyyu?|chey|kanikku|kaanikku|" +
+            "പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം|്)?|ഓപ്പൺ\\s*ആക്കി|തുറക്കൂ|കാണിക്കൂ|കാണിക്കു|ചെയ്യ്)" +
             "[\\s,.!?;:।]*$",
         RegexOption.IGNORE_CASE
     )
@@ -91,11 +93,12 @@ object MediaPlayerHelper {
         val error: String,
         val spokenText: String,
         val log: String,
+        val needsOverlayPermission: Boolean = false,
     )
 
     private fun isMalayalamPreferred(raw: String): Boolean =
         Regex("[\\u0D00-\\u0D7F]").containsMatchIn(raw) ||
-            Regex("\\b(chey|cheyyu|cheyyanam|aakki|akki|thurannu|youtubil|spotifyil|musicil|athu|athinte|ithu|paattu|pattu|aanu|parayu)\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+            Regex("\\b(chey|cheyy|cheyyu|cheyyanam|aakki|akki|keri|kanikku|kaanikku|thurannu|youtubil|spotifyil|musicil|athu|athinte|ithu|paattu|pattu|aanu|parayu)\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw)
 
     fun isInstalled(context: Context, packageName: String): Boolean {
         return try {
@@ -110,7 +113,7 @@ object MediaPlayerHelper {
     }
 
     /**
-     * Parses a spoken/typed media play request (or "yes"/"open aakki"/"play cheyyanam" confirming a pending_action).
+     * Parses a spoken/typed media play request (or "yes"/"cheyy"/"open aakki"/"play cheyyanam" confirming a pending_action).
      * Returns null when the utterance is not a media playback request.
      */
     fun planMedia(context: Context, rawText: String): MediaPlan? {
@@ -142,7 +145,7 @@ object MediaPlayerHelper {
             }
         }
 
-        // Bare action ("open aakki", "play cheyyanam") with remembered media subject.
+        // Bare action ("open aakki", "play cheyyanam", "cheyy") with remembered media subject.
         if (BARE_PLAY_ACTION_RE.matches(clean) && lastMedia.isNotEmpty()) {
             val p = buildYoutubePlan(lastMedia, useMl)
             return p.copy(log = "media:bare_play ${p.log}", correctedText = clean)
@@ -163,21 +166,21 @@ object MediaPlayerHelper {
         val wantsTrailer = Regex("\\b(?:trailer|teaser|promo|glimpse)\\b|ട്രെയിലർ|ടീസർ").containsMatchIn(lower)
         val wantsSong = Regex("\\b(?:song|paattu|pattu|music|bgm)\\b|പാട്ട്|സോങ്").containsMatchIn(lower)
 
-        // Strip app names, play verbs (incl. "thurannu", "open aakki", "play cheyyanam"), pronouns, and filler.
+        // Strip app names, play verbs (incl. "keri", "kanikku", "thurannu", "open aakki", "play cheyyanam", "cheyy"), pronouns, and filler.
         var subject = clean
             .replace(Regex("\\b(?:on|in|from|via|using|with)\\s+(?:youtube\\s*music|yt\\s*music|youtube|spotify)\\b", RegexOption.IGNORE_CASE), " ")
             .replace(
                 Regex(
                     "\\b(?:youtube\\s*musicil|yt\\s*musicil|youtube\\s*music|yt\\s*music|musicil|youtubil|youtube|spotifyil|spotify|" +
                         "open\\s+aakki|open\\s+akki|open\\s+chey\\w*|play\\s*cheyyanam|play\\s*cheyy\\w*|play\\s*chey\\w*|play|" +
-                        "cheyyanam|cheyyu|chey|aakki|akki|thurannu|thuranu|thurakku|open|start|please|pls|" +
-                        "athinte|athu|ath|athe|ithu|ith|it|its|that|this|the|official|for\\s+me|kekk\\w*|kaananam|kaanikku|kaattu|idu|id|vechu)\\b",
+                        "cheyyanam|cheyyu|cheyy|chey|aakki|akki|keri|keru|thurannu|thuranu|thurakku|open|start|please|pls|" +
+                        "athinte|athu|ath|athe|ithu|ith|it|its|that|this|the|official|for\\s+me|kekk\\w*|kaananam|kaanikku|kanikku|kanikk|kaattu|idu|id|vechu)\\b",
                     RegexOption.IGNORE_CASE
                 ),
                 " "
             )
             .replace(
-                Regex("യൂട്യൂബ്\\s*മ്യൂസിക്കിൽ|യൂട്യൂബ്\\s*മ്യൂസിക്|യൂട്യൂബിൽ|യൂട്യൂബ്|സ്പോട്ടിഫൈയിൽ|സ്പോട്ടിഫൈ|ഓപ്പൺ\\s*ആക്കി|ഓപ്പൺ|ആക്കി|തുറന്നു|തുറക്കൂ|പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം)?|പ്ലേ|ചെയ്യ?(?:ൂ|ണം)?|കാണിക്കൂ|ഇടൂ?|അതിന്റെ|അത്|ഇത്|ട്രെയിലർ|ടീസർ|പാട്ട്|സോങ്|വീഡിയോ"),
+                Regex("യൂട്യൂബ്\\s*മ്യൂസിക്കിൽ|യൂട്യൂബ്\\s*മ്യൂസിക്|യൂട്യൂബിൽ|യൂട്യൂബ്|സ്പോട്ടിഫൈയിൽ|സ്പോട്ടിഫൈ|ഓപ്പൺ\\s*ആക്കി|ഓപ്പൺ|ആക്കി|കേറി|തുറന്നു|തുറക്കൂ|പ്ലേ\\s*ചെയ്യ?(?:ൂ|ണം|്)?|പ്ലേ|ചെയ്യ?(?:ൂ|ണം|്)?|കാണിക്കൂ|കാണിക്കു|കാണണം|ഇടൂ?|അതിന്റെ|അത്|ഇത്|ട്രെയിലർ|ടീസർ|പാട്ട്|സോങ്|വീഡിയോ"),
                 " "
             )
             .replace(Regex("\\b(?:trailer|teaser|song|paattu|pattu|video|music|bgm)\\b", RegexOption.IGNORE_CASE), " ")
@@ -381,9 +384,10 @@ object MediaPlayerHelper {
 
         if (app == "youtube" && resolvedUri.isEmpty()) {
             val err = "No matching YouTube video ID found for \"$query\""
-            val logLine = "media:launch app=$app ok=false fg=false uri=NONE err=\"$err\""
+            val logLine = "parsed_command=\"$query\" | video_id=NONE | intent_result=failed | error=\"$err\""
             Log.w(TAG, logLine)
             ReminderDebugLog.append(ctx, logLine)
+            LocalActivityLog.append(ctx, "media_intent", logLine)
             val msg = if (useMl) {
                 "$query YouTube-ൽ കണ്ടെത്താൻ കഴിഞ്ഞില്ല."
             } else {
@@ -470,10 +474,12 @@ object MediaPlayerHelper {
             false
         }
 
+        val vidLog = videoId.ifEmpty { "n/a" }
         if (!started) {
-            val logLine = "media:launch app=$app ok=false fg=false uri=$usedUri err=\"$launchError\""
+            val logLine = "parsed_command=\"$query\" | video_id=$vidLog | intent_result=failed | error=\"$launchError\""
             Log.w(TAG, logLine)
             ReminderDebugLog.append(ctx, logLine)
+            LocalActivityLog.append(ctx, "media_intent", logLine)
             val msg = if (useMl) {
                 "$appName open cheyyan pattiyilla: $launchError"
             } else {
@@ -484,40 +490,51 @@ object MediaPlayerHelper {
 
         // Wait briefly (up to 900ms) for Android to hand focus/foreground over to YouTube/Spotify/YT Music.
         var fgConfirmed = false
-        if (wasFocused) {
-            val deadline = System.currentTimeMillis() + 900L
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    Thread.sleep(150L)
-                } catch (_: InterruptedException) {
-                    break
-                }
-                val stillFocused = try {
-                    hasWindowFocus?.invoke() ?: isOurProcessForeground()
-                } catch (_: Exception) {
-                    true
-                }
-                if (!stillFocused || !isOurProcessForeground()) {
-                    fgConfirmed = true
-                    break
-                }
+        val deadline = System.currentTimeMillis() + 900L
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(150L)
+            } catch (_: InterruptedException) {
+                break
+            }
+            val stillFocused = try {
+                hasWindowFocus?.invoke() ?: isOurProcessForeground()
+            } catch (_: Exception) {
+                true
+            }
+            if (wasFocused && (!stillFocused || !isOurProcessForeground())) {
+                fgConfirmed = true
+                break
             }
         }
 
-        val logLine = "media:launch app=$app ok=true fg=$fgConfirmed uri=$usedUri err=none"
+        val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
+        val needsOverlay = !fgConfirmed && (!wasFocused || !canOverlay)
+        val errField = when {
+            fgConfirmed -> "none"
+            needsOverlay -> "background_launch_blocked_enable_overlay_permission"
+            else -> "foreground_not_confirmed"
+        }
+        val intentResField = if (fgConfirmed) "ok_foreground" else if (needsOverlay) "blocked_background" else "sent_unconfirmed"
+        val logLine = "parsed_command=\"$query\" | video_id=$vidLog | intent_result=$intentResField | error=$errField"
         Log.i(TAG, logLine)
         ReminderDebugLog.append(ctx, logLine)
+        LocalActivityLog.append(ctx, "media_intent", logLine)
 
-        val spoken = if (fgConfirmed) {
-            if (useMl) "$query $appName-ൽ open aakki." else "$query opened in $appName."
-        } else {
-            if (useMl) {
-                "$appName launch cheythu, pakshe screen-il open aayi ennu confirm cheyyan pattiyilla."
+        val spoken = when {
+            fgConfirmed -> if (useMl) "$query play cheyyunnu." else "Playing $query."
+            needsOverlay -> if (useMl) {
+                "Background start blocked. Settings-il 'Display over other apps' permission allow cheyyu."
             } else {
-                "Sent launch request to $appName, but could not confirm it came to foreground."
+                "Background launch blocked. Please enable 'Display over other apps' permission for Ultron."
+            }
+            else -> if (useMl) {
+                "$appName intent ayachu, pakshe foreground confirm aayilla: $errField."
+            } else {
+                "Sent $appName intent, but foreground playback was not confirmed: $errField."
             }
         }
-        return LaunchResult(true, fgConfirmed, usedUri, pkg, "", spoken, logLine)
+        return LaunchResult(true, fgConfirmed, usedUri, pkg, if (fgConfirmed) "" else errField, spoken, logLine, needsOverlayPermission = needsOverlay)
     }
 
     /** Convenience wrapper for simple callers. */

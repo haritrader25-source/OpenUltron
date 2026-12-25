@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  checkForUpdate,
+  checkPrivateUpdate,
   exportBackup,
   getAppInfo,
+  getBackupStatus,
+  getPrivateUpdateStatus,
+  getUpdateConfig,
   importBackup,
-  openUpdateUrl,
+  pickBackupFolder,
+  requestInstallPermission,
+  saveUpdateConfig,
+  startPrivateUpdateDownload,
   type AppInfo,
-  type UpdateCheckResult,
+  type BackupStatus,
+  type PrivateUpdateCheck,
+  type UpdateConfig,
+  type UpdateDownloadStatus,
 } from '../lib/phone';
 
 type Props = {
@@ -16,13 +25,21 @@ type Props = {
 /**
  * Settings section for Android:
  * - Shows installed versionName & versionCode
- * - Checks GitHub Releases for newer signed Ultron-*.apk builds (in-place update, same keystore)
- * - Exports / imports non-secret backup JSON (memory, reminders + alarms, chat context, wake calibration, settings)
+ * - Private Update Server (Cloudflare Worker proxy URL + UPDATE_PASSWORD, encrypted in Android Keystore)
+ * - In-app Check / Download with live progress / Install permission / FileProvider install (auto-backup first)
+ * - Daily + pre-update auto-backup to user-chosen SAF folder (fallback Downloads/), plus Export / Import JSON
  */
 export function AppUpdateBackup({ onRestored }: Props) {
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [cfg, setCfg] = useState<UpdateConfig>({ workerUrl: '', hasPassword: false, canInstall: false });
+  const [urlDraft, setUrlDraft] = useState('');
+  const [passDraft, setPassDraft] = useState('');
+  const [cfgMsg, setCfgMsg] = useState('');
   const [checking, setChecking] = useState(false);
-  const [update, setUpdate] = useState<UpdateCheckResult | null>(null);
+  const [update, setUpdate] = useState<PrivateUpdateCheck | null>(null);
+  const [dl, setDl] = useState<UpdateDownloadStatus | null>(null);
+
+  const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [backupMsg, setBackupMsg] = useState('');
   const [backupErr, setBackupErr] = useState('');
@@ -31,23 +48,66 @@ export function AppUpdateBackup({ onRestored }: Props) {
   const [pasteJson, setPasteJson] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const refresh = async () => {
+    const [ai, uc, bs] = await Promise.all([getAppInfo(), getUpdateConfig(), getBackupStatus()]);
+    setInfo(ai);
+    setCfg(uc);
+    setUrlDraft(uc.workerUrl);
+    setBackupStatus(bs);
+  };
+
   useEffect(() => {
-    void getAppInfo().then(setInfo);
+    void refresh();
   }, []);
+
+  // Poll live download progress while backing up / downloading / installing.
+  useEffect(() => {
+    if (!dl || (dl.state !== 'backing_up' && dl.state !== 'downloading')) return;
+    const id = window.setInterval(() => {
+      void getPrivateUpdateStatus()
+        .then((st) => {
+          setDl(st);
+          if (st.state === 'installing' || st.state === 'error' || st.state === 'needs_permission') {
+            window.clearInterval(id);
+            void getBackupStatus().then(setBackupStatus);
+          }
+        })
+        .catch(() => undefined);
+    }, 350);
+    return () => window.clearInterval(id);
+  }, [dl?.state]);
+
+  const handleSaveServer = async () => {
+    setCfgMsg('');
+    const res = await saveUpdateConfig(urlDraft, passDraft);
+    if (res.ok) {
+      setPassDraft('');
+      const uc = await getUpdateConfig();
+      setCfg(uc);
+      setCfgMsg('Private update server saved (password encrypted in Android Keystore).');
+    } else {
+      setCfgMsg(res.error || 'Could not save update server.');
+    }
+  };
 
   const handleCheckUpdate = async () => {
     setChecking(true);
     setUpdate(null);
-    const current = info?.versionName && info.versionName !== 'unknown' ? info.versionName : (await getAppInfo()).versionName;
-    const res = await checkForUpdate(current);
+    const res = await checkPrivateUpdate();
     setUpdate(res);
     setChecking(false);
   };
 
-  const handleDownload = async () => {
-    if (!update?.downloadUrl) return;
+  const handleDownloadAndInstall = async () => {
+    if (!update?.assetId || !update?.apkName) return;
+    const st = await startPrivateUpdateDownload(update.assetId, update.apkName, update.size ?? 0);
+    setDl(st);
+  };
+
+  const handlePickFolder = async () => {
     try {
-      await openUpdateUrl(update.downloadUrl);
+      await pickBackupFolder();
+      setBackupMsg('Choose a folder, then tap Refresh folder status.');
     } catch (e) {
       setBackupErr(e instanceof Error ? e.message : String(e));
     }
@@ -61,10 +121,11 @@ export function AppUpdateBackup({ onRestored }: Props) {
       const res = await exportBackup();
       setLastExportJson(res.json);
       if (res.saved) {
-        setBackupMsg(`Saved to ${res.location}. API keys are excluded for safety.`);
+        setBackupMsg(`Saved to ${res.location}. API keys excluded.`);
       } else {
-        setBackupMsg(`Could not write file (${res.error || 'storage error'}). Tap "Copy backup JSON" below to save it.`);
+        setBackupMsg(`Could not write file (${res.error || 'storage error'}). Tap "Copy JSON" below.`);
       }
+      setBackupStatus(await getBackupStatus());
     } catch (e) {
       setBackupErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -78,7 +139,7 @@ export function AppUpdateBackup({ onRestored }: Props) {
       await navigator.clipboard.writeText(lastExportJson);
       setBackupMsg('Backup JSON copied to clipboard.');
     } catch {
-      setBackupErr('Could not access clipboard. Share/save the file from Downloads.');
+      setBackupErr('Could not access clipboard.');
     }
   };
 
@@ -89,7 +150,7 @@ export function AppUpdateBackup({ onRestored }: Props) {
     try {
       const res = await importBackup(raw);
       if (res.ok) {
-        setBackupMsg(`${res.summary}. Restart app or close Settings to apply all restored preferences.`);
+        setBackupMsg(`${res.summary}. Restart app or close Settings to apply all preferences.`);
         setPasteJson('');
         setShowPaste(false);
         onRestored?.();
@@ -107,38 +168,68 @@ export function AppUpdateBackup({ onRestored }: Props) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const text = await file.text();
-    await runImport(text);
+    await runImport(await file.text());
   };
+
+  const fmtMb = (b: number) => `${(b / (1024 * 1024)).toFixed(1)} MB`;
 
   return (
     <fieldset>
-      <legend>App &amp; Backup</legend>
+      <legend>App Updates &amp; Backup</legend>
       <p className="jv-hint">
-        Installed:{' '}
-        <b>
-          Ultron v{info?.versionName ?? '…'}
-          {info?.versionCode ? ` (code ${info.versionCode})` : ''}
-        </b>
+        Installed: <b>Ultron v{info?.versionName ?? '…'}{info?.versionCode ? ` (code ${info.versionCode})` : ''}</b>
       </p>
 
-      <button type="button" className="jv-reset" disabled={checking} onClick={() => void handleCheckUpdate()}>
-        {checking ? 'Checking for updates…' : 'Check for updates'}
-      </button>
+      <label>
+        Private Update Worker URL
+        <input
+          value={urlDraft}
+          onChange={(e) => setUrlDraft(e.target.value)}
+          placeholder="https://openultron-update-proxy.<name>.workers.dev"
+          spellCheck={false}
+        />
+      </label>
+      <label>
+        Update Password {cfg.hasPassword ? '(saved)' : ''}
+        <input
+          type="password"
+          value={passDraft}
+          onChange={(e) => setPassDraft(e.target.value)}
+          placeholder={cfg.hasPassword ? 'Leave blank to keep current password' : 'Enter UPDATE_PASSWORD'}
+        />
+      </label>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+        <button type="button" className="jv-reset" onClick={() => void handleSaveServer()}>
+          Save update server
+        </button>
+        <button type="button" className="jv-reset" disabled={checking} onClick={() => void handleCheckUpdate()}>
+          {checking ? 'Checking…' : 'Check update'}
+        </button>
+      </div>
+      {cfgMsg && <p className="jv-hint" style={{ color: '#9ef0b0' }}>{cfgMsg}</p>}
 
       {update && (
         <div style={{ marginTop: 6 }}>
-          {update.error ? (
+          {!update.ok ? (
             <p className="jv-hint" style={{ color: '#ff9b9b' }}>
-              Update check failed: {update.error}
+              {update.error || 'Update check failed.'}
             </p>
           ) : update.updateAvailable ? (
             <>
               <p className="jv-hint" style={{ color: '#9ef0b0' }}>
-                Update available: <b>v{update.latestVersion}</b> ({update.apkName}). Same signing key — installs over current app without losing data.
+                Update available: <b>v{update.latestVersion}</b> ({update.apkName}
+                {update.size ? `, ${fmtMb(update.size)}` : ''}).
               </p>
-              <button type="button" className="jv-reset" onClick={() => void handleDownload()}>
-                Download {update.apkName}
+              {update.changelog && (
+                <p className="jv-hint" style={{ whiteSpace: 'pre-wrap' }}>{update.changelog}</p>
+              )}
+              <button
+                type="button"
+                className="jv-reset"
+                disabled={dl?.state === 'downloading' || dl?.state === 'backing_up'}
+                onClick={() => void handleDownloadAndInstall()}
+              >
+                Download &amp; Install v{update.latestVersion}
               </button>
             </>
           ) : (
@@ -147,15 +238,47 @@ export function AppUpdateBackup({ onRestored }: Props) {
         </div>
       )}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+      {dl && dl.state !== 'idle' && (
+        <div style={{ marginTop: 6 }}>
+          {dl.state === 'downloading' && (
+            <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden', marginBottom: 4 }}>
+              <div style={{ width: `${dl.percent}%`, height: '100%', background: 'linear-gradient(90deg, #ff6b6b, #ffa07a)' }} />
+            </div>
+          )}
+          <p className="jv-hint" style={{ color: dl.state === 'error' ? '#ff9b9b' : '#e8dcd9' }}>
+            {dl.state === 'downloading'
+              ? `Downloading ${dl.percent}% (${fmtMb(dl.downloadedBytes)} / ${dl.totalBytes > 0 ? fmtMb(dl.totalBytes) : '?'})`
+              : dl.statusText || dl.error}
+          </p>
+          {dl.state === 'needs_permission' && (
+            <button type="button" className="jv-reset" onClick={() => void requestInstallPermission()}>
+              Allow “Install unknown apps”
+            </button>
+          )}
+        </div>
+      )}
+
+      <hr style={{ border: 0, borderTop: '1px solid rgba(255,255,255,0.1)', margin: '10px 0' }} />
+
+      <p className="jv-hint">
+        Backup folder: <b>{backupStatus?.folderLabel ?? 'Downloads (default)'}</b>
+        {backupStatus?.lastAutoAt ? ` · Last auto: ${backupStatus.lastAutoAt}` : ''}
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+        <button type="button" className="jv-reset" onClick={() => void handlePickFolder()}>
+          Choose backup folder
+        </button>
+        <button type="button" className="jv-reset" onClick={() => void getBackupStatus().then(setBackupStatus)}>
+          Refresh folder
+        </button>
         <button type="button" className="jv-reset" disabled={busy} onClick={() => void handleExport()}>
           Export backup
         </button>
         <button type="button" className="jv-reset" disabled={busy} onClick={() => fileRef.current?.click()}>
-          Import backup file
+          Import backup
         </button>
         <button type="button" className="jv-reset" disabled={busy} onClick={() => setShowPaste((v) => !v)}>
-          {showPaste ? 'Hide paste' : 'Paste backup JSON'}
+          {showPaste ? 'Hide paste' : 'Paste JSON'}
         </button>
         {lastExportJson && (
           <button type="button" className="jv-reset" onClick={() => void handleCopyJson()}>
@@ -181,12 +304,7 @@ export function AppUpdateBackup({ onRestored }: Props) {
             rows={4}
             style={{ width: '100%', fontSize: 11, fontFamily: 'monospace' }}
           />
-          <button
-            type="button"
-            className="jv-reset"
-            disabled={busy || !pasteJson.trim()}
-            onClick={() => void runImport(pasteJson)}
-          >
+          <button type="button" className="jv-reset" disabled={busy || !pasteJson.trim()} onClick={() => void runImport(pasteJson)}>
             Restore pasted backup
           </button>
         </div>
@@ -195,7 +313,7 @@ export function AppUpdateBackup({ onRestored }: Props) {
       {backupMsg && <p className="jv-hint" style={{ color: '#9ef0b0', marginTop: 6 }}>{backupMsg}</p>}
       {backupErr && <p className="jv-hint" style={{ color: '#ff9b9b', marginTop: 6 }}>{backupErr}</p>}
       <p className="jv-hint">
-        Backs up settings, long-term memory, reminders (auto-reschedules alarms), chat context, and wake calibration. API keys stay excluded in the secure Android keystore.
+        Daily auto-backup + pre-update backup save settings, memory, reminders (reschedules alarms), chat context, wake calibration, expenses, briefing, and notification reader settings. API keys &amp; update password are excluded.
       </p>
     </fieldset>
   );

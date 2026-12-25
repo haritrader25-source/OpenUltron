@@ -910,6 +910,18 @@ class WakeWordService : Service() {
             return true
         }
 
+        /** Called by UltronNotificationListener to read WhatsApp/call notifications aloud cleanly. */
+        fun speakExternalAnnouncement(context: Context, text: String) {
+            val svc = instance
+            if (svc != null && !svc.voskDestroyed && svc.ttsReady && !svc.headlessActive) {
+                svc.mainHandler.post {
+                    svc.speakHeadlessly(text, isReminder = false)
+                }
+            } else {
+                Log.i(TAG, "speakExternalAnnouncement skipped (service not ready or busy)")
+            }
+        }
+
         /** Starts WakeWordService as a foreground service from ReminderAlarmReceiver to speak a reminder via TTS. */
         fun startForReminder(context: Context, id: Int, task: String, speech: String): Boolean {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -2111,6 +2123,16 @@ class WakeWordService : Service() {
             prevUserText = lastHeadlessUserText.ifBlank { null }
         )
         if (local != null) {
+            if (local.intent == "tool_briefing") {
+                status = "thinking"
+                debugState = "Briefing..."
+                worker.execute {
+                    val brief = DailyBriefing.generate(this)
+                    recordHeadlessTurn(commandText, brief)
+                    speakHeadlessly(brief)
+                }
+                return
+            }
             recordHeadlessTurn(commandText, local.reply)
             speakHeadlessly(local.reply)
             return

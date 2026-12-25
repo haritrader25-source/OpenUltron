@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, clearConversationContext, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefing, getLocalActivityLog, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -17,6 +17,8 @@ import { UltronTour, VOICE } from '../components/UltronTour';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { WakeCalibration } from '../components/WakeCalibration';
 import { AppUpdateBackup } from '../components/AppUpdateBackup';
+import { ExpensesModal } from '../components/ExpensesModal';
+import { PhoneExtrasSettings } from '../components/PhoneExtrasSettings';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
@@ -219,7 +221,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
     : '';
   const styleRules =
     'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ' +
-    'Never claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher can open and verify apps. ' +
+    'Never say "nokkam" or "pattum" or claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher executes and verifies apps. ' +
     'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
@@ -357,6 +359,19 @@ export function UltronPage() {
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
+  const [showExpenses, setShowExpenses] = useState(false);
+  const [localActivity, setLocalActivity] = useState<LocalActivityEntry[]>([]);
+  const [updateBanner, setUpdateBanner] = useState('');
+  useEffect(() => {
+    if (!onPhone()) return;
+    void getLocalActivityLog().then(setLocalActivity);
+    void runDailyAutoBackup();
+    void checkPrivateUpdate().then((res) => {
+      if (res.ok && res.updateAvailable && res.latestVersion) {
+        setUpdateBanner(`Update available: v${res.latestVersion} (Settings → App Updates & Backup)`);
+      }
+    });
+  }, []);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
     // The tour is about the PC (and records your voice in the browser): not on the phone.
@@ -1181,14 +1196,26 @@ export function UltronPage() {
       const prevUserText = [...historyRef.current].reverse().find((m) => m.role === 'user')?.content || '';
       const local = onPhone() ? await routeLocalCommand(text, prevUserText) : null;
       if (runId !== runIdRef.current) return;
+      if (local?.handled && local.intent === 'tool_briefing') {
+        const briefing = await getDailyBriefing();
+        if (runId !== runIdRef.current) return;
+        say({ role: 'ultron', text: briefing });
+        void getLocalActivityLog().then(setLocalActivity);
+        go('speaking');
+        await playBrowser(briefing, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return finishTurn('tts_done');
+      }
       if (local?.handled && local.reply) {
         if (local.log) {
           console.info(local.log);
           setTapDebug(local.log);
         }
-        if (local.intent?.startsWith('tool_reminder') || local.intent?.startsWith('tool_memory')) {
+        if (local.intent?.startsWith('tool_reminder') || local.intent?.startsWith('tool_memory') || local.intent?.startsWith('tool_expense')) {
           if (local.log) say({ role: 'system', text: local.log });
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+          void getLocalActivityLog().then(setLocalActivity);
         }
         say({ role: 'ultron', text: local.reply });
         go('speaking');
@@ -1215,7 +1242,7 @@ export function UltronPage() {
         }
         return finishTurn('tts_done');
       }
-      // YouTube / Spotify / YouTube Music playback commands (incl. "open aakki", "play chey", "play cheyyanam", "yes" for pending_action).
+      // Deterministic media playback commands BEFORE LLM (incl. "YouTube keri X trailer kanikku", "cheyy", "yes", "open aakki").
       if (onPhone()) {
         const media = await planMediaCommand(text);
         if (runId !== runIdRef.current) return;
@@ -1239,10 +1266,14 @@ export function UltronPage() {
             console.info(launchRes.log);
             setTapDebug(launchRes.log);
           }
+          void getLocalActivityLog().then(setLocalActivity);
           if (!launchRes.launched || !launchRes.foregroundConfirmed) {
             if (launchRes.log) say({ role: 'system', text: launchRes.log });
+            if (launchRes.needsOverlayPermission) {
+              say({ role: 'system', text: 'Overlay permission needed for background app launch (Settings → Allow overlay launch).' });
+            }
           }
-          const replyText = launchRes.spokenText || (launchRes.launched ? 'Opening media.' : 'Failed to open media.');
+          const replyText = launchRes.spokenText || (launchRes.launched && launchRes.foregroundConfirmed ? 'play cheyyunnu.' : 'Failed to open media.');
           say({ role: 'ultron', text: replyText });
           recordConversationTurn(text, replyText);
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
@@ -2412,19 +2443,38 @@ export function UltronPage() {
           onAsk={ask}
           orb={<canvas key={settings.orb} ref={canvasRef} className="jv-canvas" />}
           activity={
-            stats?.actions?.length ? (
-              <ol className="jv-feed">
-                {stats.actions.map((a) => (
-                  <li key={a.ts}>
-                    <b>{a.tool.replace(/_/g, ' ')}</b>
-                    <time>{ago(a.ts)}</time>
-                    <span>{a.result.replace(/^UNTRUSTED DATA from ([^:]+):.*/s, '$1')}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="ph-empty">{link === 'synced' ? 'Nothing yet. Ask me to do something on your PC.' : 'Link your PC in Settings to see what Ultron does there.'}</p>
-            )
+            <div>
+              {updateBanner && (
+                <p className="jv-hint" style={{ color: '#9ef0b0', marginBottom: 8 }}>{updateBanner}</p>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                <button type="button" className="jv-reset" onClick={() => void getLocalActivityLog().then(setLocalActivity)}>Refresh</button>
+                <button type="button" className="jv-reset" onClick={() => void clearLocalActivityLog().then(() => setLocalActivity([]))}>Clear</button>
+                <button type="button" className="jv-reset" onClick={() => (setSheet(null), ask('good morning'))}>Good morning</button>
+                <button type="button" className="jv-reset" onClick={() => (setSheet(null), setShowExpenses(true))}>Expenses</button>
+                <button type="button" className="jv-reset" onClick={() => void requestOverlayPermission()}>Overlay perm</button>
+              </div>
+              {(localActivity.length > 0 || (stats?.actions?.length ?? 0) > 0) ? (
+                <ol className="jv-feed">
+                  {localActivity.map((a, idx) => (
+                    <li key={`local-${a.ts}-${idx}`}>
+                      <b>{a.tool.replace(/_/g, ' ')}</b>
+                      <time>{ago(a.ts)}</time>
+                      <span style={{ wordBreak: 'break-word' }}>{a.result}</span>
+                    </li>
+                  ))}
+                  {(stats?.actions ?? []).map((a) => (
+                    <li key={`pc-${a.ts}`}>
+                      <b>{a.tool.replace(/_/g, ' ')}</b>
+                      <time>{ago(a.ts)}</time>
+                      <span>{a.result.replace(/^UNTRUSTED DATA from ([^:]+):.*/s, '$1')}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="ph-empty">No phone activity yet. Try “YouTube keri Athimanoharam trailer kanikku”, “Chaya 20”, or “good morning”.</p>
+              )}
+            </div>
           }
           pc={
             stats && link === 'synced' ? (
@@ -3062,12 +3112,24 @@ export function UltronPage() {
               </label>
             )}
             {onPhone() && (
-              <AppUpdateBackup
-                onRestored={() => {
-                  setSettings(loadSettings());
-                  void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
-                }}
-              />
+              <>
+                <PhoneExtrasSettings
+                  onRunBriefing={() => {
+                    setShowSettings(false);
+                    ask('good morning');
+                  }}
+                  onOpenExpenses={() => {
+                    setShowSettings(false);
+                    setShowExpenses(true);
+                  }}
+                />
+                <AppUpdateBackup
+                  onRestored={() => {
+                    setSettings(loadSettings());
+                    void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+                  }}
+                />
+              </>
             )}
 
             {!onPhone() && (<>
@@ -3183,6 +3245,7 @@ export function UltronPage() {
           onClose={() => setShowCalibration(false)}
         />
       )}
+      {showExpenses && <ExpensesModal onClose={() => setShowExpenses(false)} />}
     </div>
   );
 }

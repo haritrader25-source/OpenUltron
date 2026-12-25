@@ -467,7 +467,7 @@ object ConversationContext {
             "When useful, end with one short practical suggestion (for example, \"ട്രെയിലർ പ്ലേ ചെയ്യണോ?\" or \"Trailer play cheyyano?\"), otherwise finish cleanly without generic questions. " +
             "Never use markdown, bullet lists, code blocks, JSON, or emoji. " +
             "Never claim to set or confirm a reminder, alarm, or timer. " +
-            "Never claim you already opened, played, or loaded a YouTube/Spotify video (like \"play cheythu\" or \"video load aayi\") — only the native launcher can open and verify apps." +
+            "Never say \"nokkam\" or \"pattum\" or claim you already opened, played, or loaded a YouTube/Spotify video (like \"play cheythu\" or \"video load aayi\") — only the native launcher executes and verifies apps." +
             latestRule +
             topicNote +
             (if (memoryBlock.isNotBlank()) " $memoryBlock" else "")
