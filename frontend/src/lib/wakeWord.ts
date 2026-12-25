@@ -172,7 +172,7 @@ export function stripWakeWord(text: string): string | null {
 export type HeardDecision =
   | { action: 'accept'; command: string; log?: string; stripped?: boolean }
   | { action: 'wake_only'; log?: string }
-  | { action: 'ignore'; reason: string };
+  | { action: 'ignore'; reason: string; log?: string };
 
 // Longest-first so "hey friday" strips before "friday", etc.
 const LEADING_WAKE_PREFIXES: readonly string[] = [...ALIASES].sort((a, b) => b.length - a.length);
