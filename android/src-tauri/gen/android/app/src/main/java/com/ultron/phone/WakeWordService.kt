@@ -90,7 +90,22 @@ class WakeWordService : Service() {
         private const val VOSK_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
         private const val VOSK_RESTART_MS = 1_000L
         private const val COMMAND_START_DELAY_MS = 250L
+        private const val POST_TTS_COOLDOWN_MS = 800L
+        private const val PARTIAL_WAKE_DEBOUNCE_MS = 550L
         private const val TTS_SAFETY_TIMEOUT_MS = 30_000L
+
+        enum class WakeState(val short: String, val label: String) {
+            OFF("OFF", "Off"),
+            WAKE_LISTENING("WAKE", "Listening for Ultron / Friday / Vision"),
+            COMMAND("COMMAND", "Listening..."),
+            SPEAKING("SPEAKING", "Speaking..."),
+        }
+
+        sealed class OneShotOutcome {
+            data class WakeOnly(val alias: String) : OneShotOutcome()
+            data class OneShot(val alias: String, val command: String) : OneShotOutcome()
+            data class Fallback(val alias: String, val trailing: String, val reason: String) : OneShotOutcome()
+        }
 
         /**
          * Single editable list of whole-utterance wake words and Vosk phonetic aliases.
@@ -194,6 +209,55 @@ class WakeWordService : Service() {
 
         val GRAMMAR_PHRASES: List<String> = ALIASES + listOf("[unk]")
 
+        // Phrases allowed to trigger one-shot trailing commands in one breath.
+        // Keep in sync with ONESHOT_PREFIXES in frontend/src/lib/wakeWord.ts.
+        // Bare single words like "friday", "vision", "jarvis" stay whole-utterance only.
+        val ONESHOT_PREFIXES: List<String> = listOf(
+            "hey friday",
+            "hey vision",
+            "hey jarvis",
+            "hey jar vis",
+            "hey char vis",
+            "hey jervis",
+            "ultron one",
+            "altron one",
+            "ultra run",
+            "ultra one",
+            "ultra on",
+            "ul tron",
+            "all tron",
+            "al tron",
+            "ol tron",
+            "el tron",
+            "alt ron",
+            "ultron",
+            "ultran",
+            "altron",
+            "oltron",
+            "eltron",
+            "alltron",
+            "iltron",
+            "argon",
+            "our group",
+            "our gun",
+            "our drone",
+            "our trunk",
+            "our chrome",
+            "our prone",
+        ).sortedByDescending { it.length }
+
+        private val ONESHOT_PREFIX_REGEXES: List<Pair<String, Regex>> = ONESHOT_PREFIXES.map { prefix ->
+            val pattern = prefix.trim().split(Regex("\\s+")).joinToString("\\s+") { word ->
+                word.split(Regex("['’`´]")).joinToString("['’`´]?") { Regex.escape(it) }
+            }
+            val re = Regex("^$pattern(?=[\\s,.!?;:…—–।-]+)(.*)$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            prefix to re
+        }
+
+        private val FILLER_ONLY_RE = Regex("^(?:uh+|um+|er+|ah+|eh+|hmm+|hm+|oh+|a|i|the|to|and|or)$", RegexOption.IGNORE_CASE)
+        private val UNK_TOKEN_RE = Regex("\\[unk\\]|\\bunk\\b", RegexOption.IGNORE_CASE)
+        private val CLEAR_CHAR_RE = Regex("[a-z0-9\\u0d00-\\u0d7f]", RegexOption.IGNORE_CASE)
+
         // Match Malayalam stems anywhere (handles attached suffixes) and primary Latin wake variants.
         private const val WAKE_STEM_PATTERN =
             "\\b(?:ul\\s+tron|(?:ultra|ultron|ultran|altron)[a-z]*)|ultron|ultran|altron|അൾട്ര|ആൾട്ര|അൽട്ര|ആൽട്ര|ട്രോൺ|ട്രോണ"
@@ -211,11 +275,18 @@ class WakeWordService : Service() {
 
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var toneGenerator: ToneGenerator? = null
+        @Volatile private var postTtsCooldownRunnable: Runnable? = null
+        private val stateHistory = ArrayDeque<String>()
+        private val stateLock = Any()
 
         @Volatile var enabled: Boolean = false
         @Volatile var running: Boolean = false
         @Volatile var paused: Boolean = false
         @Volatile var appInForeground: Boolean = false
+        @Volatile var wakeState: String = WakeState.OFF.name
+        @Volatile var stateTrace: String = ""
+        @Volatile var wakeOneShot: Boolean = false
+        @Volatile var oneShotLog: String = ""
         @Volatile var status: String = "off"
         @Volatile var debugState: String = "Off"
         @Volatile var rmsDb: Float = 0f
@@ -242,6 +313,94 @@ class WakeWordService : Service() {
 
         @Volatile private var instance: WakeWordService? = null
 
+        fun currentWakeState(): WakeState = try {
+            WakeState.valueOf(wakeState)
+        } catch (_: Exception) {
+            WakeState.OFF
+        }
+
+        fun transitionState(next: WakeState) {
+            val prev: WakeState
+            val trace: String
+            synchronized(stateLock) {
+                prev = currentWakeState()
+                wakeState = next.name
+                status = when (next) {
+                    WakeState.OFF -> "off"
+                    WakeState.WAKE_LISTENING -> "listening"
+                    WakeState.COMMAND -> "command"
+                    WakeState.SPEAKING -> "speaking"
+                }
+                debugState = next.label
+                if (next == WakeState.OFF) {
+                    stateHistory.clear()
+                    stateTrace = ""
+                    return
+                }
+                if (stateHistory.lastOrNull() != next.short) {
+                    stateHistory.addLast(next.short)
+                    while (stateHistory.size > 6) stateHistory.removeFirst()
+                }
+                trace = "state:" + stateHistory.joinToString("->")
+                stateTrace = trace
+            }
+            if (prev != next) {
+                Log.i(TAG, "state:${prev.short}->${next.short} ($trace)")
+            }
+            if (running) {
+                val notifText = when (next) {
+                    WakeState.WAKE_LISTENING -> "Ultron listening"
+                    WakeState.COMMAND -> "Listening..."
+                    WakeState.SPEAKING -> "Speaking..."
+                    WakeState.OFF -> "Off"
+                }
+                instance?.updateNotification(notifText)
+            }
+        }
+
+        fun cancelPendingResume() {
+            postTtsCooldownRunnable?.let { mainHandler.removeCallbacks(it) }
+            postTtsCooldownRunnable = null
+        }
+
+        fun enterCommand() {
+            cancelPendingResume()
+            paused = true
+            partialText = ""
+            transitionState(WakeState.COMMAND)
+        }
+
+        fun enterSpeaking() {
+            cancelPendingResume()
+            paused = true
+            partialText = ""
+            transitionState(WakeState.SPEAKING)
+        }
+
+        fun resumeAfterTts(context: Context, cooldownMs: Long = POST_TTS_COOLDOWN_MS) {
+            cancelPendingResume()
+            if (!enabled) return
+            Log.i(TAG, "Scheduling WAKE resume after ${cooldownMs}ms post-TTS cooldown")
+            val r = Runnable {
+                postTtsCooldownRunnable = null
+                if (!enabled) return@Runnable
+                if (currentWakeState() == WakeState.COMMAND) {
+                    Log.i(TAG, "Post-TTS resume cancelled: in COMMAND state")
+                    return@Runnable
+                }
+                paused = false
+                transitionState(WakeState.WAKE_LISTENING)
+                val svc = instance
+                if (svc != null) {
+                    svc.resumeVoskIfReady()
+                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    start(context, preferredLang)
+                }
+            }
+            postTtsCooldownRunnable = r
+            mainHandler.postDelayed(r, cooldownMs)
+        }
+
         fun normalizeWakeText(text: String): String {
             return Normalizer.normalize(text, Normalizer.Form.NFC)
                 .replace("\u0d23\u0d4d\u200d", "\u0d7a") // legacy ണ്‍ -> ൺ
@@ -264,33 +423,85 @@ class WakeWordService : Service() {
 
         fun hasOurGroupAlias(): Boolean = "our group" in ALIAS_MAP
 
-        /** Returns matched alias/token label (e.g. "our group" or "Ultron"), or null if no wake match. */
-        fun matchWakeAlias(text: String): String? {
-            val normalized = normalizeWakeText(text)
+        /** Returns true when trailing words look like an executable command rather than noise/garbled Malayalam. */
+        fun isClearOneShotCommand(trailing: String): Pair<Boolean, String> {
+            val cleaned = trailing.replace(Regex("^[\\s,.!?;:…—–।-]+|[\\s,.!?;:…—–।-]+$"), "").trim()
+            if (cleaned.isEmpty()) return false to "empty"
+            if (UNK_TOKEN_RE.containsMatchIn(cleaned)) return false to "unk_garbled"
+            val words = cleaned.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val letters = CLEAR_CHAR_RE.findAll(cleaned).count()
+            if (letters < 4) return false to "too_short"
+            if (words.size == 1 && FILLER_ONLY_RE.matches(words[0])) return false to "filler"
+            return true to "ok"
+        }
+
+        /**
+         * Checks whether a Vosk transcript is a whole-utterance wake word or a one-shot
+         * "<wake> <command>" utterance. Mirrors extractOneShotWake() in frontend/src/lib/wakeWord.ts.
+         */
+        fun extractOneShotWake(raw: String): OneShotOutcome? {
+            val normalized = normalizeWakeText(raw)
             val aliasKey = normalizeAliasKey(normalized)
-            if (aliasKey.isNotEmpty()) {
-                val exact = ALIAS_MAP[aliasKey]
-                if (exact != null) return exact
+            if (aliasKey.isEmpty() || aliasKey == "unk") return null
+
+            // 1. Exact whole-utterance wake match (includes bare friday, vision, jarvis, and all Ultron aliases).
+            val exact = ALIAS_MAP[aliasKey]
+            if (exact != null) return OneShotOutcome.WakeOnly(exact)
+
+            // 2. Leading one-shot prefix (never bare "friday", "vision", or "jarvis").
+            val trimmed = normalized.replace(Regex("^[\\s,.!?;:…—–।-]+"), "")
+            for ((prefix, re) in ONESHOT_PREFIX_REGEXES) {
+                val match = re.find(trimmed) ?: continue
+                val trailing = match.groupValues[1]
+                    .replace(Regex("^[\\s,.!?;:…—–।-]+"), "")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (trailing.isEmpty()) return OneShotOutcome.WakeOnly(prefix)
+                val (clear, reason) = isClearOneShotCommand(trailing)
+                return if (clear) {
+                    OneShotOutcome.OneShot(prefix, trailing)
+                } else {
+                    OneShotOutcome.Fallback(prefix, trailing, reason)
+                }
             }
-            val match = WAKE_TOKEN_RE.find(normalized)
-            if (match != null) return match.value.trim().trimEnd(',', '.', '!', '?', ';', ':', '…', '—', '–', '।', '-')
+
+            // 3. Malayalam primary stem fallback.
+            val mlMatch = WAKE_TOKEN_RE.find(normalized)
+            if (mlMatch != null) {
+                val token = mlMatch.value.trim().trimEnd(',', '.', '!', '?', ';', ':', '…', '—', '–', '।', '-')
+                val rest = (normalized.substring(0, mlMatch.range.first) + normalized.substring(mlMatch.range.last + 1))
+                    .replace(Regex("^[\\s,.!?;:…—–।-]+"), "")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (!MEANINGFUL_TEXT_RE.containsMatchIn(rest)) return OneShotOutcome.WakeOnly(token)
+                val (clear, reason) = isClearOneShotCommand(rest)
+                return if (clear) {
+                    OneShotOutcome.OneShot(token, rest)
+                } else {
+                    OneShotOutcome.Fallback(token, rest, reason)
+                }
+            }
+
             return null
         }
 
-        fun isWakeWord(text: String): Boolean {
-            return matchWakeAlias(text) != null
+        /** Returns matched alias/token label (e.g. "our group" or "Ultron"), or null if no wake match. */
+        fun matchWakeAlias(text: String): String? = when (val o = extractOneShotWake(text)) {
+            is OneShotOutcome.WakeOnly -> o.alias
+            is OneShotOutcome.OneShot -> o.alias
+            is OneShotOutcome.Fallback -> o.alias
+            null -> null
         }
 
+        fun isWakeWord(text: String): Boolean = extractOneShotWake(text) != null
+
         fun stripWakeWord(text: String): String? {
-            val normalized = normalizeWakeText(text)
-            val aliasKey = normalizeAliasKey(normalized)
-            if (aliasKey.isNotEmpty() && aliasKey in ALIAS_MAP) return ""
-            val match = WAKE_TOKEN_RE.find(normalized) ?: return null
-            val rest = (normalized.substring(0, match.range.first) + normalized.substring(match.range.last + 1))
-                .replace(Regex("^[\\s,.!?;:…—–।-]+"), "")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            return if (MEANINGFUL_TEXT_RE.containsMatchIn(rest)) rest else ""
+            return when (val o = extractOneShotWake(text)) {
+                is OneShotOutcome.OneShot -> o.command
+                is OneShotOutcome.WakeOnly -> ""
+                is OneShotOutcome.Fallback -> ""
+                null -> null
+            }
         }
 
         fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -344,9 +555,12 @@ class WakeWordService : Service() {
         }
 
         fun stop(context: Context) {
+            cancelPendingResume()
             enabled = false
             paused = false
             blockedReason = ""
+            wakeOneShot = false
+            oneShotLog = ""
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(PREF_ENABLED, false)
                 .apply()
@@ -356,8 +570,7 @@ class WakeWordService : Service() {
                 return
             }
             running = false
-            status = "off"
-            debugState = "Off"
+            transitionState(WakeState.OFF)
             partialText = ""
             rmsDb = 0f
             rmsCount = 0
@@ -371,13 +584,17 @@ class WakeWordService : Service() {
         }
 
         fun pause(context: Context) {
+            cancelPendingResume()
             paused = true
             val svc = instance
             if (svc != null) {
                 svc.pauseListeningForExternal()
             } else if (enabled && status != "no_permission") {
-                status = "paused"
-                debugState = "Paused"
+                val cur = currentWakeState()
+                if (cur != WakeState.COMMAND && cur != WakeState.SPEAKING) {
+                    status = "paused"
+                    debugState = "Paused"
+                }
             }
         }
 
@@ -482,6 +699,8 @@ class WakeWordService : Service() {
     @Volatile private var wakeTriggeredForSession = false
     @Volatile private var headlessActive = false
     private var voskRestartRunnable: Runnable? = null
+    private var partialWakeRunnable: Runnable? = null
+    private var headlessCooldownRunnable: Runnable? = null
 
     // Headless lock-screen / screen-off / background turn components (never launch Activity).
     private var commandRecognizer: SpeechRecognizer? = null
@@ -663,6 +882,16 @@ class WakeWordService : Service() {
         }
     }
 
+    private fun clearPartialWakeDebounce() {
+        partialWakeRunnable?.let { mainHandler.removeCallbacks(it) }
+        partialWakeRunnable = null
+    }
+
+    private fun clearHeadlessCooldown() {
+        headlessCooldownRunnable?.let { mainHandler.removeCallbacks(it) }
+        headlessCooldownRunnable = null
+    }
+
     private fun clearVoskRestart() {
         voskRestartRunnable?.let { mainHandler.removeCallbacks(it) }
         voskRestartRunnable = null
@@ -670,6 +899,7 @@ class WakeWordService : Service() {
 
     private fun stopVoskListening() {
         clearVoskRestart()
+        clearPartialWakeDebounce()
         val svc = voskService
         voskService = null
         if (svc != null) {
@@ -679,9 +909,12 @@ class WakeWordService : Service() {
     }
 
     private fun pauseListeningForExternal() {
+        cancelPendingResume()
+        clearHeadlessCooldown()
         paused = true
         stopVoskListening()
-        if (!headlessActive && enabled && status != "no_permission") {
+        val cur = currentWakeState()
+        if (!headlessActive && enabled && status != "no_permission" && cur != WakeState.COMMAND && cur != WakeState.SPEAKING) {
             status = "paused"
             debugState = "Paused"
             updateNotification("Paused")
@@ -693,11 +926,13 @@ class WakeWordService : Service() {
         ensureVoskAndListen()
     }
 
-    private fun scheduleVoskRestart(delayMs: Long = VOSK_RESTART_MS) {
+    private fun scheduleVoskRestart(delayMs: Long = VOSK_RESTART_MS, silent: Boolean = true) {
         clearVoskRestart()
         if (!enabled || paused || headlessActive || voskDestroyed) return
         restartCount += 1
-        status = "restarting"
+        if (!silent) {
+            status = "restarting"
+        }
         val r = Runnable {
             voskRestartRunnable = null
             if (enabled && !paused && !headlessActive && !voskDestroyed) {
@@ -879,21 +1114,54 @@ class WakeWordService : Service() {
             readyFired = true
             speechFired = false
             blockedReason = ""
-            status = "listening"
             langMode = "vosk ($grammarTag)"
-            debugState = "Vosk listening ($grammarTag)"
             lastError = ""
-            updateNotification("Ultron listening")
-            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) $grammarTag aliases=${ALIASES.size} list=[${ALIASES.joinToString(", ")}]")
+            transitionState(WakeState.WAKE_LISTENING)
+            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) $grammarTag aliases=${ALIASES.size}")
+
+            fun scheduleDebouncedWake(rawText: String, outcome: OneShotOutcome) {
+                clearPartialWakeDebounce()
+                val r = Runnable {
+                    partialWakeRunnable = null
+                    if (wakeTriggeredForSession || paused || headlessActive || voskDestroyed) return@Runnable
+                    handleWakeDetected(rawText, outcome)
+                }
+                partialWakeRunnable = r
+                mainHandler.postDelayed(r, PARTIAL_WAKE_DEBOUNCE_MS)
+            }
 
             fun evaluateVoskUtterance(source: String, rawText: String) {
                 val normalized = normalizeAliasKey(rawText)
-                val matched = matchWakeAlias(rawText)
-                val compareLog = "heard=\"$normalized\" match:${if (matched != null) "YES" else "NO"}"
-                lastCompare = compareLog
-                Log.i(TAG, "Vosk $source $compareLog" + if (matched != null) " (wake:$matched)" else "")
-                if (matched != null) {
-                    handleWakeDetected(rawText, matched)
+                val outcome = extractOneShotWake(rawText)
+                if (outcome == null) {
+                    // Silent no-match: update Heard line only, never change status or spam logs/notifications.
+                    lastCompare = "heard=\"$normalized\" match:NO"
+                    Log.d(TAG, "Vosk $source silent no-match heard=\"$normalized\"")
+                    return
+                }
+                val alias = when (outcome) {
+                    is OneShotOutcome.WakeOnly -> outcome.alias
+                    is OneShotOutcome.OneShot -> outcome.alias
+                    is OneShotOutcome.Fallback -> outcome.alias
+                }
+                lastCompare = "heard=\"$normalized\" match:YES"
+                Log.i(TAG, "Vosk $source heard=\"$normalized\" match:YES (wake:$alias, type=${outcome.javaClass.simpleName})")
+
+                if (source == "partial") {
+                    when (outcome) {
+                        is OneShotOutcome.OneShot -> {
+                            clearPartialWakeDebounce()
+                            handleWakeDetected(rawText, outcome)
+                        }
+                        is OneShotOutcome.WakeOnly,
+                        is OneShotOutcome.Fallback -> {
+                            // Debounce so trailing words in one breath can arrive before stopping Vosk.
+                            scheduleDebouncedWake(rawText, outcome)
+                        }
+                    }
+                } else {
+                    clearPartialWakeDebounce()
+                    handleWakeDetected(rawText, outcome)
                 }
             }
 
@@ -901,7 +1169,7 @@ class WakeWordService : Service() {
                 override fun onPartialResult(hypothesis: String?) {
                     if (wakeTriggeredForSession || paused || headlessActive) return
                     val text = extractVoskText(hypothesis, "partial")
-                    if (text.isEmpty() || text == "[unk]") return
+                    if (text.isEmpty() || text == "[unk]" || text.replace("[unk]", "").trim().isEmpty()) return
                     speechFired = true
                     partialText = text
                     lastHeard = text
@@ -912,7 +1180,7 @@ class WakeWordService : Service() {
                     if (wakeTriggeredForSession || paused || headlessActive) return
                     val text = extractVoskText(hypothesis, "text")
                     partialText = ""
-                    if (text.isEmpty() || text == "[unk]") return
+                    if (text.isEmpty() || text == "[unk]" || text.replace("[unk]", "").trim().isEmpty()) return
                     speechFired = true
                     lastHeard = text
                     evaluateVoskUtterance("final", text)
@@ -927,15 +1195,14 @@ class WakeWordService : Service() {
                     val msg = exception?.message ?: exception?.javaClass?.simpleName ?: "unknown"
                     Log.w(TAG, "Vosk onError: $msg", exception)
                     lastError = "Vosk: $msg"
-                    debugState = "Vosk err: $msg"
                     stopVoskListening()
-                    scheduleVoskRestart(VOSK_RESTART_MS)
+                    scheduleVoskRestart(VOSK_RESTART_MS, silent = false)
                 }
 
                 override fun onTimeout() {
                     if (voskDestroyed || !enabled || paused || headlessActive) return
                     stopVoskListening()
-                    scheduleVoskRestart(250L)
+                    scheduleVoskRestart(250L, silent = true)
                 }
             })
         } catch (e: Exception) {
@@ -944,7 +1211,7 @@ class WakeWordService : Service() {
             lastError = "Vosk start: $msg"
             debugState = "Vosk start err: $msg"
             status = "error"
-            scheduleVoskRestart(VOSK_RESTART_MS)
+            scheduleVoskRestart(VOSK_RESTART_MS, silent = false)
         }
     }
 
@@ -970,46 +1237,73 @@ class WakeWordService : Service() {
         return Pair(label, !interactive || locked)
     }
 
-    private fun handleWakeDetected(rawText: String, matchedAlias: String) {
+    private fun handleWakeDetected(rawText: String, outcome: OneShotOutcome) {
         if (wakeTriggeredForSession) return
         wakeTriggeredForSession = true
         wakeCount += 1
 
+        val matchedAlias = when (outcome) {
+            is OneShotOutcome.WakeOnly -> outcome.alias
+            is OneShotOutcome.OneShot -> outcome.alias
+            is OneShotOutcome.Fallback -> outcome.alias
+        }
         val (screenLabel, screenOffOrLocked) = detectScreenState()
         screenAtWake = screenLabel
         lastWakeAlias = matchedAlias
         val wakeTag = "wake:$matchedAlias"
-        Log.i(TAG, "$wakeTag count=#$wakeCount (raw=\"$rawText\", screen=$screenLabel, appInForeground=$appInForeground)")
+        Log.i(TAG, "$wakeTag count=#$wakeCount (raw=\"$rawText\", outcome=${outcome.javaClass.simpleName}, screen=$screenLabel, appInForeground=$appInForeground)")
 
-        // Immediate tactile + audible confirmation.
-        vibrateAndBeep(this)
-
-        // Release AudioRecord before Google recognizer or foreground mic uses it.
+        // Release Vosk + AudioRecord immediately before Google recognizer or TTS runs.
         stopVoskListening()
         partialText = ""
 
+        // Immediate tactile + audible confirmation (short beep ok for both one-shot and wake-only).
+        vibrateAndBeep(this)
+
+        when (outcome) {
+            is OneShotOutcome.OneShot -> {
+                val logLine = "wake:oneshot cmd=\"${outcome.command}\""
+                oneShotLog = logLine
+                wakeOneShot = true
+                wakeText = outcome.command
+                Log.i(TAG, "$logLine (path=direct)")
+            }
+            is OneShotOutcome.Fallback -> {
+                val logLine = "wake:oneshot_fallback reason=${outcome.reason} trailing=\"${outcome.trailing}\""
+                oneShotLog = logLine
+                wakeOneShot = false
+                wakeText = ""
+                Log.i(TAG, "$logLine (path=beep_stt)")
+            }
+            is OneShotOutcome.WakeOnly -> {
+                oneShotLog = ""
+                wakeOneShot = false
+                wakeText = ""
+                Log.i(TAG, "$wakeTag (path=beep_stt)")
+            }
+        }
+
         if (!screenOffOrLocked && appInForeground) {
-            // App is open and unlocked: let the HUD handle command + reply + resume.
+            // App is open and unlocked: let the HUD handle command/one-shot + reply + cooldown resume.
             paused = true
-            status = "paused"
-            debugState = "$wakeTag (screen:$screenLabel)"
-            wakeText = rawText
+            if (outcome is OneShotOutcome.OneShot) {
+                transitionState(WakeState.COMMAND)
+                debugState = "Thinking..."
+            } else {
+                transitionState(WakeState.COMMAND)
+            }
             wakeSeq += 1L
             return
         }
 
         // Screen off, locked, or app backgrounded/swiped: DO NOT launch MainActivity.
-        // Handle beep -> Google recognizer -> Gemini -> TTS -> resume Vosk right here.
         headlessActive = true
         commandUseForcedLang = true
-        val inlineCommand = stripWakeWord(rawText)?.trim().orEmpty()
-        if (inlineCommand.length >= 4) {
-            debugState = "$wakeTag · Thinking..."
-            updateNotification("Thinking...")
-            answerHeadlessly(inlineCommand)
+        if (outcome is OneShotOutcome.OneShot) {
+            transitionState(WakeState.COMMAND)
+            answerHeadlessly(outcome.command)
         } else {
-            debugState = "$wakeTag · Listening (screen:$screenLabel)"
-            updateNotification("Listening for command...")
+            transitionState(WakeState.COMMAND)
             mainHandler.postDelayed({ startHeadlessCommandRecognizer() }, COMMAND_START_DELAY_MS)
         }
     }
@@ -1025,7 +1319,7 @@ class WakeWordService : Service() {
 
     private fun startHeadlessCommandRecognizer() {
         if (voskDestroyed || !enabled) {
-            finishHeadlessTurn()
+            finishHeadlessTurn(cooldownMs = 0L)
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -1036,14 +1330,13 @@ class WakeWordService : Service() {
         }
         stopCommandRecognizer()
         val lang = if (commandUseForcedLang) preferredLang else null
-        status = "listening"
-        debugState = "Command listening (${lang ?: "default"})"
+        transitionState(WakeState.COMMAND)
         val r = try {
             SpeechRecognizer.createSpeechRecognizer(this).also { commandRecognizer = it }
         } catch (e: Exception) {
             Log.e(TAG, "Headless createSpeechRecognizer failed", e)
             lastError = "Cmd init: ${e.message ?: e.javaClass.simpleName}"
-            finishHeadlessTurn()
+            finishHeadlessTurn(cooldownMs = 300L)
             return
         }
         r.setRecognitionListener(object : RecognitionListener {
@@ -1069,7 +1362,7 @@ class WakeWordService : Service() {
                 partialText = ""
                 if (text.isEmpty()) {
                     Log.i(TAG, "Headless command empty; resuming Vosk")
-                    finishHeadlessTurn()
+                    finishHeadlessTurn(cooldownMs = 300L)
                     return
                 }
                 lastHeard = text
@@ -1078,15 +1371,20 @@ class WakeWordService : Service() {
             }
             override fun onError(error: Int) {
                 if (commandRecognizer !== r) return
-                Log.w(TAG, "Headless command onError=$error (lang=${lang ?: "default"})")
-                lastError = "Cmd error $error"
+                val isSilentError = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (isSilentError) {
+                    Log.d(TAG, "Headless command silent onError=$error (lang=${lang ?: "default"})")
+                } else {
+                    Log.w(TAG, "Headless command onError=$error (lang=${lang ?: "default"})")
+                    lastError = "Cmd error $error"
+                }
                 stopCommandRecognizer()
                 if ((error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) && commandUseForcedLang) {
                     commandUseForcedLang = false
                     mainHandler.postDelayed({ startHeadlessCommandRecognizer() }, 250L)
                     return
                 }
-                finishHeadlessTurn()
+                finishHeadlessTurn(cooldownMs = 300L)
             }
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1268,10 +1566,11 @@ class WakeWordService : Service() {
 
     private fun speakHeadlessly(text: String) {
         mainHandler.post {
+            stopCommandRecognizer()
             val t = tts
             if (!ttsReady || t == null) {
                 Log.e(TAG, "Headless TTS not ready")
-                finishHeadlessTurn()
+                finishHeadlessTurn(cooldownMs = 300L)
                 return@post
             }
             val isMl = MALAYALAM_SCRIPT.containsMatchIn(text) || MANGLISH_WORDS.containsMatchIn(text)
@@ -1287,13 +1586,12 @@ class WakeWordService : Service() {
             } else {
                 t.setLanguage(Locale.US)
             }
-            status = "speaking"
-            debugState = "Speaking..."
-            updateNotification("Speaking...")
+            partialText = ""
+            transitionState(WakeState.SPEAKING)
             clearTtsSafetyTimeout()
             val safety = Runnable {
-                Log.w(TAG, "Headless TTS safety timeout; resuming Vosk")
-                finishHeadlessTurn()
+                Log.w(TAG, "Headless TTS safety timeout; resuming Vosk after cooldown")
+                finishHeadlessTurn(cooldownMs = POST_TTS_COOLDOWN_MS)
             }
             ttsSafetyRunnable = safety
             mainHandler.postDelayed(safety, TTS_SAFETY_TIMEOUT_MS)
@@ -1302,7 +1600,7 @@ class WakeWordService : Service() {
             val res = t.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
             if (res == TextToSpeech.ERROR) {
                 Log.e(TAG, "Headless TTS speak() returned ERROR")
-                finishHeadlessTurn()
+                finishHeadlessTurn(cooldownMs = POST_TTS_COOLDOWN_MS)
             }
         }
     }
@@ -1312,19 +1610,37 @@ class WakeWordService : Service() {
         ttsSafetyRunnable = null
     }
 
-    private fun finishHeadlessTurn() {
+    private fun finishHeadlessTurn(cooldownMs: Long = POST_TTS_COOLDOWN_MS) {
         clearTtsSafetyTimeout()
+        clearHeadlessCooldown()
         stopCommandRecognizer()
-        headlessActive = false
-        wakeTriggeredForSession = false
-        if (enabled && !paused && !voskDestroyed) {
-            debugState = "Vosk listening"
-            updateNotification("Ultron listening")
-            ensureVoskAndListen()
+        if (!enabled || paused || voskDestroyed) {
+            headlessActive = false
+            wakeTriggeredForSession = false
+            return
+        }
+        Log.i(TAG, "Headless turn complete; waiting ${cooldownMs}ms cooldown before WAKE_LISTENING")
+        val r = Runnable {
+            headlessCooldownRunnable = null
+            headlessActive = false
+            wakeTriggeredForSession = false
+            if (enabled && !paused && !voskDestroyed) {
+                transitionState(WakeState.WAKE_LISTENING)
+                ensureVoskAndListen()
+            }
+        }
+        headlessCooldownRunnable = r
+        if (cooldownMs <= 0L) {
+            r.run()
+        } else {
+            mainHandler.postDelayed(r, cooldownMs)
         }
     }
 
     private fun shutdownAndStop() {
+        cancelPendingResume()
+        clearHeadlessCooldown()
+        clearPartialWakeDebounce()
         enabled = false
         paused = false
         headlessActive = false
@@ -1338,11 +1654,12 @@ class WakeWordService : Service() {
         voskModel = null
         releaseWakeLock()
         stopForegroundCompat()
-        status = "off"
-        debugState = "Off"
+        transitionState(WakeState.OFF)
         partialText = ""
         lastWakeAlias = ""
         lastCompare = ""
+        wakeOneShot = false
+        oneShotLog = ""
         grammarEnabled = false
         rmsDb = 0f
         rmsCount = 0
@@ -1353,6 +1670,9 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         voskDestroyed = true
+        cancelPendingResume()
+        clearHeadlessCooldown()
+        clearPartialWakeDebounce()
         clearTtsSafetyTimeout()
         clearVoskRestart()
         stopCommandRecognizer()

@@ -91,16 +91,22 @@ export function PhoneHud(p: {
     ? 'off'
     : wakeStatus?.status === 'no_permission'
       ? 'no_permission'
-      : wakeStatus?.status === 'restarting'
-        ? 'restarting'
-        : wakeStatus?.status === 'listening'
-          ? 'listening'
-          : wakeStatus?.status === 'paused' || busy
-            ? 'paused'
-            : wakeStatus?.status === 'error'
-              ? 'error'
-              : 'starting';
+      : wakeStatus?.status === 'speaking'
+        ? 'speaking'
+        : wakeStatus?.status === 'command'
+          ? 'command'
+          : wakeStatus?.status === 'listening'
+            ? 'listening'
+            : wakeStatus?.status === 'restarting'
+              ? 'restarting'
+              : wakeStatus?.status === 'paused' || busy
+                ? 'paused'
+                : wakeStatus?.status === 'error'
+                  ? 'error'
+                  : 'starting';
   const debugText = wakeStatus?.debugState || '';
+  const stateTrace = wakeStatus?.stateTrace || '';
+  const oneShotLog = wakeStatus?.oneShotLog || '';
   const rmsText = (wakeStatus?.rmsDb ?? 0).toFixed(1);
   const rmsCount = wakeStatus?.rmsCount ?? 0;
   const entryCount = wakeStatus?.entryCount ?? 0;
@@ -126,7 +132,18 @@ export function PhoneHud(p: {
   const wakeLabel =
     wakeState === 'off'
       ? 'Wake word off'
-      : debugText || (wakeState === 'listening' ? 'Vosk listening' : wakeState === 'paused' ? 'Paused' : wakeState === 'restarting' ? 'Restarting...' : 'Starting Vosk...');
+      : debugText ||
+        (wakeState === 'speaking'
+          ? 'Speaking...'
+          : wakeState === 'command'
+            ? 'Listening...'
+            : wakeState === 'listening'
+              ? 'Listening for Ultron / Friday / Vision'
+              : wakeState === 'paused'
+                ? 'Paused'
+                : wakeState === 'restarting'
+                  ? 'Restarting...'
+                  : 'Starting Vosk...');
   const livePartial = wakeStatus?.partialText || '';
   const lastHeardText = wakeStatus?.lastHeard || p.heard || '';
   const lastErrorText = wakeStatus?.lastError || '';
@@ -176,6 +193,8 @@ export function PhoneHud(p: {
             <p className="ph-wake-heard">
               RMS: {rmsText} ({rmsCount}) · Blocked: {blockedReason || 'none'}
             </p>
+            {stateTrace && <p className="ph-wake-heard">{stateTrace}</p>}
+            {oneShotLog && <p className="ph-wake-heard">{oneShotLog}</p>}
             {lastCompare && <p className="ph-wake-heard">{lastCompare}</p>}
             <p className="ph-wake-heard">{bridgeLine}</p>
             {aliasList && (
@@ -346,6 +365,8 @@ const CSS = `
 .ph-wake-row{display:flex;align-items:center;gap:8px;min-width:0}
 .ph-wake-dot{flex:none;width:9px;height:9px;border-radius:50%;background:#8f7a76}
 .ph-dot-listening{background:#4be08a;box-shadow:0 0 10px rgba(75,224,138,.75);animation:ph-pulse 1.4s ease-in-out infinite}
+.ph-dot-command{background:#4be08a;box-shadow:0 0 12px rgba(75,224,138,.9);animation:ph-pulse .9s ease-in-out infinite}
+.ph-dot-speaking{background:#7db8ff;box-shadow:0 0 12px rgba(125,184,255,.9);animation:ph-pulse 1.1s ease-in-out infinite}
 .ph-dot-restarting{background:#ffb84d;box-shadow:0 0 10px rgba(255,184,77,.8)}
 .ph-dot-paused{background:#ffb84d}
 .ph-dot-starting{background:#7db8ff}

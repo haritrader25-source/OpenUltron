@@ -9,7 +9,7 @@ import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
-import { resolveHeardCommand, stripWakeWord } from '../lib/wakeWord';
+import { resolveHeardCommand } from '../lib/wakeWord';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -1722,6 +1722,10 @@ export function UltronPage() {
       notificationPermissionGranted: prev?.notificationPermissionGranted ?? true,
       wakeSeq: prev?.wakeSeq ?? 0,
       wakeText: prev?.wakeText ?? '',
+      wakeState: prev?.wakeState ?? 'OFF',
+      stateTrace: prev?.stateTrace ?? '',
+      wakeOneShot: false,
+      oneShotLog: '',
     }));
     console.info('[ultron] toggleWakeWord ON -> calling startWakeWord(requestPermissions=true)');
     void startWakeWord(settingsRef.current.lang, true)
@@ -1790,15 +1794,17 @@ export function UltronPage() {
           }
           if (st.wakeSeq > lastWakeSeqRef.current) {
             lastWakeSeqRef.current = st.wakeSeq;
+            const isOneShot = !!st.wakeOneShot && !!st.wakeText?.trim();
             const raw = st.wakeText || '';
-            const stripped = stripWakeWord(raw);
-            console.info('[ultron] native wake trigger:', { wakeSeq: st.wakeSeq, raw, stripped });
+            const oneShotCmd = isOneShot ? raw.trim() : '';
+            console.info('[ultron] native wake trigger:', { wakeSeq: st.wakeSeq, isOneShot, raw, oneShotLog: st.oneShotLog });
             awakeRef.current = Date.now() + FOLLOW_UP_MS;
             setAwakeUntil(awakeRef.current);
             orbBeat('wakeAt');
             wakeTurnRef.current = true;
-            if (stripped) {
-              void respond(stripped, true);
+            if (isOneShot) {
+              manualTapRef.current = false;
+              void respond(oneShotCmd, true);
             } else {
               emptyListenCountRef.current = 0;
               phoneEarsRef.current = true;

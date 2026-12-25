@@ -369,6 +369,10 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("notificationPermissionGranted", hasNotificationsPermission())
         put("wakeSeq", WakeWordService.wakeSeq)
         put("wakeText", WakeWordService.wakeText)
+        put("wakeState", WakeWordService.wakeState)
+        put("stateTrace", WakeWordService.stateTrace)
+        put("wakeOneShot", WakeWordService.wakeOneShot)
+        put("oneShotLog", WakeWordService.oneShotLog)
     }
 
     private fun startWakeInternal() {
@@ -410,6 +414,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun pauseWakeInternal(destroyRecognizer: Boolean = true) {
+        WakeWordService.cancelPendingResume()
         WakeWordService.paused = true
         unmuteMusicFromWake()
         WakeWordService.pause(activity)
@@ -752,7 +757,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     fun resumeWake(invoke: Invoke) {
         activity.runOnUiThread {
             if (WakeWordService.enabled && speaking.isEmpty() && pending == null) {
-                WakeWordService.resume(activity)
+                WakeWordService.resumeAfterTts(activity)
             } else {
                 val reason = "resume skip: enabled=${WakeWordService.enabled}, pending=${pending != null}, state=$state, speaking=${speaking.size}"
                 WakeWordService.blockedReason = reason
@@ -847,9 +852,11 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             pending = invoke
             recognizerMode = RecognizerMode.COMMAND
             setState(VoiceState.LISTENING)
+            if (WakeWordService.enabled) {
+                WakeWordService.enterCommand()
+            }
             val delayMs = if (hadActiveWake) MIC_HANDOFF_DELAY_MS else 0L
             if (delayMs > 0L) {
-                WakeWordService.debugState = "Switching to mic..."
                 Log.i(TAG, "Destroyed previous recognizer; starting mic recognizer in ${delayMs}ms (lang=${args.lang})")
                 val runnable = Runnable {
                     retryRunnable = null
@@ -922,12 +929,10 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 // A dropped recognizer may send more errors after its first: those are not about the new one.
                 if (pending !== invoke || recognizer !== r || recognizerMode != RecognizerMode.COMMAND) return
                 val name = recognizerErrorName(error)
-                WakeWordService.debugState = formatErrorDebug(error)
-                WakeWordService.lastError = formatErrorDebug(error)
                 when (error) {
-                    // Never pause on silence/no-match/timeout: restart after 200ms forever.
+                    // Never pause on silence/no-match/timeout: restart silently without cycling status.
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        Log.w(TAG, "Command onError $name ($error) lang=$recognitionLanguage; restarting in ${COMMAND_RESTART_MS}ms")
+                        Log.d(TAG, "Command silent onError $name ($error) lang=$recognitionLanguage; restarting in ${COMMAND_RESTART_MS}ms")
                         scheduleRetry(invoke, lang, COMMAND_RESTART_MS)
                     }
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
@@ -940,6 +945,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                     // Do not silently restart forever on client or permission errors.
                     SpeechRecognizer.ERROR_CLIENT,
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        WakeWordService.lastError = formatErrorDebug(error)
                         Log.e(TAG, "Recognizer onError $name ($error) lang=$recognitionLanguage")
                         fail(invoke, error, formatErrorDebug(error))
                     }
@@ -955,15 +961,18 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                         if (disconnects <= MAX_DISCONNECTS) {
                             scheduleRetry(invoke, lang, 600L * disconnects)
                         } else {
+                            WakeWordService.lastError = formatErrorDebug(error)
                             fail(invoke, error)
                         }
                     }
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                     SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                        WakeWordService.lastError = formatErrorDebug(error)
                         Log.e(TAG, "Recognizer onError $name ($error) lang=$recognitionLanguage")
                         fail(invoke, error)
                     }
                     else -> {
+                        WakeWordService.lastError = formatErrorDebug(error)
                         Log.e(TAG, "Recognizer onError $name ($error) lang=$recognitionLanguage")
                         fail(invoke, error)
                     }
@@ -971,12 +980,10 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             }
             override fun onReadyForSpeech(params: Bundle?) {
                 if (recognizer !== r || recognizerMode != RecognizerMode.COMMAND) return
-                WakeWordService.debugState = "Ready"
-                Log.i(TAG, "Recognizer ready (lang=$recognitionLanguage)")
+                Log.d(TAG, "Command recognizer ready (lang=$recognitionLanguage)")
             }
             override fun onBeginningOfSpeech() {
                 if (recognizer !== r || recognizerMode != RecognizerMode.COMMAND) return
-                WakeWordService.debugState = "Hearing speech..."
             }
             override fun onRmsChanged(rmsdB: Float) {
                 if (recognizer !== r || recognizerMode != RecognizerMode.COMMAND) return
@@ -998,7 +1005,6 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        WakeWordService.debugState = "Starting..."
         Log.i(TAG, "startListening(lang=$recognitionLanguage)")
         r.startListening(buildRecognizerIntent(recognitionLanguage, partialResults = true))
     }
@@ -1111,6 +1117,9 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             val id = UUID.randomUUID().toString()
             speaking[id] = invoke
             setState(VoiceState.SPEAKING)
+            if (WakeWordService.enabled) {
+                WakeWordService.enterSpeaking()
+            }
             Log.i(TAG, "TTS speak() id=$id isMalayalam=$isMalayalam requestedLang=${args.lang} len=${args.text.length} voice=${t.voice?.name}")
             val speakResult = t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
             if (speakResult == TextToSpeech.ERROR) {

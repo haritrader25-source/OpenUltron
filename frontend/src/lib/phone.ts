@@ -210,6 +210,10 @@ export type WakeStatus = {
   notificationPermissionGranted: boolean;
   wakeSeq: number;
   wakeText: string;
+  wakeState: string;
+  stateTrace: string;
+  wakeOneShot: boolean;
+  oneShotLog: string;
 };
 
 export async function startWakeWord(lang: string, requestPermissions = false): Promise<WakeStatus> {

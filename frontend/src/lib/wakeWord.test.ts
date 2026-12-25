@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALIASES, GRAMMAR_PHRASES, matchWakeAlias, normalizeWakeText, resolveHeardCommand, stripWakeWord } from './wakeWord';
+import { ALIASES, GRAMMAR_PHRASES, extractOneShotWake, matchWakeAlias, normalizeWakeText, resolveHeardCommand, stripWakeWord } from './wakeWord';
 
 describe('stripWakeWord', () => {
   it('matches standalone Malayalam wake word', () => {
@@ -162,5 +162,39 @@ describe('resolveHeardCommand (manualTap acceptance tests)', () => {
       manualTap: false,
     });
     expect(res.action).toBe('ignore');
+  });
+});
+
+describe('extractOneShotWake', () => {
+  it('extracts clear trailing command for one-shot wake phrases', () => {
+    expect(extractOneShotWake('Ultron time ethra aayi')).toEqual({
+      kind: 'oneshot',
+      alias: 'ultron',
+      command: 'time ethra aayi',
+    });
+    expect(extractOneShotWake('argon time ethra aayi')).toEqual({
+      kind: 'oneshot',
+      alias: 'argon',
+      command: 'time ethra aayi',
+    });
+    expect(extractOneShotWake('Hey Friday what is the weather')).toEqual({
+      kind: 'oneshot',
+      alias: 'hey friday',
+      command: 'what is the weather',
+    });
+  });
+
+  it('falls back on [unk], short, or filler trailing text', () => {
+    expect(extractOneShotWake('ultron [unk] [unk]')?.kind).toBe('fallback');
+    expect(extractOneShotWake('ultron um')?.kind).toBe('fallback');
+    expect(extractOneShotWake('altron hi')?.kind).toBe('fallback');
+  });
+
+  it('returns wake_only for standalone wake words and null for bare friday in sentences', () => {
+    expect(extractOneShotWake('Ultron')).toEqual({ kind: 'wake_only', alias: 'Ultron' });
+    expect(extractOneShotWake('Friday')).toEqual({ kind: 'wake_only', alias: 'friday' });
+    expect(extractOneShotWake('friday meeting at 5')).toBeNull();
+    expect(extractOneShotWake('let us meet on friday')).toBeNull();
+    expect(extractOneShotWake('friday [unk]')).toBeNull();
   });
 });
