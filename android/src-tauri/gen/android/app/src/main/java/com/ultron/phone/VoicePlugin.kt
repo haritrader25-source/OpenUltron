@@ -69,6 +69,7 @@ class QrArgs {
 @InvokeArg
 class RouteLocalArgs {
     var text: String = ""
+    var prevUserText: String = ""
 }
 
 @InvokeArg
@@ -116,7 +117,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         private const val COMMAND_LANG = "ml-IN"
         private val MALAYALAM_SCRIPT = Regex("[\\u0D00-\\u0D7F]")
         private val MANGLISH_WORDS = Regex(
-            "\\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu)\\b",
+            "\\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu|ormichu|vechu|vechittundu|marannu|kalayu|orkkuka)\\b",
             RegexOption.IGNORE_CASE
         )
         private val MALAYALAM_LOCALE = Locale("ml", "IN")
@@ -485,6 +486,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("exactAlarmGranted", ReminderDebugLog.canScheduleExactAlarms(activity))
         put("reminderLog", ReminderDebugLog.read(activity))
         put("lockedChatCount", LockedChatHistory.count(activity))
+        put("memoryCount", LongTermMemory.count(activity))
     }
 
     private fun startWakeInternal() {
@@ -966,7 +968,12 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun routeLocal(invoke: Invoke) {
         val args = invoke.parseArgs(RouteLocalArgs::class.java)
-        val result = LocalCommandRouter.route(activity, args.text, source = "foreground")
+        val result = LocalCommandRouter.route(
+            activity,
+            args.text,
+            source = "foreground",
+            prevUserText = args.prevUserText.ifBlank { null }
+        )
         val out = JSObject()
         if (result == null) {
             out.put("handled", false)
@@ -976,6 +983,15 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("reply", result.reply)
             out.put("log", result.log)
         }
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun memoryPrompt(invoke: Invoke) {
+        val out = JSObject()
+        out.put("prompt", LongTermMemory.formatForSystemPrompt(activity))
+        out.put("count", LongTermMemory.count(activity))
+        out.put("itemsJson", LongTermMemory.itemsJson(activity).toString())
         invoke.resolve(out)
     }
 

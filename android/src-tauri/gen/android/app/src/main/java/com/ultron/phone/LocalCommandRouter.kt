@@ -117,6 +117,43 @@ object LocalCommandRouter {
             "റിമൈൻഡറും" to "reminder",
             "റിമൈൻഡർ" to "reminder",
             "റിമൈന്റർ" to "reminder",
+            "മറന്നുകളയുക" to "marannu kalayu",
+            "മറന്നുകളയൂ" to "marannu kalayu",
+            "മറന്നുകള" to "marannu kalayu",
+            "മറന്നു കളയുക" to "marannu kalayu",
+            "മറന്നു കളയൂ" to "marannu kalayu",
+            "മറന്നു കള" to "marannu kalayu",
+            "മറന്നു" to "marannu",
+            "ഓർമ്മിച്ചുവെച്ചിട്ടുണ്ട്" to "ormichu vechittundu",
+            "ഓർമിച്ചുവെച്ചിട്ടുണ്ട്" to "ormichu vechittundu",
+            "ഓർമ്മിച്ചു വെച്ചിട്ടുണ്ട്" to "ormichu vechittundu",
+            "ഓർമിച്ചു വെച്ചിട്ടുണ്ട്" to "ormichu vechittundu",
+            "ഓർമ്മിച്ചു വെച്ചവ" to "ormichu vechava",
+            "ഓർമിച്ചു വെച്ചവ" to "ormichu vechava",
+            "ഓർമ്മിച്ചു വയ്ക്കൂ" to "ormichu vekku",
+            "ഓർമ്മിച്ചു വെക്കൂ" to "ormichu vekku",
+            "ഓർമ്മിച്ചു വെക്ക്" to "ormichu vekku",
+            "ഓർമ്മിച്ചുവെക്കൂ" to "ormichu vekku",
+            "ഓർമ്മിച്ചുവെക്ക്" to "ormichu vekku",
+            "ഓർമിച്ചു വെക്കൂ" to "ormichu vekku",
+            "ഓർമിച്ചു വെക്ക്" to "ormichu vekku",
+            "ഓർമ്മിച്ചു" to "ormichu",
+            "ഓർമിച്ചു" to "ormichu",
+            "വെച്ചിട്ടുണ്ട്" to "vechittundu",
+            "വെച്ചിട്ടുള്ളത്" to "vechittundu",
+            "വെച്ചിരിക്കുന്നത്" to "vechittundu",
+            "വെച്ചവ" to "vechava",
+            "വയ്ക്കൂ" to "vekku",
+            "വയ്ക്കു" to "vekku",
+            "വെയ്ക്കൂ" to "vekku",
+            "വെയ്ക്ക്" to "vekku",
+            "വെക്കൂ" to "vekku",
+            "വെക്ക്" to "vekku",
+            "ഓർക്കുക" to "orkkuka",
+            "ഓർക്കൂ" to "orkkuka",
+            "ഓർക്കു" to "orkkuka",
+            "ഓർത്തിരിക്കൂ" to "orkkuka",
+            "മെമ്മറി" to "memory",
             "ബാക്കിയുണ്ടോ" to "bakki und",
             "ബാക്കിയുണ്ട്" to "bakki und",
             "ബാക്കിയുള്ളത്" to "bakki",
@@ -140,6 +177,8 @@ object LocalCommandRouter {
             "ഇപ്പോൾ" to "ippo",
             "ഇപ്പോ" to "ippo",
             "ഇപ്പൊ" to "ippo",
+            "ഇത്" to "ithu",
+            "അത്" to "athu",
             "ലിസ്റ്റ്" to "list",
             "ക്യാൻസൽ" to "cancel",
             "കാൻസൽ" to "cancel",
@@ -198,15 +237,36 @@ object LocalCommandRouter {
 
     /**
      * Routes a spoken/typed command deterministically before any LLM call.
-     * Order: CANCEL -> LIST -> CREATE (only when create verb + time present) -> TIME/DATE/BATTERY.
+     * Order: MEMORY DELETE -> MEMORY LIST -> MEMORY EXPLICIT SAVE ->
+     *        REMINDER CANCEL -> REMINDER LIST -> REMINDER CREATE ->
+     *        TIME / DATE / BATTERY -> MEMORY AUTO-SAVE.
      * @param source `"service"` when called from WakeWordService, `"foreground"` when called from VoicePlugin.
+     * @param prevUserText Optional previous user utterance for bare "ithu orkkuka".
      */
-    fun route(context: Context, rawText: String, source: String): RouteResult? {
+    fun route(context: Context, rawText: String, source: String, prevUserText: String? = null): RouteResult? {
         val cleaned = stripWakeFiller(normalize(rawText))
         if (cleaned.isEmpty()) return null
         val lower = cleaned.lowercase(Locale.ROOT)
         val matchText = malayalamToManglishForMatch(cleaned)
         val useMl = isMalayalamPreferred(cleaned)
+
+        // 0a. MEMORY DELETE ("athu marannu kalayu: <fact>", "forget <fact>").
+        val memDel = parseMemoryDelete(cleaned, matchText)
+        if (memDel != null) {
+            return handleMemoryDelete(context, memDel.query, memDel.deleteAll, useMl, source)
+        }
+
+        // 0b. MEMORY LIST ("enthellam ormichu vechittundu").
+        if (isMemoryListQuery(matchText, cleaned)) {
+            return handleMemoryList(context, useMl, source)
+        }
+
+        // 0c. MEMORY EXPLICIT SAVE ("ormichu vekku: <fact>", "ithu orkkuka", "remember: <fact>").
+        // Checked BEFORE REMINDER_INTENT_RE because "ormichu" would otherwise trigger reminder clarify.
+        val memSave = parseExplicitMemorySave(cleaned, matchText, prevUserText)
+        if (memSave != null) {
+            return handleMemorySave(context, memSave, useMl, source, saveSource = "explicit")
+        }
 
         // 1. CANCEL FIRST (deterministic: reminder + cancel/nirthu/venda, before list and create).
         val cancelMatch = parseCancelReminder(cleaned, matchText)
@@ -250,7 +310,7 @@ object LocalCommandRouter {
             return RouteResult("tool_reminder_clarify", ask, log)
         }
 
-        // 2. Time tool.
+        // 4. Time tool.
         if (isTimeQuery(lower, cleaned)) {
             val reply = formatCurrentTime(System.currentTimeMillis(), useMl)
             val log = "route:tool_time source=$source"
@@ -258,7 +318,7 @@ object LocalCommandRouter {
             return RouteResult("tool_time", reply, log)
         }
 
-        // 3. Date / day tool.
+        // 5. Date / day tool.
         if (isDateQuery(lower, cleaned)) {
             val tomorrow = lower.contains("tomorrow") || lower.contains("naale") || cleaned.contains("നാളെ")
             val reply = formatDate(System.currentTimeMillis(), useMl, tomorrow)
@@ -267,12 +327,18 @@ object LocalCommandRouter {
             return RouteResult("tool_date", reply, log)
         }
 
-        // 4. Battery tool.
+        // 6. Battery tool.
         if (isBatteryQuery(lower, cleaned)) {
             val reply = formatBattery(context, useMl)
             val log = "route:tool_battery source=$source"
             Log.i(TAG, "$log reply=\"$reply\"")
             return RouteResult("tool_battery", reply, log)
+        }
+
+        // 7. MEMORY AUTO-SAVE for clear personal facts (never questions, never commands/secrets).
+        val autoFact = parseAutoMemoryFact(cleaned)
+        if (autoFact != null) {
+            return handleMemorySave(context, autoFact, useMl, source, saveSource = "auto")
         }
 
         return null
@@ -914,5 +980,445 @@ object LocalCommandRouter {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to remove reminder id=$id", e)
         }
+    }
+
+    // ------------------------------------------------------------ long-term memory
+
+    private data class MemorySaveDraft(
+        val key: String,
+        val label: String,
+        val value: String,
+        val raw: String,
+        val emptyTarget: Boolean = false,
+    )
+
+    private data class MemoryDeleteMatch(
+        val query: String,
+        val deleteAll: Boolean,
+    )
+
+    private val MEMORY_QUESTION_RE = Regex(
+        "\\?|\\b(?:entha+|entha+nu|enthu|ethu|etha+|etha+nu|eppo+|eppozha+|eppozha+nu|eppol|aano+|undo|evide\\w*|aaru|aara+nu|engane\\w*|ethra\\w*|what|who|when|where|which|how|why|do\\s+you|did\\s+i|can\\s+you|is\\s+my|are\\s+my|tell\\s+me|say\\s+my|parayu|para)\\b|എന്താ|എന്ത്|എന്താണ്|ഏത്|ഏതാ|ഏതാണ്|എപ്പോൾ|എപ്പോഴാണ്|എവിടെ|ആര്|ആരാണ്|ആണോ|ഉണ്ടോ|പറയൂ",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val MEMORY_COMMAND_NOISE_RE = Regex(
+        "\\b(?:ormippik\\w*|ormipik\\w*|remind(?:er)?|cancel|nirthu|venda|marannu|kalayu|alarm|timer|list)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|റിമൈൻഡ|ക്യാൻസൽ|നിർത്ത",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ATTR_LABEL_MAP = mapOf(
+        "color" to "colour",
+        "colour" to "colour",
+        "colors" to "colour",
+        "colours" to "colour",
+        "നിറം" to "colour",
+        "കളർ" to "colour",
+        "കളര്" to "colour",
+        "ഭക്ഷണം" to "food",
+        "ഫുഡ്" to "food",
+        "പാട്ട്" to "song",
+        "ഗാനം" to "song",
+        "സിനിമ" to "movie",
+        "ഫിലിം" to "movie",
+        "സ്ഥലം" to "place",
+        "നാട്" to "place",
+        "സ്പോർട്" to "sport",
+        "സ്പോർട്സ്" to "sport",
+        "കളി" to "sport",
+        "നമ്പർ" to "number",
+        "മൃഗം" to "animal",
+        "പൂവ്" to "flower",
+        "പുസ്തകം" to "book",
+        "രാജ്യം" to "country",
+        "പാനീയം" to "drink",
+        "ടീം" to "team",
+        "നടൻ" to "actor",
+        "നടി" to "actress",
+        "ഗായകൻ" to "singer",
+        "വിഷയം" to "subject",
+        "കാർ" to "car",
+        "ബൈക്ക്" to "bike",
+    )
+
+    private val FILLER_VALUES = setOf(
+        "aanu", "aane", "ann", "aano", "aan", "is", "was", "are", "it", "this", "that",
+        "athu", "ithu", "what", "entha", "illa", "undu", "undo", "yes", "no", "ആണ്", "ആണോ"
+    )
+
+    private fun stripTrailingCopula(raw: String): String {
+        return raw.trim()
+            .replace(Regex("[\\s,.!?;:।]+$"), "")
+            .replace(Regex("\\s+(?:aanu|aane|aan|ann|ennu|ennanu|aayirikkum|ആണ്|ആണേ|എന്ന്|ആകുന്നു)$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[\\s,.!?;:।]+$"), "")
+            .trim()
+    }
+
+    private fun isMemoryListQuery(matchText: String, raw: String): Boolean {
+        if (matchText.contains("reminder") || matchText.contains("ormippik")) return false
+        if (Regex("\\b(?:ormichu\\s*vekku|vekku|save|marannu|kalayu)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)) {
+            return false
+        }
+        val hasListWord = Regex("\\b(?:enthellam|enthokke|ethokke|list|show|parayu|ellam|ella|what)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        val hasMemWord = Regex("\\b(?:ormichu|ormich|vechittundu|vechittund|vechava|orkkunna|memory|memories|remember)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        if (hasListWord && hasMemWord) return true
+        if (Regex("^(?:what (?:do|did) you (?:remember|know)(?: about me)?|memory list|list memories|show memories|ormichu vechittund(?:u)?|ormichu vechava|enthellam ormichu)$", RegexOption.IGNORE_CASE).matches(matchText)) {
+            return true
+        }
+        return Regex("^(?:എന്തെല്ലാം|എന്തൊക്കെ|ഏതൊക്കെ)\\s*(?:ഓർമ്മിച്ചു|ഓർമിച്ചു|വെച്ചിട്ടുണ്ട്|ഓർക്കുന്നു)").containsMatchIn(raw)
+    }
+
+    private fun parseMemoryDelete(cleaned: String, matchText: String): MemoryDeleteMatch? {
+        if (matchText.contains("reminder") && !matchText.contains("marannu")) return null
+        // Skip chat-clear phrases handled by NEW_CHAT in UltronPage.
+        if (Regex("\\b(?:conversation|chat)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) return null
+        if (Regex("^(?:forget\\s+it|marakkuka|marannu\\s+poyi)$", RegexOption.IGNORE_CASE).matches(matchText)) return null
+
+        // Delete all memories explicitly.
+        if (Regex("^(?:delete\\s+all\\s+(?:my\\s+)?memor(?:y|ies)|ella\\s+memor(?:y|ies)\\s+kalayu|ellam\\s+marannu\\s+kalayu|ella\\s+ormayum\\s+kalayu)$", RegexOption.IGNORE_CASE).matches(matchText)) {
+            return MemoryDeleteMatch(query = "", deleteAll = true)
+        }
+
+        // Direct Malayalam/Manglish prefix: "athu marannu kalayu: <fact>" / "marannu kalayu <fact>".
+        val prefixPatterns = listOf(
+            Regex("^(?:(?:athu|അത്)\\s+)?(?:marannu\\s*kalay\\w*|മറന്നു\\s*കള\\S*)\\s*[:\\-–]?\\s*(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:delete|remove|clear)\\s+(?:memory|fact)\\s*[:\\-–]?\\s*(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^forget\\s+(?:that|about|my\\s+saved|what\\s+i\\s+said\\s+about)?\\s*[:\\-–]?\\s*(.{2,120})$", RegexOption.IGNORE_CASE),
+        )
+        for (re in prefixPatterns) {
+            val m = re.matchEntire(cleaned) ?: continue
+            val q = m.groupValues[1].trim()
+            if (q.equals("everything", ignoreCase = true) || q.equals("all", ignoreCase = true) || q.equals("all of it", ignoreCase = true)) {
+                return null
+            }
+            if (q.equals("it", ignoreCase = true) || q.equals("this", ignoreCase = true) || q.equals("that", ignoreCase = true)) {
+                if (re === prefixPatterns.last()) return null
+                return MemoryDeleteMatch(query = "", deleteAll = false)
+            }
+            return MemoryDeleteMatch(query = q, deleteAll = false)
+        }
+
+        // Suffix pattern: "<fact> marannu kalayu" / "<fact> അത് മറന്നു കളയൂ".
+        val suffixMatch = Regex("^(.{2,120}?)\\s+(?:(?:athu|അത്)\\s+)?(?:marannu\\s*kalay\\w*|മറന്നു\\s*കള\\S*)$", RegexOption.IGNORE_CASE).matchEntire(cleaned)
+        if (suffixMatch != null) {
+            val q = suffixMatch.groupValues[1].trim()
+            if (q.isNotEmpty() && !q.equals("ellam", ignoreCase = true) && q != "എല്ലാം") {
+                return MemoryDeleteMatch(query = q, deleteAll = false)
+            }
+        }
+
+        // Bare "athu marannu kalayu" / "അത് മറന്നു കളയൂ" -> delete most recently saved fact.
+        if (Regex("^(?:(?:athu|അത്)\\s+)?(?:marannu\\s*kalay\\w*|മറന്നു\\s*കള\\S*)$", RegexOption.IGNORE_CASE).matches(cleaned)) {
+            return MemoryDeleteMatch(query = "", deleteAll = false)
+        }
+
+        return null
+    }
+
+    private fun parseExplicitMemorySave(cleaned: String, matchText: String, prevUserText: String?): MemorySaveDraft? {
+        if (matchText.contains("reminder") || matchText.contains("ormippik")) return null
+        if (isMemoryListQuery(matchText, cleaned)) return null
+
+        val prefixPatterns = listOf(
+            Regex("^(?:(?:ithu|ഇത്)\\s+)?(?:ormichu\\s*vekk\\w*|ormichuvekk\\w*|ഓർമ്മിച്ചു\\s*വ(?:യ്ക്കൂ|യ്ക്കു|െക്കൂ|െക്ക്|െയ്ക്കൂ|െയ്ക്ക്)|ഓർമിച്ചു\\s*വ(?:യ്ക്കൂ|യ്ക്കു|െക്കൂ|െക്ക്))\\s*[:\\-–]?\\s*(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:ithu|ഇത്)\\s+(?:orkkuka|orkku|ഓർക്കുക|ഓർക്കൂ|ഓർക്കു|ഓർത്തിരിക്കൂ)\\s*[:\\-–]?\\s*(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:save\\s+(?:fact|memory)|remember\\s*(?:that|this)?\\s*[:\\-–]|remember\\s*[:\\-–])\\s*(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^remember\\s+that\\s+(.{3,200})$", RegexOption.IGNORE_CASE),
+        )
+        for (re in prefixPatterns) {
+            val m = re.matchEntire(cleaned) ?: continue
+            val fact = m.groupValues[1].trim()
+            if (fact.length >= 2 && !Regex("^(?:me|when|how|what|who|where|it|this|that)$", RegexOption.IGNORE_CASE).matches(fact)) {
+                return draftFromRawFact(fact)
+            }
+        }
+
+        // Suffix pattern: "<fact> ormichu vekku" / "<fact> ithu orkkuka" / "<fact> ഇത് ഓർക്കുക".
+        val suffixPatterns = listOf(
+            Regex("^(.{3,200}?)\\s+(?:(?:ithu|ഇത്)\\s+)?(?:ormichu\\s*vekk\\w*|ormichuvekk\\w*|ഓർമ്മിച്ചു\\s*വ(?:യ്ക്കൂ|യ്ക്കു|െക്കൂ|െക്ക്|െയ്ക്കൂ|െയ്ക്ക്)|ഓർമിച്ചു\\s*വ(?:യ്ക്കൂ|യ്ക്കു|െക്കൂ|െക്ക്))$", RegexOption.IGNORE_CASE),
+            Regex("^(.{3,200}?)\\s+(?:(?:ithu|ഇത്)\\s+)?(?:orkkuka|ഓർക്കുക|ഓർത്തിരിക്കൂ)$", RegexOption.IGNORE_CASE),
+        )
+        for (re in suffixPatterns) {
+            val m = re.matchEntire(cleaned) ?: continue
+            val fact = m.groupValues[1].trim()
+            if (fact.length >= 3) {
+                return draftFromRawFact(fact)
+            }
+        }
+
+        // Bare "ithu orkkuka" / "ormichu vekku" -> save the previous user utterance if valid.
+        val isBareSave = Regex("^(?:(?:ithu|ഇത്)\\s+)?(?:orkkuka|orkku|ormichu\\s*vekk\\w*|ഓർക്കുക|ഓർക്കൂ|ഓർത്തിരിക്കൂ|ഓർമ്മിച്ചു\\s*വ(?:യ്ക്കൂ|യ്ക്കു|െക്കൂ|െക്ക്|െയ്ക്കൂ|െയ്ക്ക്)|ഓർമിച്ചു\\s*വ(?:യ്ക്കൂ|യ്ക്കു|െക്കൂ|െക്ക്))$", RegexOption.IGNORE_CASE).matches(cleaned)
+        if (isBareSave) {
+            val prev = prevUserText?.let { stripWakeFiller(normalize(it)) }?.trim().orEmpty()
+            if (prev.length >= 3 && !MEMORY_QUESTION_RE.containsMatchIn(prev) && !MEMORY_COMMAND_NOISE_RE.containsMatchIn(prev)) {
+                return draftFromRawFact(prev)
+            }
+            return MemorySaveDraft(key = "", label = "", value = "", raw = "", emptyTarget = true)
+        }
+
+        // "save <personal fact>" (only when it clearly parses as a structured personal fact).
+        val savePrefix = Regex("^save\\s*[:\\-–]?\\s+(.{3,160})$", RegexOption.IGNORE_CASE).matchEntire(cleaned)
+        if (savePrefix != null) {
+            val body = savePrefix.groupValues[1].trim()
+            val structured = extractStructuredFact(body)
+            if (structured != null) return structured
+        }
+
+        return null
+    }
+
+    private fun draftFromRawFact(rawFact: String): MemorySaveDraft {
+        val clean = stripTrailingCopula(rawFact)
+        extractStructuredFact(clean)?.let { return it }
+
+        // "key: value" or "key = value" explicit pair.
+        val kv = Regex("^([\\p{L}\\p{M}\\p{N}\\s']{2,40}?)\\s*[:=]\\s*(.{1,160})$").matchEntire(clean)
+        if (kv != null) {
+            val k = kv.groupValues[1].trim()
+            val v = stripTrailingCopula(kv.groupValues[2])
+            if (v.isNotEmpty() && v.lowercase(Locale.ROOT) !in FILLER_VALUES) {
+                return MemorySaveDraft(
+                    key = LongTermMemory.slugifyKey(k),
+                    label = k.lowercase(Locale.ROOT).replace("color", "colour").replace("favorite", "favourite"),
+                    value = v,
+                    raw = "$k: $v"
+                )
+            }
+        }
+
+        // Fallback freeform fact stored under a deterministic slug key.
+        val shortWords = clean.split(Regex("\\s+")).take(4).joinToString("_")
+        val key = "fact_${LongTermMemory.slugifyKey(shortWords)}"
+        val label = clean.split(Regex("\\s+")).take(4).joinToString(" ").ifEmpty { "fact" }
+        return MemorySaveDraft(key = key, label = label, value = clean, raw = clean)
+    }
+
+    /**
+     * Auto-save detector for clear personal facts ("ente peru", "favourite", "birthday", "amma peru", etc.).
+     * Strictly ignores questions and command/noise utterances.
+     */
+    private fun parseAutoMemoryFact(cleaned: String): MemorySaveDraft? {
+        if (cleaned.length < 4 || cleaned.length > 180) return null
+        if (MEMORY_QUESTION_RE.containsMatchIn(cleaned)) return null
+        if (MEMORY_COMMAND_NOISE_RE.containsMatchIn(cleaned)) return null
+        if (cleaned.contains("ormichu", ignoreCase = true)) return null
+        return extractStructuredFact(cleaned)
+    }
+
+    private fun extractStructuredFact(text: String): MemorySaveDraft? {
+        val clean = stripTrailingCopula(text)
+        if (clean.length < 4 || MEMORY_QUESTION_RE.containsMatchIn(clean)) return null
+
+        fun validVal(v: String): String? {
+            val stripped = stripTrailingCopula(v)
+            if (stripped.isEmpty() || stripped.length > 100) return null
+            if (stripped.lowercase(Locale.ROOT) in FILLER_VALUES) return null
+            if (MEMORY_QUESTION_RE.containsMatchIn(stripped)) return null
+            if (stripped.split(Regex("\\s+")).size > 10) return null
+            return stripped
+        }
+
+        // 1. Favourite <attr> <value> (English / Manglish / Malayalam).
+        val favPatterns = listOf(
+            Regex("^(?:(?:ente|my)\\s+)?(?:favourite|favorite|fav)\\s+([\\p{L}\\p{M}]+)\\s+(?:is\\s+|[:=]\\s*)?(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:എ[ന്റൻ്റെ]+\\s+)?(?:ഫേവറിറ്റ്|ഇഷ്ടപ്പെട്ട|ഇഷ്ടമുള്ള)\\s+([\\p{L}\\p{M}]+)\\s+(?:[:=]\\s*)?(.+)$"),
+        )
+        for (re in favPatterns) {
+            val m = re.matchEntire(clean) ?: continue
+            val rawAttr = m.groupValues[1].trim().lowercase(Locale.ROOT)
+            val attr = ATTR_LABEL_MAP[rawAttr] ?: rawAttr
+            if (attr in setOf("is", "was", "one", "thing", "entha", "ethu")) continue
+            val value = validVal(m.groupValues[2]) ?: continue
+            return MemorySaveDraft(
+                key = "favourite_$attr",
+                label = "favourite $attr",
+                value = value,
+                raw = "favourite $attr: $value"
+            )
+        }
+
+        // 2. Family names (mother, father, sister, brother, spouse).
+        val familySpecs = listOf(
+            Triple("mother_name", "mother's name", Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:amma(?:yude)?|mother'?s|mom'?s|അമ്മ(?:യുടെ)?)\\s+(?:peru|name|പേര്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE)),
+            Triple("father_name", "father's name", Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:achan(?:te)?|father'?s|dad'?s|അച്ഛ(?:ന്റെ|ൻ))\\s+(?:peru|name|പേര്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE)),
+            Triple("sister_name", "sister's name", Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:chechi(?:yude)?|sister'?s|ചേച്ചി(?:യുടെ)?)\\s+(?:peru|name|പേര്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE)),
+            Triple("brother_name", "brother's name", Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:che(?:t|tt)an(?:te)?|brother'?s|ചേട്ട(?:ന്റെ|ൻ))\\s+(?:peru|name|പേര്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE)),
+            Triple("spouse_name", "spouse's name", Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:wife'?s|husband'?s|bharya(?:yude)?|bharthav(?:inte)?)\\s+(?:peru|name|പേര്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE)),
+        )
+        for ((key, label, re) in familySpecs) {
+            val m = re.matchEntire(clean) ?: continue
+            val value = validVal(m.groupValues[1]) ?: continue
+            return MemorySaveDraft(key = key, label = label, value = value, raw = "$label: $value")
+        }
+
+        // 3. User's own name: "ente peru <name>", "my name is <name>", "എന്റെ പേര് <name>".
+        val nameMatch = Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)(?:peru|name|പേര്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
+        if (nameMatch != null) {
+            val value = validVal(nameMatch.groupValues[1])
+            if (value != null) {
+                return MemorySaveDraft(key = "name", label = "name", value = value, raw = "name: $value")
+            }
+        }
+
+        // 4. Birthday / janmadinam.
+        val bdayMatch = Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:birthday|bday|dob|date\\s+of\\s+birth|janmadinam|ബർത്ത്ഡേ|ജന്മദിനം)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
+        if (bdayMatch != null) {
+            val value = validVal(bdayMatch.groupValues[1])
+            if (value != null) {
+                return MemorySaveDraft(key = "birthday", label = "birthday", value = value, raw = "birthday: $value")
+            }
+        }
+
+        // 5. Age.
+        val agePatterns = listOf(
+            Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)?(?:age|വയസ്സ്|പ്രായം)(?:\\s+is|\\s*[:=])?\\s+(\\d{1,3}(?:\\s*(?:years?|yrs?|vayass\\w*|വയസ്സ്))?)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:enikku|എനിക്ക്)\\s+(\\d{1,3})\\s*(?:vayass\\w*|വയസ്സ്)$", RegexOption.IGNORE_CASE),
+            Regex("^i\\s+am\\s+(\\d{1,3})\\s*(?:years?\\s*old|yrs?\\s*old)$", RegexOption.IGNORE_CASE),
+        )
+        for (re in agePatterns) {
+            val m = re.matchEntire(clean) ?: continue
+            val value = validVal(m.groupValues[1]) ?: continue
+            return MemorySaveDraft(key = "age", label = "age", value = value, raw = "age: $value")
+        }
+
+        // 6. Place / hometown / job.
+        val placePatterns = listOf(
+            Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)(?:veedu|naadu|hometown|city|വീട്|നാട്)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^i\\s+(?:live\\s+in|am\\s+from)\\s+(.+)$", RegexOption.IGNORE_CASE),
+        )
+        for (re in placePatterns) {
+            val m = re.matchEntire(clean) ?: continue
+            val value = validVal(m.groupValues[1]) ?: continue
+            return MemorySaveDraft(key = "place", label = "place", value = value, raw = "place: $value")
+        }
+
+        val jobPatterns = listOf(
+            Regex("^(?:(?:ente|my|എ[ന്റൻ്റെ]+)\\s+)(?:joli|job|profession|ജോലി)(?:\\s+is|\\s*[:=])?\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^i\\s+work\\s+as\\s+(?:an?\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+        )
+        for (re in jobPatterns) {
+            val m = re.matchEntire(clean) ?: continue
+            val value = validVal(m.groupValues[1]) ?: continue
+            return MemorySaveDraft(key = "job", label = "job", value = value, raw = "job: $value")
+        }
+
+        return null
+    }
+
+    private fun handleMemorySave(
+        context: Context,
+        draft: MemorySaveDraft,
+        useMl: Boolean,
+        source: String,
+        saveSource: String,
+    ): RouteResult {
+        if (draft.emptyTarget) {
+            val n = LongTermMemory.count(context)
+            val log = "memory:save skipped=empty_target count=$n"
+            Log.i(TAG, "route:tool_memory_save source=$source $log")
+            val ask = if (useMl) {
+                "എന്താണ് ഓർമ്മിച്ചു വെക്കേണ്ടത് എന്ന് പറയൂ. ഉദാഹരണത്തിന്, ഓർമ്മിച്ചു വെക്കൂ: എന്റെ ഫേവറിറ്റ് കളർ കറുപ്പ്."
+            } else {
+                "Tell me what to remember. For example, ormichu vekku: favourite colour karuppu."
+            }
+            return RouteResult("tool_memory_save", ask, log)
+        }
+        val res = LongTermMemory.saveStructured(
+            context = context,
+            key = draft.key,
+            label = draft.label,
+            value = draft.value,
+            raw = draft.raw,
+            source = saveSource
+        )
+        if (res.blockedSecret) {
+            val msg = if (useMl) {
+                "പാസ്‌വേഡ്, പിൻ, കാർഡ് നമ്പർ പോലുള്ള രഹസ്യ വിവരങ്ങൾ ഞാൻ ഓർമ്മിച്ചു വെക്കില്ല."
+            } else {
+                "I don't save passwords, PINs, OTPs, or card numbers."
+            }
+            return RouteResult("tool_memory_save", msg, res.log)
+        }
+        val entry = res.entry
+        val reply = if (entry != null) {
+            if (useMl) {
+                "ഓർമ്മിച്ചു വെച്ചു. ${entry.label}: ${entry.value}."
+            } else {
+                "Ormichu vechu. ${entry.label}: ${entry.value}."
+            }
+        } else {
+            if (useMl) "ഓർമ്മിച്ചു വെക്കാൻ കഴിഞ്ഞില്ല." else "Couldn't save that fact."
+        }
+        return RouteResult("tool_memory_save", reply, res.log)
+    }
+
+    private fun handleMemoryList(context: Context, useMl: Boolean, source: String): RouteResult {
+        val items = LongTermMemory.listFacts(context)
+        val log = "memory:list count=${items.size}"
+        ReminderDebugLog.append(context, log)
+        Log.i(TAG, "route:tool_memory_list source=$source $log")
+        val reply = if (items.isEmpty()) {
+            if (useMl) {
+                "ഞാൻ ഇതുവരെ ഒന്നും ഓർമ്മിച്ചു വെച്ചിട്ടില്ല."
+            } else {
+                "I don't have any saved facts yet."
+            }
+        } else {
+            val joined = items.joinToString("; ") { "${it.label}: ${it.value}" }
+            if (useMl) {
+                "ഞാൻ ഓർമ്മിച്ചു വെച്ചിട്ടുള്ളത്: $joined."
+            } else {
+                "Saved facts: $joined."
+            }
+        }
+        return RouteResult("tool_memory_list", reply, log)
+    }
+
+    private fun handleMemoryDelete(
+        context: Context,
+        query: String,
+        deleteAll: Boolean,
+        useMl: Boolean,
+        source: String,
+    ): RouteResult {
+        if (deleteAll) {
+            val prev = LongTermMemory.deleteAll(context)
+            val log = "memory:delete count=0 removed=all prev=$prev"
+            Log.i(TAG, "route:tool_memory_delete source=$source $log")
+            val reply = if (useMl) {
+                "ഓർമ്മിച്ചു വെച്ചിരുന്ന എല്ലാം മറന്നു കളഞ്ഞു."
+            } else {
+                "Forgot all saved facts."
+            }
+            return RouteResult("tool_memory_delete", reply, log)
+        }
+        val res = LongTermMemory.deleteFact(context, query)
+        Log.i(TAG, "route:tool_memory_delete source=$source ${res.log}")
+        val reply = when {
+            res.deleted -> {
+                val item = res.removedEntries.first()
+                if (useMl) {
+                    "മറന്നു കളഞ്ഞു: ${item.label}: ${item.value}."
+                } else {
+                    "Marannu kalanyu: ${item.label}: ${item.value}."
+                }
+            }
+            res.ambiguous -> {
+                val options = res.removedEntries.joinToString(", ") { "${it.label}: ${it.value}" }
+                if (useMl) {
+                    "ഒന്നിലധികം കാര്യങ്ങൾ ചേരുന്നുണ്ട്: $options. ഏതാണ് കളയേണ്ടത്?"
+                } else {
+                    "Multiple saved facts match: $options. Which one should I delete?"
+                }
+            }
+            else -> {
+                if (useMl) {
+                    "അങ്ങനെ ഒരു കാര്യം എന്റെ ഓർമ്മയിൽ ഇല്ല."
+                } else {
+                    "I didn't find that fact in memory."
+                }
+            }
+        }
+        return RouteResult("tool_memory_delete", reply, res.log)
     }
 }

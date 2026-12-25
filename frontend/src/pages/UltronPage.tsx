@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, consumeLockedChat, fetchHistory, getBatteryStatus, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -1081,14 +1081,15 @@ export function UltronPage() {
         abortRef.current = null;
         return go('idle');
       }
-      const local = onPhone() ? await routeLocalCommand(text) : null;
+      const prevUserText = [...historyRef.current].reverse().find((m) => m.role === 'user')?.content || '';
+      const local = onPhone() ? await routeLocalCommand(text, prevUserText) : null;
       if (runId !== runIdRef.current) return;
       if (local?.handled && local.reply) {
         if (local.log) {
           console.info(local.log);
           setTapDebug(local.log);
         }
-        if (local.intent?.startsWith('tool_reminder')) {
+        if (local.intent?.startsWith('tool_reminder') || local.intent?.startsWith('tool_memory')) {
           if (local.log) say({ role: 'system', text: local.log });
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
         }
@@ -1112,7 +1113,7 @@ export function UltronPage() {
             })
             .catch(() => undefined);
         }
-        if (local.intent?.startsWith('tool_reminder')) {
+        if (local.intent?.startsWith('tool_reminder') || local.intent?.startsWith('tool_memory')) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
         }
         return finishTurn('tts_done');
@@ -1159,8 +1160,13 @@ export function UltronPage() {
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
         { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
-      // Away from the PC the phone looks things up itself; linked, the PC's brain does.
-      const known = onPhone() && !isSynced() ? memoryNote() + (await facts(text, abort.signal)) : '';
+      // Inject persistent long-term memory every turn on phone (both standalone and synced).
+      const longTermMem = onPhone() ? await getLongTermMemoryPrompt() : null;
+      if (runId !== runIdRef.current) return;
+      // Away from the PC the phone also looks up web facts itself; linked, the PC's brain does.
+      const known =
+        (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
+        (onPhone() && !isSynced() ? memoryNote() + (await facts(text, abort.signal)) : '');
       if (runId !== runIdRef.current) return;
       const messages = [{ role: 'system', content: systemPrompt(s) + known }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 

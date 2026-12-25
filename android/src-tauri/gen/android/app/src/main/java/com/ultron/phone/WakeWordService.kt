@@ -1593,14 +1593,22 @@ class WakeWordService : Service() {
         LockedChatHistory.append(this, id = "a-$turnId", role = "ultron", text = replyText, tsMs = now + 1L)
     }
 
+    @Volatile private var lastHeadlessUserText: String = ""
+
     private fun answerHeadlessly(commandText: String) {
-        // 1. Shared deterministic offline tools FIRST (time, date/day, battery, voice-first reminders).
-        val local = LocalCommandRouter.route(this, commandText, source = "service")
+        // 1. Shared deterministic offline tools FIRST (memory, reminders, time, date/day, battery).
+        val local = LocalCommandRouter.route(
+            this,
+            commandText,
+            source = "service",
+            prevUserText = lastHeadlessUserText.ifBlank { null }
+        )
         if (local != null) {
             recordHeadlessTurn(commandText, local.reply)
             speakHeadlessly(local.reply)
             return
         }
+        lastHeadlessUserText = commandText
 
         status = "thinking"
         debugState = "Thinking..."
@@ -1613,7 +1621,8 @@ class WakeWordService : Service() {
                 speakHeadlessly(msg)
                 return@execute
             }
-            val sysPrompt = "You are Ultron, a concise voice assistant. Reply in one to three short spoken sentences with no markdown. If the user speaks Malayalam, reply in Malayalam script (ml-IN). If the user speaks English, reply in English. Never claim to set or confirm a reminder, alarm, or timer."
+            val memoryBlock = LongTermMemory.formatForSystemPrompt(this)
+            val sysPrompt = "You are Ultron, a concise voice assistant. Reply in one to three short spoken sentences with no markdown. If the user speaks Malayalam, reply in Malayalam script (ml-IN). If the user speaks English, reply in English. Never claim to set or confirm a reminder, alarm, or timer. $memoryBlock"
             val messages = JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sysPrompt))
                 put(JSONObject().put("role", "user").put("content", commandText))

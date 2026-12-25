@@ -225,6 +225,7 @@ export type WakeStatus = {
   exactAlarmGranted: boolean;
   reminderLog: string;
   lockedChatCount?: number;
+  memoryCount?: number;
 };
 
 export async function startWakeWord(lang: string, requestPermissions = false): Promise<WakeStatus> {
@@ -285,12 +286,21 @@ export type LocalRouteResult = {
   log?: string;
 };
 
-/** Shared deterministic offline router (time, date/day, battery, reminders) — same code path as WakeWordService. */
-export async function routeLocalCommand(text: string): Promise<LocalRouteResult> {
+/** Shared deterministic offline router (memory, reminders, time, date/day, battery) — same code path as WakeWordService. */
+export async function routeLocalCommand(text: string, prevUserText = ''): Promise<LocalRouteResult> {
   try {
-    return await invoke<LocalRouteResult>('plugin:ultronvoice|route_local', { text });
+    return await invoke<LocalRouteResult>('plugin:ultronvoice|route_local', { text, prevUserText });
   } catch {
     return { handled: false };
+  }
+}
+
+export async function getLongTermMemoryPrompt(): Promise<{ prompt: string; count: number }> {
+  try {
+    const r = await invoke<{ prompt?: string; count?: number }>('plugin:ultronvoice|memory_prompt');
+    return { prompt: r?.prompt ?? '', count: r?.count ?? 0 };
+  } catch {
+    return { prompt: '', count: 0 };
   }
 }
 
