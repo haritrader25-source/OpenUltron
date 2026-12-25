@@ -102,12 +102,13 @@ class WakeWordService : Service() {
         private const val PARTIAL_WAKE_DEBOUNCE_MS = 450L
         private const val TTS_SAFETY_TIMEOUT_MS = 30_000L
         private const val PREF_SENSITIVITY = "wake_sensitivity"
+        private const val PREF_CALIBRATED_THRESHOLD = "calibrated_threshold"
+        // Temporarily disabled per diagnostics: keep ONLY score threshold active.
+        private const val ENABLE_CONTEXT_REJECTS = false
 
         data class SensitivityConfig(
             val level: String,
-            val primaryThreshold: Double,
-            val aliasThreshold: Double,
-            val ambiguousThreshold: Double,
+            val threshold: Double,
             val maxContinuousMs: Long,
             val maxBeforeReal: Int,
             val maxBeforeTotal: Int,
@@ -124,9 +125,7 @@ class WakeWordService : Service() {
         fun sensitivityConfig(level: String): SensitivityConfig = when (normalizeSensitivity(level)) {
             "low" -> SensitivityConfig(
                 level = "low",
-                primaryThreshold = 0.86,
-                aliasThreshold = 0.93,
-                ambiguousThreshold = 0.96,
+                threshold = 0.88,
                 maxContinuousMs = 1_800L,
                 maxBeforeReal = 0,
                 maxBeforeTotal = 0,
@@ -135,9 +134,7 @@ class WakeWordService : Service() {
             )
             "high" -> SensitivityConfig(
                 level = "high",
-                primaryThreshold = 0.52,
-                aliasThreshold = 0.66,
-                ambiguousThreshold = 0.74,
+                threshold = 0.50,
                 maxContinuousMs = 2_800L,
                 maxBeforeReal = 1,
                 maxBeforeTotal = 2,
@@ -146,9 +143,7 @@ class WakeWordService : Service() {
             )
             else -> SensitivityConfig(
                 level = "medium",
-                primaryThreshold = 0.72,
-                aliasThreshold = 0.84,
-                ambiguousThreshold = 0.90,
+                threshold = 0.72,
                 maxContinuousMs = 2_000L,
                 maxBeforeReal = 0,
                 maxBeforeTotal = 1,
@@ -156,18 +151,6 @@ class WakeWordService : Service() {
                 maxAfterReal = 8,
             )
         }
-
-        private val PRIMARY_STRONG_ALIASES: Set<String> = setOf(
-            "ultron", "ultron one", "ultran", "altron", "altron one", "oltron", "eltron", "alltron", "iltron",
-            "ul tron", "all tron", "al tron", "ol tron", "el tron", "alt ron", "ultra on", "ultra one", "ultra run",
-            "friday", "hey friday", "vision", "hey vision", "jarvis", "hey jarvis", "jar vis", "hey jar vis",
-        )
-
-        private val AMBIGUOUS_ALIASES: Set<String> = setOf(
-            "all gone", "are done", "our gun", "are gun", "how gone", "ive done", "have done",
-            "al gone", "old ron", "our group", "our gone", "how gun", "al gun",
-            "jar is", "jar this", "jar his", "jar miss", "jar bus", "all ron", "our ron",
-        )
 
         private val LEADING_FILLER_WORDS: Set<String> = setOf("hey", "ok", "okay")
 
@@ -390,31 +373,158 @@ class WakeWordService : Service() {
         @Volatile var wakeSeq: Long = 0L
         @Volatile var wakeText: String = ""
         @Volatile var wakeSensitivity: String = "medium"
+        @Volatile var calibratedThreshold: Double = -1.0
         @Volatile var lastScoreLog: String = ""
 
+        // Calibration session state (shared with VoicePlugin status polling).
+        @Volatile var calibrationMode: String = "off" // off | ultron | noise
+        val calUltronScores: MutableList<Double> = mutableListOf()
+        val calUltronWords: MutableList<String> = mutableListOf()
+        @Volatile var calNoiseMaxScore: Double = 0.0
+        @Volatile var calNoiseMaxWord: String = ""
+        @Volatile var calNoiseHits: Int = 0
+        @Volatile var calLastEvent: String = ""
+        @Volatile var calStartedAtMs: Long = 0L
+        private val calLock = Any()
+
+        fun activeThreshold(): Double =
+            if (calibratedThreshold in 0.01..0.99) calibratedThreshold
+            else sensitivityConfig(wakeSensitivity).threshold
+
         fun loadSensitivity(context: Context): String {
-            val saved = context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(PREF_SENSITIVITY, "medium")
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(PREF_SENSITIVITY, "medium")
             val norm = normalizeSensitivity(saved)
             wakeSensitivity = norm
+            val cal = prefs.getFloat(PREF_CALIBRATED_THRESHOLD, -1f).toDouble()
+            calibratedThreshold = if (cal in 0.01..0.99) cal else -1.0
+            val thr = activeThreshold()
+            Log.i(TAG, "wake:sens=$norm threshold=${"%.2f".format(Locale.US, thr)} calibrated=${calibratedThreshold > 0.0}")
             return norm
         }
 
         fun setSensitivity(context: Context, raw: String): String {
             val norm = normalizeSensitivity(raw)
             wakeSensitivity = norm
+            // Moving the sensitivity slider switches cleanly back to that preset threshold.
+            calibratedThreshold = -1.0
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(PREF_SENSITIVITY, norm)
+                .remove(PREF_CALIBRATED_THRESHOLD)
                 .commit()
-            val cfg = sensitivityConfig(norm)
-            val line = "wake:sens=$norm thr=${"%.2f".format(Locale.US, cfg.primaryThreshold)}/${"%.2f".format(Locale.US, cfg.aliasThreshold)} cont=${cfg.maxContinuousMs}ms"
+            val thr = sensitivityConfig(norm).threshold
+            val line = "wake:sens=$norm threshold=${"%.2f".format(Locale.US, thr)}"
             lastScoreLog = line
+            ReminderDebugLog.append(context, line)
             Log.i(TAG, line)
             return norm
         }
+
+        fun startCalibration(context: Context, mode: String) {
+            val clean = when (mode.trim().lowercase(Locale.ROOT)) {
+                "ultron" -> "ultron"
+                "noise" -> "noise"
+                else -> "off"
+            }
+            synchronized(calLock) {
+                if (clean == "ultron") {
+                    calUltronScores.clear()
+                    calUltronWords.clear()
+                    calNoiseMaxScore = 0.0
+                    calNoiseMaxWord = ""
+                    calNoiseHits = 0
+                } else if (clean == "noise") {
+                    calNoiseMaxScore = 0.0
+                    calNoiseMaxWord = ""
+                    calNoiseHits = 0
+                }
+                calLastEvent = if (clean == "off") "" else "Listening ($clean)..."
+                calStartedAtMs = if (clean == "off") 0L else System.currentTimeMillis()
+                calibrationMode = clean
+            }
+            Log.i(TAG, "wake:calibration_mode=$clean")
+            if (clean != "off") {
+                paused = false
+                val svc = instance
+                if (svc != null) {
+                    svc.headlessActive = false
+                    svc.wakeTriggeredForSession = false
+                    svc.resumeVoskIfReady()
+                } else if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    start(context, preferredLang)
+                }
+            }
+        }
+
+        fun stopCalibration() {
+            synchronized(calLock) {
+                calibrationMode = "off"
+                calStartedAtMs = 0L
+            }
+            Log.i(TAG, "wake:calibration_mode=off")
+        }
+
+        fun applyCalibrationThreshold(context: Context): Double {
+            val (minU, avgU, maxN) = synchronized(calLock) {
+                val min = calUltronScores.minOrNull()
+                val avg = if (calUltronScores.isNotEmpty()) calUltronScores.average() else null
+                Triple(min, avg, calNoiseMaxScore)
+            }
+            val rawThr = when {
+                minU != null && minU > maxN -> (minU + maxN) / 2.0
+                avgU != null && avgU > maxN -> (avgU + maxN) / 2.0
+                minU != null -> (minU * 0.92).coerceIn(0.30, 0.95)
+                else -> sensitivityConfig(wakeSensitivity).threshold
+            }
+            val thr = (Math.round(rawThr.coerceIn(0.30, 0.98) * 100.0) / 100.0)
+            calibratedThreshold = thr
+            synchronized(calLock) {
+                calibrationMode = "off"
+                calStartedAtMs = 0L
+            }
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat(PREF_CALIBRATED_THRESHOLD, thr.toFloat())
+                .commit()
+            val minStr = if (minU != null) "%.2f".format(Locale.US, minU) else "n/a"
+            val maxStr = "%.2f".format(Locale.US, maxN)
+            val line = "wake:calibrated threshold=${"%.2f".format(Locale.US, thr)} ultron_min=$minStr noise_max=$maxStr"
+            lastScoreLog = line
+            ReminderDebugLog.append(context, line)
+            Log.i(TAG, line)
+            return thr
+        }
+
+        fun resetCalibration(context: Context): Double {
+            synchronized(calLock) {
+                calUltronScores.clear()
+                calUltronWords.clear()
+                calNoiseMaxScore = 0.0
+                calNoiseMaxWord = ""
+                calNoiseHits = 0
+                calLastEvent = ""
+                calibrationMode = "off"
+                calStartedAtMs = 0L
+            }
+            calibratedThreshold = -1.0
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(PREF_CALIBRATED_THRESHOLD)
+                .commit()
+            val thr = activeThreshold()
+            val line = "wake:sens=$wakeSensitivity threshold=${"%.2f".format(Locale.US, thr)} (reset)"
+            lastScoreLog = line
+            ReminderDebugLog.append(context, line)
+            Log.i(TAG, line)
+            return thr
+        }
+
+        fun calUltronScoresSnapshot(): List<Double> = synchronized(calLock) { calUltronScores.toList() }
+        fun calUltronWordsSnapshot(): List<String> = synchronized(calLock) { calUltronWords.toList() }
 
         @Volatile private var instance: WakeWordService? = null
 
@@ -1369,18 +1479,63 @@ class WakeWordService : Service() {
 
             fun evaluateVoskUtterance(source: String, hypothesis: String?, rawText: String, nowMs: Long) {
                 val cfg = sensitivityConfig(wakeSensitivity)
+                val threshold = activeThreshold()
+                val thrStr = "%.2f".format(Locale.US, threshold)
                 val tokens = rawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                 val words = parseVoskWords(hypothesis, if (source == "partial") "partial_result" else "result")
                 val strippedForMatch = tokens.filterNot { it == "[unk]" }.joinToString(" ").trim()
                 val normalized = normalizeAliasKey(strippedForMatch)
-                val outcome = extractOneShotWake(strippedForMatch)
+                val calMode = calibrationMode
 
                 // Find wake phrase position inside the FULL token stream (including [unk] tokens).
-                val matchedAlias = when (outcome) {
-                    is OneShotOutcome.WakeOnly -> outcome.alias
-                    is OneShotOutcome.OneShot -> outcome.alias
-                    is OneShotOutcome.Fallback -> outcome.alias
+                val parsedOutcome = extractOneShotWake(strippedForMatch)
+                val matchedAlias = when (parsedOutcome) {
+                    is OneShotOutcome.WakeOnly -> parsedOutcome.alias
+                    is OneShotOutcome.OneShot -> parsedOutcome.alias
+                    is OneShotOutcome.Fallback -> parsedOutcome.alias
                     null -> findEmbeddedAlias(tokens)
+                }
+
+                // Calibration mode: never trigger wake/beep/command, just record real final word scores.
+                if (calMode != "off") {
+                    if (source != "final") return
+                    if (matchedAlias == null) {
+                        if (normalized.isNotEmpty() && calMode == "ultron") {
+                            synchronized(calLock) {
+                                calLastEvent = "Heard \"$normalized\" (no alias match)"
+                            }
+                            Log.i(TAG, "wake:word_score=n/a threshold=$thrStr decision=CAL_NO_ALIAS heard=\"$normalized\"")
+                        }
+                        return
+                    }
+                    val calConf = computeWakeConfidence(words, matchedAlias)
+                    val calScoreStr = if (calConf >= 0.0) "%.2f".format(Locale.US, calConf) else "n/a"
+                    if (calConf >= 0.0) {
+                        synchronized(calLock) {
+                            if (calMode == "ultron") {
+                                if (calUltronScores.size < 5) {
+                                    calUltronScores.add(calConf)
+                                    calUltronWords.add(matchedAlias)
+                                }
+                                calLastEvent = "#${calUltronScores.size}: \"$matchedAlias\" ($calScoreStr)"
+                                Log.i(TAG, "wake:word_score=$calScoreStr threshold=$thrStr decision=CAL_ULTRON alias=\"$matchedAlias\" count=${calUltronScores.size}/5")
+                            } else if (calMode == "noise") {
+                                calNoiseHits += 1
+                                if (calConf > calNoiseMaxScore) {
+                                    calNoiseMaxScore = calConf
+                                    calNoiseMaxWord = matchedAlias
+                                }
+                                calLastEvent = "Noise hit: \"$matchedAlias\" ($calScoreStr) · max ${"%.2f".format(Locale.US, calNoiseMaxScore)}"
+                                Log.i(TAG, "wake:word_score=$calScoreStr threshold=$thrStr decision=CAL_NOISE alias=\"$matchedAlias\" max=${"%.2f".format(Locale.US, calNoiseMaxScore)}")
+                            }
+                        }
+                    } else {
+                        synchronized(calLock) {
+                            calLastEvent = "\"$matchedAlias\" (no word score)"
+                        }
+                        Log.i(TAG, "wake:word_score=n/a threshold=$thrStr decision=CAL_NO_CONF alias=\"$matchedAlias\"")
+                    }
+                    return
                 }
 
                 if (matchedAlias == null) {
@@ -1389,93 +1544,59 @@ class WakeWordService : Service() {
                     return
                 }
 
-                val pos = locatePhraseTokens(tokens, matchedAlias)
-                val beforeTokens = if (pos != null) tokens.subList(0, pos.first) else emptyList()
-                val afterTokens = if (pos != null) tokens.subList(pos.second, tokens.size) else emptyList()
-                val beforeReal = beforeTokens.count { it != "[unk]" && normalizeAliasKey(it) !in LEADING_FILLER_WORDS }
-                val beforeUnk = beforeTokens.count { it == "[unk]" }
-                val beforeTotal = beforeReal + beforeUnk
-                val afterReal = afterTokens.count { it != "[unk]" }
-                val afterUnk = afterTokens.count { it == "[unk]" }
-
-                // Continuous speech before wake: track wall-clock burst start at the moment the wake word FIRST appears,
-                // and also compare word timestamps inside the utterance if Vosk provided them.
-                val aliasKey = normalizeAliasKey(matchedAlias)
-                if (wakeFirstSeenInBurstMs < 0L || aliasKey != lastSeenWakeAlias) {
-                    wakeFirstSeenInBurstMs = if (speechBurstStartMs > 0L) (nowMs - speechBurstStartMs).coerceAtLeast(0L) else 0L
-                    lastSeenWakeAlias = aliasKey
-                }
-                val tsBeforeMs = computeTimestampBeforeWakeMs(words, matchedAlias)
-                val contBeforeMs = maxOf(wakeFirstSeenInBurstMs, tsBeforeMs)
-
-                // Compute acoustic confidence score from Vosk word confidences when available.
+                // Compute acoustic confidence score from Vosk word confidences.
                 val confScore = computeWakeConfidence(words, matchedAlias)
                 val scoreStr = if (confScore >= 0.0) "%.2f".format(Locale.US, confScore) else "n/a"
-                val isPrimary = isPrimaryStrongAlias(matchedAlias)
-                val isAmbiguous = aliasKey in AMBIGUOUS_ALIASES
-                val threshold = when {
-                    isAmbiguous -> cfg.ambiguousThreshold
-                    isPrimary -> cfg.primaryThreshold
-                    else -> cfg.aliasThreshold
-                }
 
-                // Gate 1: Reject near-miss / non-leading match when extractOneShotWake itself didn't match.
-                if (outcome == null) {
-                    val line = "wake:score=$scoreStr reject reason=surrounding_words(before=$beforeTotal,after=${afterReal + afterUnk}) alias=\"$matchedAlias\" sens=${cfg.level}"
-                    lastScoreLog = line
-                    lastCompare = "heard=\"$normalized\" match:NO"
-                    Log.i(TAG, line)
-                    return
-                }
-
-                // Gate 2: Reject if speech was already continuous for >2s before "Ultron" (talking to someone).
-                if (contBeforeMs > cfg.maxContinuousMs) {
-                    clearPartialWakeDebounce()
-                    val line = "wake:score=$scoreStr reject reason=continuous_speech(${contBeforeMs}ms>${cfg.maxContinuousMs}ms) alias=\"$matchedAlias\" sens=${cfg.level}"
-                    lastScoreLog = line
-                    lastCompare = "heard=\"$normalized\" match:NO"
-                    Log.i(TAG, line)
-                    return
-                }
-
-                // Gate 3: Reject if too many words immediately before/after wake word in same sentence.
-                val tooManyBefore = beforeReal > cfg.maxBeforeReal ||
-                    beforeTotal > cfg.maxBeforeTotal ||
-                    (cfg.level == "medium" && beforeUnk == 1 && contBeforeMs > 1_200L)
-                val tooManyAfter = afterUnk > cfg.maxAfterUnk || afterReal > cfg.maxAfterReal
-                if (tooManyBefore || tooManyAfter) {
-                    clearPartialWakeDebounce()
-                    val line = "wake:score=$scoreStr reject reason=surrounding_words(before=$beforeTotal,afterReal=$afterReal,afterUnk=$afterUnk) alias=\"$matchedAlias\" sens=${cfg.level}"
-                    lastScoreLog = line
-                    lastCompare = "heard=\"$normalized\" match:NO"
-                    Log.i(TAG, line)
-                    return
-                }
-
-                // Gate 4: Confidence threshold check.
-                if (confScore >= 0.0) {
-                    if (confScore < threshold) {
+                // Diagnostics: keep context metrics only when ENABLE_CONTEXT_REJECTS is re-enabled later.
+                val outcome = parsedOutcome ?: OneShotOutcome.WakeOnly(matchedAlias)
+                if (ENABLE_CONTEXT_REJECTS) {
+                    val pos = locatePhraseTokens(tokens, matchedAlias)
+                    val beforeTokens = if (pos != null) tokens.subList(0, pos.first) else emptyList()
+                    val afterTokens = if (pos != null) tokens.subList(pos.second, tokens.size) else emptyList()
+                    val beforeReal = beforeTokens.count { it != "[unk]" && normalizeAliasKey(it) !in LEADING_FILLER_WORDS }
+                    val beforeUnk = beforeTokens.count { it == "[unk]" }
+                    val beforeTotal = beforeReal + beforeUnk
+                    val afterReal = afterTokens.count { it != "[unk]" }
+                    val afterUnk = afterTokens.count { it == "[unk]" }
+                    val aliasKey = normalizeAliasKey(matchedAlias)
+                    if (wakeFirstSeenInBurstMs < 0L || aliasKey != lastSeenWakeAlias) {
+                        wakeFirstSeenInBurstMs = if (speechBurstStartMs > 0L) (nowMs - speechBurstStartMs).coerceAtLeast(0L) else 0L
+                        lastSeenWakeAlias = aliasKey
+                    }
+                    val tsBeforeMs = computeTimestampBeforeWakeMs(words, matchedAlias)
+                    val contBeforeMs = maxOf(wakeFirstSeenInBurstMs, tsBeforeMs)
+                    if (parsedOutcome == null || contBeforeMs > cfg.maxContinuousMs || beforeReal > cfg.maxBeforeReal || beforeTotal > cfg.maxBeforeTotal || afterUnk > cfg.maxAfterUnk || afterReal > cfg.maxAfterReal) {
                         clearPartialWakeDebounce()
-                        val line = "wake:score=$scoreStr reject reason=low_conf(<${"%.2f".format(Locale.US, threshold)}) alias=\"$matchedAlias\" sens=${cfg.level}"
+                        val line = "wake:word_score=$scoreStr threshold=$thrStr decision=REJECT alias=\"$matchedAlias\" reason=context"
                         lastScoreLog = line
                         lastCompare = "heard=\"$normalized\" match:NO"
                         Log.i(TAG, line)
                         return
                     }
-                } else if (source == "partial") {
-                    // Without word conf on partial: hold ambiguous/weak aliases for final result (real conf).
-                    if (!isPrimary || isAmbiguous || beforeTotal > 0 || afterUnk > 0 || contBeforeMs > 1_200L) {
-                        val line = "wake:score=pending(no_conf) alias=\"$matchedAlias\" sens=${cfg.level}"
-                        lastScoreLog = line
-                        Log.d(TAG, line)
-                        return
-                    }
                 }
 
-                val passLine = "wake:score=$scoreStr pass alias=\"$matchedAlias\" sens=${cfg.level} contMs=$contBeforeMs before=$beforeTotal after=${afterReal + afterUnk}"
+                // Wait for real confidence score if a partial result has none (never trigger blindly on n/a).
+                if (confScore < 0.0) {
+                    val line = "wake:word_score=n/a threshold=$thrStr decision=WAIT_CONF alias=\"$matchedAlias\""
+                    lastScoreLog = line
+                    Log.d(TAG, line)
+                    return
+                }
+
+                if (confScore < threshold) {
+                    clearPartialWakeDebounce()
+                    val line = "wake:word_score=$scoreStr threshold=$thrStr decision=REJECT alias=\"$matchedAlias\""
+                    lastScoreLog = line
+                    lastCompare = "heard=\"$normalized\" match:NO"
+                    Log.i(TAG, line)
+                    return
+                }
+
+                val passLine = "wake:word_score=$scoreStr threshold=$thrStr decision=PASS alias=\"$matchedAlias\""
                 lastScoreLog = passLine
                 lastCompare = "heard=\"$normalized\" match:YES"
-                Log.i(TAG, "Vosk $source heard=\"$normalized\" match:YES (wake:$matchedAlias, type=${outcome.javaClass.simpleName}) $passLine")
+                Log.i(TAG, "$passLine src=$source type=${outcome.javaClass.simpleName}")
 
                 if (source == "partial") {
                     when (outcome) {
@@ -1569,7 +1690,10 @@ class WakeWordService : Service() {
     private fun parseVoskWords(hypothesis: String?, arrayKey: String): List<VoskWord> {
         if (hypothesis.isNullOrBlank()) return emptyList()
         return try {
-            val arr = JSONObject(hypothesis).optJSONArray(arrayKey) ?: return emptyList()
+            val root = JSONObject(hypothesis)
+            val arr = root.optJSONArray(arrayKey)
+                ?: root.optJSONArray(if (arrayKey == "partial_result") "result" else "partial_result")
+                ?: return emptyList()
             val out = ArrayList<VoskWord>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -1584,11 +1708,6 @@ class WakeWordService : Service() {
         } catch (_: Exception) {
             emptyList()
         }
-    }
-
-    private fun isPrimaryStrongAlias(alias: String): Boolean {
-        val key = normalizeAliasKey(alias)
-        return key in PRIMARY_STRONG_ALIASES || key.startsWith("ultron") || key.startsWith("altron")
     }
 
     private fun findEmbeddedAlias(tokens: List<String>): String? {

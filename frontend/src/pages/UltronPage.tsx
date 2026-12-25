@@ -15,6 +15,7 @@ import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE } from '../components/UltronTour';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
+import { WakeCalibration } from '../components/WakeCalibration';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
@@ -287,6 +288,7 @@ export function UltronPage() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
+  const [showCalibration, setShowCalibration] = useState(false);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
     // The tour is about the PC (and records your voice in the browser): not on the phone.
@@ -1896,9 +1898,19 @@ export function UltronPage() {
   const updateWakeSensitivity = useCallback(
     (level: WakeSensitivityLevel) => {
       update({ wakeSensitivity: level });
+      const presetThr = level === 'low' ? 0.88 : level === 'high' ? 0.5 : 0.72;
+      const optimisticLine = `wake:sens=${level} threshold=${presetThr.toFixed(2)}`;
+      console.info(optimisticLine);
+      setTapDebug(optimisticLine);
       if (!onPhone()) return;
       void setWakeSensitivity(level)
-        .then((st) => setWakeStatus(st))
+        .then((st) => {
+          setWakeStatus(st);
+          const actual = st.activeThreshold != null ? st.activeThreshold.toFixed(2) : presetThr.toFixed(2);
+          const line = `wake:sens=${st.wakeSensitivity || level} threshold=${actual}`;
+          console.info(line);
+          setTapDebug(line);
+        })
         .catch((e) => {
           const msg = e instanceof Error ? e.message : String(e);
           console.warn('[ultron] setWakeSensitivity failed:', msg);
@@ -2829,7 +2841,16 @@ export function UltronPage() {
             <label>
               Wake sensitivity{' '}
               <output>
-                {settings.wakeSensitivity === 'low' ? 'Low' : settings.wakeSensitivity === 'high' ? 'High' : 'Medium'}
+                {settings.wakeSensitivity === 'low' ? 'Low' : settings.wakeSensitivity === 'high' ? 'High' : 'Medium'} (
+                {((wakeStatus?.calibratedThreshold ?? -1) > 0
+                  ? wakeStatus!.activeThreshold!
+                  : settings.wakeSensitivity === 'low'
+                    ? 0.88
+                    : settings.wakeSensitivity === 'high'
+                      ? 0.5
+                      : 0.72
+                ).toFixed(2)}
+                {(wakeStatus?.calibratedThreshold ?? -1) > 0 ? ' cal' : ''})
               </output>
               <input
                 type="range"
@@ -2843,6 +2864,18 @@ export function UltronPage() {
                 }}
               />
             </label>
+            {onPhone() && (
+              <button
+                type="button"
+                className="jv-reset"
+                onClick={() => {
+                  setShowSettings(false);
+                  setShowCalibration(true);
+                }}
+              >
+                Calibrate wake word (5× Ultron + 30s talk)
+              </button>
+            )}
             {onPhone() && !ignoringBatteryOpt && (
               <button type="button" className="jv-reset" onClick={openBatteryOpt}>
                 Allow background wake (disable battery optimization)
@@ -2954,6 +2987,13 @@ export function UltronPage() {
             </button>
           </aside>
         </div>
+      )}
+      {showCalibration && (
+        <WakeCalibration
+          initialStatus={wakeStatus}
+          onStatus={setWakeStatus}
+          onClose={() => setShowCalibration(false)}
+        />
       )}
     </div>
   );

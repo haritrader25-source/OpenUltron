@@ -62,6 +62,11 @@ class WakeSensitivityArgs {
 }
 
 @InvokeArg
+class WakeCalibrationArgs {
+    var action: String = "off" // ultron | noise | off | apply | reset
+}
+
+@InvokeArg
 class SpeakArgs {
     var text: String = ""
     var lang: String = "en-US"
@@ -511,6 +516,16 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("memoryCount", LongTermMemory.count(activity))
         put("wakeSensitivity", WakeWordService.wakeSensitivity)
         put("wakeScoreLog", WakeWordService.lastScoreLog)
+        put("activeThreshold", Math.round(WakeWordService.activeThreshold() * 100.0) / 100.0)
+        put("calibratedThreshold", if (WakeWordService.calibratedThreshold > 0.0) Math.round(WakeWordService.calibratedThreshold * 100.0) / 100.0 else -1.0)
+        put("calibrationMode", WakeWordService.calibrationMode)
+        put("calUltronScoresJson", org.json.JSONArray(WakeWordService.calUltronScoresSnapshot().map { Math.round(it * 100.0) / 100.0 }).toString())
+        put("calUltronWordsJson", org.json.JSONArray(WakeWordService.calUltronWordsSnapshot()).toString())
+        put("calNoiseMaxScore", Math.round(WakeWordService.calNoiseMaxScore * 100.0) / 100.0)
+        put("calNoiseMaxWord", WakeWordService.calNoiseMaxWord)
+        put("calNoiseHits", WakeWordService.calNoiseHits)
+        put("calLastEvent", WakeWordService.calLastEvent)
+        put("calStartedAtMs", WakeWordService.calStartedAtMs)
     }
 
     private fun startWakeInternal() {
@@ -870,6 +885,33 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         }
         WakeWordService.setSensitivity(activity, args.sensitivity)
         invoke.resolve(buildWakeStatusJson())
+    }
+
+    @Command
+    fun wakeCalibration(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(WakeCalibrationArgs::class.java)
+        } catch (_: Exception) {
+            WakeCalibrationArgs()
+        }
+        val action = args.action.trim().lowercase(Locale.ROOT)
+        activity.runOnUiThread {
+            when (action) {
+                "ultron", "noise" -> {
+                    if (!hasRecordAudioPermission()) {
+                        invoke.reject("RECORD_AUDIO permission required")
+                        return@runOnUiThread
+                    }
+                    // Stop any command recognizer so Vosk owns the mic exclusively during calibration.
+                    destroyRecognizerInternal(resolvePendingAsEmpty = true, doneReason = "calibration")
+                    WakeWordService.startCalibration(activity, action)
+                }
+                "apply" -> WakeWordService.applyCalibrationThreshold(activity)
+                "reset" -> WakeWordService.resetCalibration(activity)
+                else -> WakeWordService.stopCalibration()
+            }
+            invoke.resolve(buildWakeStatusJson())
+        }
     }
 
     @PermissionCallback

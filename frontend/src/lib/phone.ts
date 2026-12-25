@@ -230,6 +230,16 @@ export type WakeStatus = {
   memoryCount?: number;
   wakeSensitivity?: WakeSensitivityLevel;
   wakeScoreLog?: string;
+  activeThreshold?: number;
+  calibratedThreshold?: number;
+  calibrationMode?: 'off' | 'ultron' | 'noise';
+  calUltronScoresJson?: string;
+  calUltronWordsJson?: string;
+  calNoiseMaxScore?: number;
+  calNoiseMaxWord?: string;
+  calNoiseHits?: number;
+  calLastEvent?: string;
+  calStartedAtMs?: number;
 };
 
 export async function startWakeWord(
@@ -242,6 +252,10 @@ export async function startWakeWord(
 
 export async function setWakeSensitivity(sensitivity: WakeSensitivityLevel): Promise<WakeStatus> {
   return invoke<WakeStatus>('plugin:ultronvoice|set_wake_sensitivity', { sensitivity });
+}
+
+export async function runWakeCalibration(action: 'ultron' | 'noise' | 'off' | 'apply' | 'reset'): Promise<WakeStatus> {
+  return invoke<WakeStatus>('plugin:ultronvoice|wake_calibration', { action });
 }
 
 export async function stopWakeWord(): Promise<WakeStatus> {

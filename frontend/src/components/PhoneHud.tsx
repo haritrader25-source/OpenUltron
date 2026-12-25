@@ -126,6 +126,9 @@ export function PhoneHud(p: {
   const lastCompare = wakeStatus?.lastCompare || '';
   const wakeCount = wakeStatus?.wakeCount ?? 0;
   const wakeSensitivity = wakeStatus?.wakeSensitivity || 'medium';
+  const activeThreshold = wakeStatus?.activeThreshold;
+  const isCalibrated = (wakeStatus?.calibratedThreshold ?? -1) > 0;
+  const thrBadge = activeThreshold != null ? `(${activeThreshold.toFixed(2)}${isCalibrated ? ' cal' : ''})` : '';
   const wakeScoreLog = wakeStatus?.wakeScoreLog || '';
   const aliasCount = wakeStatus?.aliasCount ?? 0;
   const ourGroupLoaded = wakeStatus?.ourGroupLoaded ?? false;
@@ -191,7 +194,7 @@ export function PhoneHud(p: {
         {p.wakeEnabled && (
           <>
             <p className="ph-wake-heard">
-              service:{serviceState} · sens:{wakeSensitivity} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · {langMode}
+              service:{serviceState} · sens:{wakeSensitivity}{thrBadge} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · {langMode}
             </p>
             <p className="ph-wake-heard">
               entry:#{entryCount} · start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · poll:#{pollCount} · #{restartCount}
