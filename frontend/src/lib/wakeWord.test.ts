@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALIASES, GRAMMAR_PHRASES, matchWakeAlias, normalizeWakeText, stripWakeWord } from './wakeWord';
+import { ALIASES, GRAMMAR_PHRASES, matchWakeAlias, normalizeWakeText, resolveHeardCommand, stripWakeWord } from './wakeWord';
 
 describe('stripWakeWord', () => {
   it('matches standalone Malayalam wake word', () => {
@@ -100,5 +100,67 @@ describe('stripWakeWord', () => {
 
   it('returns empty string when only punctuation remains', () => {
     expect(stripWakeWord(', അൾട്രോ ...')).toBe('');
+  });
+});
+
+describe('resolveHeardCommand (manualTap acceptance tests)', () => {
+  it('1. Wake ON, no tap, say Friday then command -> wake_only then command accepted', () => {
+    expect(
+      resolveHeardCommand({ raw: 'Friday', wakeWordEnabled: true, awake: false, manualTap: false }),
+    ).toEqual({ action: 'wake_only' });
+    expect(
+      resolveHeardCommand({ raw: 'what time is it', wakeWordEnabled: true, awake: true, manualTap: false }),
+    ).toEqual({ action: 'accept', command: 'what time is it', stripped: false });
+  });
+
+  it('2. Wake ON, tap mic, say command directly -> accepted, gate skipped', () => {
+    expect(
+      resolveHeardCommand({ raw: 'what time is it', wakeWordEnabled: true, awake: false, manualTap: true }),
+    ).toEqual({
+      action: 'accept',
+      command: 'what time is it',
+      log: 'tap:manual gate:skipped',
+      stripped: false,
+    });
+  });
+
+  it('3. Wake ON, tap mic, say Friday <command> -> accepted, wake word stripped', () => {
+    expect(
+      resolveHeardCommand({ raw: 'Friday what time is it', wakeWordEnabled: true, awake: false, manualTap: true }),
+    ).toEqual({
+      action: 'accept',
+      command: 'what time is it',
+      log: 'tap:manual gate:skipped',
+      stripped: true,
+    });
+    expect(
+      resolveHeardCommand({ raw: 'Hey Friday, turn on the light', wakeWordEnabled: true, awake: false, manualTap: true }),
+    ).toEqual({
+      action: 'accept',
+      command: 'turn on the light',
+      log: 'tap:manual gate:skipped',
+      stripped: true,
+    });
+  });
+
+  it('4. Wake OFF, tap mic, say command -> accepted', () => {
+    expect(
+      resolveHeardCommand({ raw: 'hello there', wakeWordEnabled: false, awake: false, manualTap: true }),
+    ).toEqual({
+      action: 'accept',
+      command: 'hello there',
+      log: 'tap:manual gate:skipped',
+      stripped: false,
+    });
+  });
+
+  it('still rejects ambient non-tap speech without wake word when Wake is ON', () => {
+    const res = resolveHeardCommand({
+      raw: 'let us meet on friday',
+      wakeWordEnabled: true,
+      awake: false,
+      manualTap: false,
+    });
+    expect(res.action).toBe('ignore');
   });
 });

@@ -43,6 +43,7 @@ export function PhoneHud(p: {
   wakeStatus: WakeStatus | null;
   wakeBridge?: string;
   wakePollCount?: number;
+  tapDebug?: string;
   onBatteryOpt?: () => void;
   callMe: string;
   look: 'orb' | 'humanoid';
@@ -206,6 +207,7 @@ export function PhoneHud(p: {
             )}
           </>
         )}
+        {p.tapDebug && <p className="ph-wake-heard">{p.tapDebug}</p>}
         {livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}
         {lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
         {lastErrorText && <p className="ph-wake-heard">Err: {lastErrorText}</p>}

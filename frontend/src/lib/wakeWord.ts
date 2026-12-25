@@ -168,3 +168,72 @@ export function stripWakeWord(text: string): string | null {
     .trim();
   return MEANINGFUL_TEXT_RE.test(rest) ? rest : '';
 }
+
+export type HeardDecision =
+  | { action: 'accept'; command: string; log?: string; stripped?: boolean }
+  | { action: 'wake_only'; log?: string }
+  | { action: 'ignore'; reason: string };
+
+// Longest-first so "hey friday" strips before "friday", etc.
+const LEADING_WAKE_PREFIXES: readonly string[] = [...ALIASES].sort((a, b) => b.length - a.length);
+
+/**
+ * Strips a leading wake word prefix for manual mic taps (e.g. "Friday what time is it" -> "what time is it").
+ * Ambient Vosk matching remains strict whole-utterance only via ALIAS_MAP.
+ */
+export function stripLeadingWakeWord(text: string): string | null {
+  const normalized = normalizeWakeText(text);
+  const trimmed = normalized.replace(/^[\s,.!?;:…—–।-]+/, '');
+  for (const alias of LEADING_WAKE_PREFIXES) {
+    const escaped = alias
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/['’`´]/g, "['’`´]?")
+      .replace(/\s+/g, '\\s+');
+    const re = new RegExp(`^${escaped}(?=$|[\\s,.!?;:…—–।-]+)[\\s,.!?;:…—–।-]*`, 'i');
+    const m = re.exec(trimmed);
+    if (m) {
+      const rest = trimmed.slice(m[0].length).replace(/^[\s,.!?;:…—–।-]+/, '').trim();
+      return MEANINGFUL_TEXT_RE.test(rest) ? rest : '';
+    }
+  }
+  return stripWakeWord(trimmed);
+}
+
+/**
+ * Shared wake-word gate used by handleHeard().
+ * When manualTap=true, the wake-word gate is ALWAYS skipped regardless of wakeWordEnabled,
+ * while an optional leading wake phrase ("Friday <command>") is still stripped cleanly.
+ */
+export function resolveHeardCommand(input: {
+  raw: string;
+  wakeWordEnabled: boolean;
+  awake: boolean;
+  manualTap: boolean;
+}): HeardDecision {
+  const said = input.raw.trim();
+  if (!said) return { action: 'ignore', reason: 'empty' };
+
+  if (input.manualTap) {
+    const stripped = stripLeadingWakeWord(said);
+    if (stripped !== null) {
+      if (!stripped) return { action: 'wake_only', log: 'tap:manual gate:skipped' };
+      return { action: 'accept', command: stripped, log: 'tap:manual gate:skipped', stripped: true };
+    }
+    return { action: 'accept', command: said, log: 'tap:manual gate:skipped', stripped: false };
+  }
+
+  if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+)$/i.test(said)) {
+    return { action: 'ignore', reason: 'sounded like noise' };
+  }
+  if (input.wakeWordEnabled) {
+    const stripped = stripWakeWord(said);
+    if (!input.awake && stripped === null) {
+      return { action: 'ignore', reason: 'no wake word — turn it off in Settings to talk freely' };
+    }
+    if (stripped !== null) {
+      if (!stripped) return { action: 'wake_only' };
+      return { action: 'accept', command: stripped, stripped: true };
+    }
+  }
+  return { action: 'accept', command: said, stripped: false };
+}

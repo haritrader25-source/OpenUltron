@@ -9,7 +9,7 @@ import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
-import { stripWakeWord } from '../lib/wakeWord';
+import { resolveHeardCommand, stripWakeWord } from '../lib/wakeWord';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -558,10 +558,12 @@ export function UltronPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const phoneEarsRef = useRef(false); // Android: mic on (the phone's own recognizer)
   const wakeTurnRef = useRef(false); // Android: current command/reply started from WakeWordService
+  const manualTapRef = useRef(false); // True when the current utterance comes from an explicit mic tap
   const lastWakeSeqRef = useRef<number | null>(null);
   const [wakeStatus, setWakeStatus] = useState<WakeStatus | null>(null);
   const [wakeBridge, setWakeBridge] = useState<string>('');
   const [wakePollCount, setWakePollCount] = useState<number>(0);
+  const [tapDebug, setTapDebug] = useState<string>('');
   const [ignoringBatteryOpt, setIgnoringBatteryOpt] = useState<boolean>(true);
   const listenRetryTimerRef = useRef<number | null>(null);
   const emptyListenCountRef = useRef(0);
@@ -800,7 +802,7 @@ export function UltronPage() {
           ? isOwnerVoice(ring, from, ring.pos - ring.rate * (settingsRef.current.pauseMs / 1000 - 0.3))
           : checkNoAudio();
       void check.then((v) =>
-        v.owner ? heardRef.current(said) : setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]),
+        v.owner ? heardRef.current(said, manualTapRef.current) : setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]),
       );
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -905,7 +907,7 @@ export function UltronPage() {
           emptyListenCountRef.current = 0;
           // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
           void checkNoAudio().then((v) => {
-            if (v.owner) return heardRef.current(said, true);
+            if (v.owner) return heardRef.current(said, manualTapRef.current);
             setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]);
             resumeRef.current(listenLang);
           });
@@ -914,6 +916,7 @@ export function UltronPage() {
           emptyListenCountRef.current = 0;
           phoneEarsRef.current = false;
           wakeTurnRef.current = false;
+          manualTapRef.current = false;
           go('idle');
           if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
           console.warn('[ultron] listen error:', e);
@@ -1358,11 +1361,13 @@ export function UltronPage() {
     }
   }, []);
 
-  /** Shared by both ears: filter noise, apply the wake word (never for mic button), then answer. */
+  /** Shared by both ears: filter noise, apply the wake word (never for manual mic tap), then answer. */
   const handleHeard = useCallback(
-    async (raw: string, fromMic = false) => {
-      let said = raw.trim();
-      console.info('[ultron] heard:', JSON.stringify(said), { fromMic });
+    async (raw: string, manualTap = false) => {
+      const said = raw.trim();
+      const effectiveManualTap = manualTap || manualTapRef.current;
+      const awake = Date.now() < awakeRef.current;
+      console.info('[ultron] heard:', JSON.stringify(said), { manualTap: effectiveManualTap, awake, wakeWord: settingsRef.current.wakeWord });
       // Always listening: speaking over Ultron interrupts it (echo of its own
       // voice was already filtered out by the recognizer).
       if (phaseRef.current === 'thinking' || phaseRef.current === 'speaking') {
@@ -1373,50 +1378,51 @@ export function UltronPage() {
       }
       // "stop" / "wait" just silences Ultron (already done above); no reply.
       if (STOP_WORDS.test(said)) return resume();
-      if (fromMic) {
-        if (!said) return resume();
-        console.info('MIC direct:', said);
-        await respond(said, true);
+
+      const decision = resolveHeardCommand({
+        raw: said,
+        wakeWordEnabled: settingsRef.current.wakeWord,
+        awake,
+        manualTap: effectiveManualTap,
+      });
+      if (decision.log) {
+        console.info(decision.log, { raw: said, stripped: decision.action === 'accept' ? !!decision.stripped : undefined });
+        setTapDebug(decision.log);
+      }
+
+      if (decision.action === 'ignore') {
+        if (said && decision.reason !== 'empty') {
+          setLog((l) => [...l, { role: 'system', text: `Ignored “${said}” (${decision.reason}).` }]);
+        }
+        return resume();
+      }
+
+      if (decision.action === 'wake_only') {
+        manualTapRef.current = false;
+        awakeRef.current = Date.now() + FOLLOW_UP_MS;
+        setAwakeUntil(awakeRef.current);
+        emptyListenCountRef.current = 0;
+        orbBeat('wakeAt');
+        playWakeChime();
+        if (listenRetryTimerRef.current !== null) {
+          window.clearTimeout(listenRetryTimerRef.current);
+          listenRetryTimerRef.current = null;
+        }
+        if (onPhone()) {
+          listenRetryTimerRef.current = window.setTimeout(() => {
+            listenRetryTimerRef.current = null;
+            if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current('ml-IN');
+          }, 220);
+        } else {
+          resume();
+        }
         return;
       }
-      const ignore = (why: string) => {
-        if (said) setLog((l) => [...l, { role: 'system', text: `Ignored “${said}” (${why}).` }]);
-        resume();
-      };
-      // Whisper hallucinates short filler on near-silence; ignore it.
-      if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+)$/i.test(said)) return ignore('sounded like noise');
-      if (settingsRef.current.wakeWord) {
-        // Only the first question needs the wake word; follow-ups within
-        // FOLLOW_UP_MS of Ultron finishing a reply are heard directly.
-        const awake = Date.now() < awakeRef.current;
-        const stripped = stripWakeWord(said);
-        console.info('[ultron] wake check:', { raw: said, matched: stripped !== null, rest: stripped, awake });
-        if (!awake && stripped === null) return ignore('no “Ultron” wake word — turn it off in Settings to talk freely');
-        if (stripped !== null) {
-          if (!awake) orbBeat('wakeAt');
-          if (!stripped) {
-            awakeRef.current = Date.now() + FOLLOW_UP_MS;
-            setAwakeUntil(awakeRef.current);
-            emptyListenCountRef.current = 0;
-            playWakeChime();
-            if (listenRetryTimerRef.current !== null) {
-              window.clearTimeout(listenRetryTimerRef.current);
-              listenRetryTimerRef.current = null;
-            }
-            if (onPhone()) {
-              listenRetryTimerRef.current = window.setTimeout(() => {
-                listenRetryTimerRef.current = null;
-                if (phoneEarsRef.current && phaseRef.current === 'listening') resumeRef.current('ml-IN');
-              }, 220);
-            } else {
-              resume();
-            }
-            return;
-          }
-          said = stripped;
-        }
-      }
-      await respond(said, true);
+
+      manualTapRef.current = false;
+      if (decision.stripped && !awake) orbBeat('wakeAt');
+      if (effectiveManualTap) console.info('MIC direct:', decision.command);
+      await respond(decision.command, true);
     },
     [interrupt, orbBeat, playWakeChime, respond, resume],
   );
@@ -1439,7 +1445,7 @@ export function UltronPage() {
         say({ role: 'system', text: ignoredNote(said, owner) });
         return resume();
       }
-      await handleHeard(text || '');
+      await handleHeard(text || '', manualTapRef.current);
     } catch (e) {
       orbBeat('errorAt');
       say({ role: 'system', text: `Didn't catch that: ${(e as Error).message}` });
@@ -1515,18 +1521,32 @@ export function UltronPage() {
   const onCore = useCallback(() => {
     const p = phaseRef.current;
     if (p === 'thinking' || p === 'speaking') {
+      manualTapRef.current = true;
+      setTapDebug('tap:manual gate:skipped');
       interrupt();
       resume();
     } else if (onPhone()) {
-      phoneEarsRef.current = !phoneEarsRef.current;
+      const next = !phoneEarsRef.current;
+      phoneEarsRef.current = next;
       wakeTurnRef.current = false;
-      if (!phoneEarsRef.current) {
+      manualTapRef.current = next;
+      if (next) {
+        setTapDebug('tap:manual gate:skipped');
+        console.info('tap:manual gate:skipped (mic tap)');
+      } else {
         stopNative();
         if (settingsRef.current.wakeWord) void resumeWakeWord().catch((e) => { const msg = e instanceof Error ? e.message : String(e); console.error('[ultron] resumeWakeWord failed:', msg); setWakeBridge(`Bridge ERR: ${msg}`); });
       }
       resume();
-    } else if (streamRef.current) stopMic();
-    else void startMic();
+    } else if (streamRef.current) {
+      manualTapRef.current = false;
+      stopMic();
+    } else {
+      manualTapRef.current = true;
+      setTapDebug('tap:manual gate:skipped');
+      console.info('tap:manual gate:skipped (mic tap)');
+      void startMic();
+    }
   }, [interrupt, resume, startMic, stopMic]);
 
   const ask = (t: string) => {
@@ -2009,6 +2029,7 @@ export function UltronPage() {
           wakeStatus={wakeStatus}
           wakeBridge={wakeBridge}
           wakePollCount={wakePollCount}
+          tapDebug={tapDebug}
           onBatteryOpt={openBatteryOpt}
           callMe={settings.callMe}
           look={look}

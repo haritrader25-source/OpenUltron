@@ -837,9 +837,9 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 return@runOnUiThread
             }
 
-            val hadActiveWake = recognizerMode == RecognizerMode.WAKE || recognizer != null
-            // Mic button priority: cancel() + destroy() any wake/existing recognizer immediately,
-            // wait 300ms for Android's speech service to release it, then start the mic recognizer.
+            val hadActiveWake = recognizerMode == RecognizerMode.WAKE || recognizer != null || WakeWordService.running
+            // Mic button priority: pause Vosk (and destroy any legacy recognizer),
+            // wait 300ms for the microphone to release, then start the mic recognizer.
             pauseWakeInternal(destroyRecognizer = true)
             destroyRecognizerInternal(resolvePendingAsEmpty = true)
 
