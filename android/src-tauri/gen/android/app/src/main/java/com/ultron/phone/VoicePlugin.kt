@@ -362,6 +362,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         put("wakeCount", WakeWordService.wakeCount)
         put("aliasCount", WakeWordService.ALIASES.size)
         put("ourGroupLoaded", WakeWordService.hasOurGroupAlias())
+        put("grammarEnabled", WakeWordService.grammarEnabled)
+        put("aliasList", WakeWordService.ALIASES.joinToString(", "))
         put("ignoringBatteryOpt", WakeWordService.isIgnoringBatteryOptimizations(activity))
         put("permissionGranted", hasRecordAudioPermission())
         put("notificationPermissionGranted", hasNotificationsPermission())

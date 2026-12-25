@@ -93,13 +93,46 @@ class WakeWordService : Service() {
         private const val TTS_SAFETY_TIMEOUT_MS = 30_000L
 
         /**
-         * Phonetic variants of "Ultron" (UL-tron) commonly produced by Vosk small-en.
+         * Single editable list of whole-utterance wake words and Vosk phonetic aliases.
          * Matched as WHOLE UTTERANCES ONLY (never as substrings) after lowercasing and
-         * stripping punctuation. Never add single common words (on, gone, how, our, have, done).
+         * stripping punctuation/apostrophes. Never add single common words (on, gone, how, our, have, done).
          * Keep in sync with ALIASES in frontend/src/lib/wakeWord.ts.
          */
         val ALIASES: List<String> = listOf(
-            // Requested variants
+            // Primary wake words
+            "friday",
+            "hey friday",
+            "vision",
+            "hey vision",
+            // Jarvis + requested and predicted Vosk small-en variants
+            "jarvis",
+            "hey jarvis",
+            "jar vis",
+            "char vis",
+            "hey jar vis",
+            "hey char vis",
+            "jar viz",
+            "char viz",
+            "jar this",
+            "jar miss",
+            "jar bus",
+            "jar his",
+            "jar is",
+            "jar vish",
+            "char vish",
+            "jarv is",
+            "jarves",
+            "jervis",
+            "hey jervis",
+            "gervis",
+            "darvis",
+            "tarvis",
+            "jar vice",
+            "char vice",
+            "jar face",
+            "jar base",
+            "jar fish",
+            // Existing Ultron aliases (requested)
             "all gone",
             "are done",
             "our gun",
@@ -125,7 +158,7 @@ class WakeWordService : Service() {
             "how chrome",
             "our prone",
             "al prone",
-            // Additional plausible UL-tron variants for Vosk small-en-us-0.15
+            // Existing Ultron aliases (additional plausible UL-tron variants)
             "al drone",
             "al trunk",
             "al chrome",
@@ -158,6 +191,8 @@ class WakeWordService : Service() {
             "how gun",
             "how prone"
         )
+
+        val GRAMMAR_PHRASES: List<String> = ALIASES + listOf("[unk]")
 
         // Match Malayalam stems anywhere (handles attached suffixes) and primary Latin wake variants.
         private const val WAKE_STEM_PATTERN =
@@ -195,11 +230,12 @@ class WakeWordService : Service() {
         @Volatile var restartCount: Int = 0
         @Volatile var lastHeard: String = ""
         @Volatile var lastError: String = ""
-        @Volatile var langMode: String = "vosk (offline)"
+        @Volatile var langMode: String = "vosk (grammar:ON)"
         @Volatile var preferredLang: String = "ml-IN"
         @Volatile var screenAtWake: String = "n/a"
         @Volatile var lastWakeAlias: String = ""
         @Volatile var lastCompare: String = ""
+        @Volatile var grammarEnabled: Boolean = false
         @Volatile var wakeCount: Int = 0
         @Volatile var wakeSeq: Long = 0L
         @Volatile var wakeText: String = ""
@@ -459,7 +495,8 @@ class WakeWordService : Service() {
         instance = this
         voskDestroyed = false
         Log.i(TAG, "Runtime ALIASES (${ALIASES.size}): ${ALIASES.joinToString(", ")}")
-        Log.i(TAG, "Runtime ALIAS_MAP has 'our group': ${hasOurGroupAlias()}")
+        Log.i(TAG, "Runtime grammar:ON (${GRAMMAR_PHRASES.size} phrases): ${GRAMMAR_PHRASES.joinToString(", ")}")
+        Log.i(TAG, "Runtime ALIAS_MAP has 'friday': ${"friday" in ALIAS_MAP}, 'vision': ${"vision" in ALIAS_MAP}, 'jarvis': ${"jarvis" in ALIAS_MAP}, 'our group': ${hasOurGroupAlias()}")
         createNotificationChannel()
         initServiceTts()
     }
@@ -823,7 +860,18 @@ class WakeWordService : Service() {
         stopVoskListening()
         wakeTriggeredForSession = false
         try {
-            val recognizer = Recognizer(model, VOSK_SAMPLE_RATE)
+            val recognizer = try {
+                val grammarJson = JSONArray(GRAMMAR_PHRASES).toString()
+                Recognizer(model, VOSK_SAMPLE_RATE, grammarJson).also {
+                    grammarEnabled = true
+                    Log.i(TAG, "Vosk Recognizer initialized with grammar:ON (${GRAMMAR_PHRASES.size} phrases)")
+                }
+            } catch (e: Exception) {
+                grammarEnabled = false
+                Log.w(TAG, "Vosk grammar init failed; falling back to free-form (grammar:OFF)", e)
+                Recognizer(model, VOSK_SAMPLE_RATE)
+            }
+            val grammarTag = "grammar:${if (grammarEnabled) "ON" else "OFF"}"
             val svc = SpeechService(recognizer, VOSK_SAMPLE_RATE)
             voskService = svc
             startCalledCount += 1
@@ -832,11 +880,11 @@ class WakeWordService : Service() {
             speechFired = false
             blockedReason = ""
             status = "listening"
-            langMode = "vosk (offline)"
-            debugState = "Vosk listening"
+            langMode = "vosk ($grammarTag)"
+            debugState = "Vosk listening ($grammarTag)"
             lastError = ""
             updateNotification("Ultron listening")
-            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) aliases=${ALIASES.size} ourGroup=${hasOurGroupAlias()}")
+            Log.i(TAG, "Vosk SpeechService started (#$startCalledCount) $grammarTag aliases=${ALIASES.size} list=[${ALIASES.joinToString(", ")}]")
 
             fun evaluateVoskUtterance(source: String, rawText: String) {
                 val normalized = normalizeAliasKey(rawText)
@@ -853,7 +901,7 @@ class WakeWordService : Service() {
                 override fun onPartialResult(hypothesis: String?) {
                     if (wakeTriggeredForSession || paused || headlessActive) return
                     val text = extractVoskText(hypothesis, "partial")
-                    if (text.isEmpty()) return
+                    if (text.isEmpty() || text == "[unk]") return
                     speechFired = true
                     partialText = text
                     lastHeard = text
@@ -864,7 +912,7 @@ class WakeWordService : Service() {
                     if (wakeTriggeredForSession || paused || headlessActive) return
                     val text = extractVoskText(hypothesis, "text")
                     partialText = ""
-                    if (text.isEmpty()) return
+                    if (text.isEmpty() || text == "[unk]") return
                     speechFired = true
                     lastHeard = text
                     evaluateVoskUtterance("final", text)
@@ -1295,6 +1343,7 @@ class WakeWordService : Service() {
         partialText = ""
         lastWakeAlias = ""
         lastCompare = ""
+        grammarEnabled = false
         rmsDb = 0f
         rmsCount = 0
         readyFired = false

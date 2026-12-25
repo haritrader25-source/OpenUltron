@@ -1695,6 +1695,8 @@ export function UltronPage() {
       wakeCount: prev?.wakeCount ?? 0,
       aliasCount: prev?.aliasCount ?? 0,
       ourGroupLoaded: prev?.ourGroupLoaded ?? false,
+      grammarEnabled: prev?.grammarEnabled ?? false,
+      aliasList: prev?.aliasList ?? '',
       ignoringBatteryOpt: prev?.ignoringBatteryOpt ?? ignoringBatteryOpt,
       permissionGranted: prev?.permissionGranted ?? true,
       notificationPermissionGranted: prev?.notificationPermissionGranted ?? true,

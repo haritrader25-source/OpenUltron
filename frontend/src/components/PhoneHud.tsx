@@ -119,6 +119,8 @@ export function PhoneHud(p: {
   const wakeCount = wakeStatus?.wakeCount ?? 0;
   const aliasCount = wakeStatus?.aliasCount ?? 0;
   const ourGroupLoaded = wakeStatus?.ourGroupLoaded ?? false;
+  const grammarEnabled = wakeStatus?.grammarEnabled ?? false;
+  const aliasList = wakeStatus?.aliasList || '';
   const showBatteryBtn = p.wakeEnabled && wakeStatus != null && wakeStatus.ignoringBatteryOpt === false && !!p.onBatteryOpt;
   const wakeLabel =
     wakeState === 'off'
@@ -165,7 +167,7 @@ export function PhoneHud(p: {
         {p.wakeEnabled && (
           <>
             <p className="ph-wake-heard">
-              service:{serviceState} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · aliases:{aliasCount}(our group:{ourGroupLoaded ? 'YES' : 'NO'}) · {langMode}
+              service:{serviceState} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · {langMode}
             </p>
             <p className="ph-wake-heard">
               entry:#{entryCount} · start:#{startCalledCount}({onMainThread ? 'main' : 'bg!'}) · ready:{readyFired ? 'YES' : 'NO'} · speech:{speechFired ? 'YES' : 'NO'} · poll:#{pollCount} · #{restartCount}
@@ -175,6 +177,14 @@ export function PhoneHud(p: {
             </p>
             {lastCompare && <p className="ph-wake-heard">{lastCompare}</p>}
             <p className="ph-wake-heard">{bridgeLine}</p>
+            {aliasList && (
+              <details style={{ marginTop: 4, fontSize: 10, opacity: 0.85, pointerEvents: 'auto' }}>
+                <summary style={{ cursor: 'pointer' }}>
+                  aliases:{aliasCount} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · our group:{ourGroupLoaded ? 'YES' : 'NO'}
+                </summary>
+                <p className="ph-wake-heard" style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>{aliasList}</p>
+              </details>
+            )}
             {showBatteryBtn && (
               <button
                 type="button"

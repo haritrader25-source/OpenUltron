@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALIASES, matchWakeAlias, normalizeWakeText, stripWakeWord } from './wakeWord';
+import { ALIASES, GRAMMAR_PHRASES, matchWakeAlias, normalizeWakeText, stripWakeWord } from './wakeWord';
 
 describe('stripWakeWord', () => {
   it('matches standalone Malayalam wake word', () => {
@@ -33,11 +33,19 @@ describe('stripWakeWord', () => {
     expect(stripWakeWord('altronics hello')).toBe('hello');
   });
 
-  it('matches Vosk phonetic ALIASES as whole utterances only and reports alias name', () => {
+  it('matches primary friday, vision, jarvis and Vosk ALIASES as whole utterances only', () => {
     for (const alias of ALIASES) {
       expect(stripWakeWord(alias)).toBe('');
       expect(matchWakeAlias(alias)).toBe(alias);
     }
+    expect(matchWakeAlias('Friday')).toBe('friday');
+    expect(matchWakeAlias('Hey Friday!')).toBe('hey friday');
+    expect(matchWakeAlias('Vision.')).toBe('vision');
+    expect(matchWakeAlias('Hey Vision')).toBe('hey vision');
+    expect(matchWakeAlias('Jarvis')).toBe('jarvis');
+    expect(matchWakeAlias('Hey Jarvis')).toBe('hey jarvis');
+    expect(matchWakeAlias('jar vis')).toBe('jar vis');
+    expect(matchWakeAlias('char vis')).toBe('char vis');
     expect(ALIASES).toContain('our group');
     expect(matchWakeAlias('our group')).toBe('our group');
     expect(matchWakeAlias('Our Group!')).toBe('our group');
@@ -46,7 +54,24 @@ describe('stripWakeWord', () => {
     expect(matchWakeAlias('I\u2019ve done')).toBe("i've done");
     expect(matchWakeAlias('ive done')).toBe("i've done");
     expect(matchWakeAlias('Our Gun?')).toBe('our gun');
-    // Substring sentences containing an alias must NOT match.
+    // Grammar list ends with [unk] and starts with the primary wake words.
+    expect(GRAMMAR_PHRASES.slice(0, 6)).toEqual([
+      'friday',
+      'hey friday',
+      'vision',
+      'hey vision',
+      'jarvis',
+      'hey jarvis',
+    ]);
+    expect(GRAMMAR_PHRASES[GRAMMAR_PHRASES.length - 1]).toBe('[unk]');
+    // Longer sentences containing primary wake words or aliases must NOT match.
+    expect(stripWakeWord('let us meet on friday')).toBeNull();
+    expect(stripWakeWord('friday meeting at 5')).toBeNull();
+    expect(stripWakeWord('friday [unk]')).toBeNull();
+    expect(stripWakeWord('[unk] friday')).toBeNull();
+    expect(stripWakeWord('[unk]')).toBeNull();
+    expect(stripWakeWord('my vision is blurry')).toBeNull();
+    expect(stripWakeWord('call jarvis later')).toBeNull();
     expect(stripWakeWord('he said our group yesterday')).toBeNull();
     expect(stripWakeWord('he said all gone yesterday')).toBeNull();
     expect(stripWakeWord('i have done my homework')).toBeNull();

@@ -203,6 +203,8 @@ export type WakeStatus = {
   wakeCount: number;
   aliasCount: number;
   ourGroupLoaded: boolean;
+  grammarEnabled: boolean;
+  aliasList: string;
   ignoringBatteryOpt: boolean;
   permissionGranted: boolean;
   notificationPermissionGranted: boolean;

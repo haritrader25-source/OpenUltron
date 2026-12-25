@@ -6,13 +6,46 @@
  * or word-boundary matching misses valid triggers.
  */
 /**
- * Phonetic variants of "Ultron" (UL-tron) commonly produced by Vosk small-en.
+ * Single editable list of whole-utterance wake words and Vosk phonetic aliases.
  * Matched as WHOLE UTTERANCES ONLY (never as substrings) after lowercasing and
- * stripping punctuation. Never add single common words (on, gone, how, our, have, done).
+ * stripping punctuation/apostrophes. Never add single common words (on, gone, how, our, have, done).
  * Keep in sync with ALIASES in WakeWordService.kt.
  */
 export const ALIASES: readonly string[] = [
-  // Requested variants
+  // Primary wake words
+  'friday',
+  'hey friday',
+  'vision',
+  'hey vision',
+  // Jarvis + requested and predicted Vosk small-en variants
+  'jarvis',
+  'hey jarvis',
+  'jar vis',
+  'char vis',
+  'hey jar vis',
+  'hey char vis',
+  'jar viz',
+  'char viz',
+  'jar this',
+  'jar miss',
+  'jar bus',
+  'jar his',
+  'jar is',
+  'jar vish',
+  'char vish',
+  'jarv is',
+  'jarves',
+  'jervis',
+  'hey jervis',
+  'gervis',
+  'darvis',
+  'tarvis',
+  'jar vice',
+  'char vice',
+  'jar face',
+  'jar base',
+  'jar fish',
+  // Existing Ultron aliases (requested)
   'all gone',
   'are done',
   'our gun',
@@ -38,7 +71,7 @@ export const ALIASES: readonly string[] = [
   'how chrome',
   'our prone',
   'al prone',
-  // Additional plausible UL-tron variants for Vosk small-en-us-0.15
+  // Existing Ultron aliases (additional plausible UL-tron variants)
   'al drone',
   'al trunk',
   'al chrome',
@@ -71,6 +104,8 @@ export const ALIASES: readonly string[] = [
   'how gun',
   'how prone',
 ] as const;
+
+export const GRAMMAR_PHRASES: readonly string[] = [...ALIASES, '[unk]'] as const;
 
 /** Normalizes Unicode NFC and legacy ZWJ Malayalam chillu sequences while preserving Latin case. */
 export function normalizeWakeText(text: string): string {
