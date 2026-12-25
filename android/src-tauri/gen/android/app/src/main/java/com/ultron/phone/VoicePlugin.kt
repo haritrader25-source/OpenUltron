@@ -817,7 +817,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun routeLocal(invoke: Invoke) {
-        val args = invoke.parseArgs(RouteArgs::class.java)
+        val args = invoke.parseArgs(RouteLocalArgs::class.java)
         val result = LocalCommandRouter.route(activity, args.text, source = "foreground")
         val out = JSObject()
         if (result == null) {
