@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, clearConversationContext, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, listenOnceDetailed, loadLink, logTurn, onPhone, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, clearConversationContext, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, resumeWakeWord, routeLocalCommand, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -81,6 +81,7 @@ type Settings = {
   autoListen: boolean; // start listening automatically without pressing Space
   wakeWord: boolean;
   wakeSensitivity: WakeSensitivityLevel;
+  debugLogs: boolean;
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
   bargeIn: boolean; // talking while Ultron speaks interrupts it
@@ -96,12 +97,13 @@ const DEFAULTS: Settings = {
   kokoroVoice: 'bm_george',
   rate: 1.05,
   model: 'ultron-free',
-  replyStyle: 'detailed',
+  replyStyle: 'short',
   callMe: 'sir',
   creator: '',
   autoListen: false,
   wakeWord: false,
   wakeSensitivity: 'medium',
+  debugLogs: false,
   sensitivity: 3,
   pauseMs: 1600,
   bargeIn: true,
@@ -118,6 +120,10 @@ const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
 const FOLLOW_UP_RE =
   /^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\s,.!?-]*)*(?:kurach\w*\s*(?:kood\w*|kud\w*)?(?:\s*(?:para\w*|parayu\w*))?|kooduthal(?:\s*(?:para\w*|parayu\w*|vivar\w*))?|continue(?:\s+(?:please|pls|it|that|this|story))?|go\s+on|keep\s+going|tell\s+(?:me\s+)?more|more(?:\s+(?:details?|info|about\s+(?:it|that|this)))?|elaborate(?:\s+(?:more|on\s+(?:it|that)))?|explain\s+more|next|what\s+else|and\s+then|athu\s*entha\w*|athentha\w*|ath\s*entha\w*|athu\s*kurich\w*|pinne(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|ini(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|aduthath\w*|baaki(?:\s*(?:para\w*|parayu\w*))?|കുറച്ചു\s*കൂടെ(?:\s*പറ\S*)?|കുറച്ചുകൂടെ(?:\s*പറ\S*)?|കുറച്ച്\s*കൂടി(?:\s*പറ\S*)?|കൂടുതൽ\s*പറ\S*|തുടരൂ|തുടര്|പിന്നെ(?:\s*(?:പറ\S*|എന്താ\S*))?|അത്\s*എന്താ\S*|അതെന്താ\S*|ഇനി\s*പറ\S*|അടുത്തത്|ബാക്കി\s*പറ\S*|വിശദമായി\s*പറ\S*)[\s,.!?;:।]*$/i;
+const DETAILED_REQUEST_RE =
+  /\b(?:explain|kurach\w*\s*k(?:oo|u)d\w*|details?\s*(?:para\w*|parayu\w*|please|pls)?|in\s+detail|kooduthal\s*(?:para\w*|parayu\w*|vivar\w*)|visadh\w*|elaborate|continue|tell\s+(?:me\s+)?more|more\s+details?|go\s+on|pinne|baaki\s*para\w*)\b|കുറച്ചു\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ച്\s*കൂടി|വിശദമായി|കൂടുതൽ\s*പറ|തുടരൂ|ബാക്കി\s*പറ/i;
+const LATEST_QUERY_RE =
+  /\b(?:trailer|teaser|latest|puthiya|new\s+movie|new\s+film|upcoming|padathinte|release\s*date|release|news|vartha|currently|today'?s|who\s+won|live\s+score)\b|ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|റിലീസ്|ഏത്\s*പട|ഏതാ\s*പട/iu;
 const SHORT_COMMAND_RE =
   /\b(?:time|samayam|mani|alarm|reminder|ormippik\w*|call|dial|phone|battery|charge|date|theeyathi|volume|brightness|torch|flashlight)\b|സമയം|മണി|അലാം|റിമൈൻഡ|ഓർമ്മിപ്പ|ബാറ്ററി|തീയതി/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
@@ -128,6 +134,15 @@ const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 function isFollowUpText(text: string): boolean {
   return FOLLOW_UP_RE.test(text.trim());
+}
+
+function isDetailedRequestText(text: string): boolean {
+  const clean = text.trim();
+  return DETAILED_REQUEST_RE.test(clean) || isFollowUpText(clean);
+}
+
+function isLatestNewsOrTrailerText(text: string): boolean {
+  return LATEST_QUERY_RE.test(text.trim());
 }
 
 function isShortCommandText(text: string): boolean {
@@ -183,8 +198,6 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
-    // Upgrade default replyStyle from short -> detailed once for detailed 6-10 sentence answers.
-    if (saved.replyStyleDefault !== 2) Object.assign(saved, { replyStyleDefault: 2, replyStyle: 'detailed' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
@@ -194,15 +207,17 @@ function loadSettings(): Settings {
 }
 
 /** brief: for Gemma on the phone, which reads its rules slowly and has no PC setup to explain. */
-function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = false): string {
-  const length =
-    shortCmd
-      ? 'This is a quick command, so reply briefly in 1 to 2 short spoken sentences.'
-      : s.replyStyle === 'short'
-        ? 'Reply in one to three short spoken sentences.'
-        : 'Give a detailed, engaging spoken answer in 6 to 10 sentences explaining the story, key facts, background, and concrete examples. Only keep answers short for simple commands like time, alarm, reminder, call, battery, or date.';
+function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = false, wantsDetailed = false, isLatestQuery = false): string {
+  const length = shortCmd
+    ? 'This is a quick command, so reply briefly in 1 to 2 short spoken sentences.'
+    : wantsDetailed
+      ? 'The user explicitly asked for details/explanation, so give a detailed, engaging spoken answer in 6 to 10 sentences covering story, key facts, and examples.'
+      : 'Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics.';
+  const latestRule = isLatestQuery
+    ? ' For latest news/trailers/releases: answer ONLY from the web search results provided below with the exact movie/item name and date. If not found in those results, say it was not found; NEVER invent details or talk about old movies.'
+    : '';
   const styleRules =
-    'Do NOT end every answer with a question; finish cleanly with a solid fact or closing thought. ' +
+    'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ' +
     'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
@@ -211,7 +226,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
       '(keep short English nouns, movie titles, and tech terms natural when people use them). ' +
       'Always address the user casually like a friend using "നീ" (nee) — NEVER use formal "താങ്കൾ" (thangal) or "നിങ്ങൾ" (ningal). ' +
       'If the user speaks English, reply in natural conversational English. ' +
-      `${length} ${styleRules}` +
+      `${length} ${styleRules}${latestRule}` +
       (brief ? 'Keep the phrasing direct and easy to read aloud. ' : '') +
       topicNote +
       ` The current time is ${new Date().toLocaleString()}.`
@@ -229,7 +244,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
       'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} ${styleRules}` +
+      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} ${styleRules}${latestRule}` +
       topicNote +
       ` It is ${new Date().toLocaleString()}.`
     );
@@ -241,7 +256,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
     'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
-    `${language} ${length} ${styleRules}` +
+    `${language} ${length} ${styleRules}${latestRule}` +
     (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
     topicNote +
     ` The current time is ${new Date().toLocaleString()}.`
@@ -1198,6 +1213,27 @@ export function UltronPage() {
         }
         return finishTurn('tts_done');
       }
+      // YouTube / Spotify / YouTube Music playback commands (including pronouns like "athinte trailer play chey").
+      if (onPhone()) {
+        const media = await planMediaCommand(text);
+        if (runId !== runIdRef.current) return;
+        if (media?.handled && media.confirmText) {
+          if (media.log) {
+            console.info(media.log);
+            setTapDebug(media.log);
+          }
+          say({ role: 'ultron', text: media.confirmText });
+          recordConversationTurn(text, media.confirmText);
+          go('speaking');
+          await playBrowser(media.confirmText, runId);
+          if (runId !== runIdRef.current) return;
+          if (!media.notInstalled) {
+            void launchMedia(media);
+          }
+          abortRef.current = null;
+          return finishTurn('tts_done');
+        }
+      }
       const command = onPhone() ? parseCommand(text, isSynced()) : null;
       const did = (onPhone() && !isSynced() && memoryCommand(text)) || (command && (await runCommand(command)));
       if (runId !== runIdRef.current) return;
@@ -1247,6 +1283,8 @@ export function UltronPage() {
       }
       // Keep current_topic updated whenever the user switches to a new non-follow-up topic.
       const shortCmd = isShortCommandText(text);
+      const wantsDetailed = isDetailedRequestText(text);
+      const isLatestQuery = isLatestNewsOrTrailerText(text);
       if (!isFollowUpText(text) && !shortCmd) {
         const extracted = extractTopicText(text);
         if (extracted) {
@@ -1275,13 +1313,15 @@ export function UltronPage() {
       // Inject persistent long-term memory every turn on phone (both standalone and synced).
       const longTermMem = onPhone() ? await getLongTermMemoryPrompt() : null;
       if (runId !== runIdRef.current) return;
-      // Away from the PC the phone also looks up web facts itself; linked, the PC's brain does.
+      // Away from the PC the phone looks up web facts itself; for latest news/trailer queries on phone, always search web first.
+      const needWebFacts = onPhone() && (!isSynced() || isLatestQuery);
       const known =
         (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
-        (onPhone() && !isSynced() ? memoryNote() + (await facts(text, abort.signal)) : '');
+        (onPhone() && !isSynced() ? memoryNote() : '') +
+        (needWebFacts ? await facts(text, abort.signal) : '');
       if (runId !== runIdRef.current) return;
       const recentMessages = historyRef.current.slice(-HISTORY_LIMIT);
-      const messages = [{ role: 'system', content: systemPrompt(s, false, topicNote, shortCmd) + known }, ...persona, ...recentMessages];
+      const messages = [{ role: 'system', content: systemPrompt(s, false, topicNote, shortCmd, wantsDetailed, isLatestQuery) + known }, ...persona, ...recentMessages];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1314,7 +1354,7 @@ export function UltronPage() {
         if (runId !== runIdRef.current) return;
         image = visionFrame.grab();
       }
-      const body = { model: s.model, messages, temperature: 0.6, max_tokens: s.replyStyle === 'short' || shortCmd ? 300 : 1400 };
+      const body = { model: s.model, messages, temperature: 0.6, max_tokens: shortCmd ? 300 : wantsDetailed ? 1400 : 600 };
       const routes: Array<[string, object, HeadersInit]> = !isSynced()
         ? [] // the phone's own brains answer below
         : onPhone()
@@ -1425,7 +1465,7 @@ export function UltronPage() {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
-          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true, topicNote, shortCmd) + known }, ...recentMessages] : messages;
+          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true, topicNote, shortCmd, wantsDetailed, isLatestQuery) + known }, ...recentMessages] : messages;
           for await (const delta of answer(route, asked, image, abort.signal)) {
             if (runId !== runIdRef.current) return;
             feed(delta);
@@ -2324,6 +2364,7 @@ export function UltronPage() {
           heard={heardLive}
           wakeEnabled={settings.wakeWord}
           wakeStatus={wakeStatus}
+          debugLogs={!!settings.debugLogs}
           wakeBridge={wakeBridge}
           wakePollCount={wakePollCount}
           tapDebug={tapDebug}
@@ -2994,6 +3035,12 @@ export function UltronPage() {
               <button type="button" className="jv-reset" onClick={openBatteryOpt}>
                 Allow background wake (disable battery optimization)
               </button>
+            )}
+            {onPhone() && (
+              <label className="jv-check">
+                <input type="checkbox" checked={!!settings.debugLogs} onChange={(e) => update({ debugLogs: e.target.checked })} />
+                Debug (show service, RMS, poll &amp; wake logs)
+              </label>
             )}
 
             {!onPhone() && (<>

@@ -101,6 +101,19 @@ class ConvTurnArgs {
     var assistant: String = ""
 }
 
+@InvokeArg
+class MediaTextArgs {
+    var text: String = ""
+}
+
+@InvokeArg
+class LaunchMediaArgs {
+    var app: String = "youtube"
+    var query: String = ""
+    var videoId: String = ""
+    var url: String = ""
+}
+
 /**
  * The phone's own ears and voice for the Ultron HUD (Android's WebView has no
  * Web Speech API). listen: one sentence via SpeechRecognizer. speak: Android
@@ -1108,6 +1121,53 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     fun convClear(invoke: Invoke) {
         ConversationContext.clear(activity)
         invoke.resolve()
+    }
+
+    @Command
+    fun planMedia(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(MediaTextArgs::class.java)
+        } catch (_: Exception) {
+            MediaTextArgs()
+        }
+        val text = args.text
+        Thread {
+            val plan = try {
+                MediaPlayerHelper.planMedia(activity, text)
+            } catch (e: Exception) {
+                Log.w(TAG, "planMedia failed: ${e.message}")
+                null
+            }
+            val out = JSObject()
+            if (plan == null) {
+                out.put("handled", false)
+            } else {
+                out.put("handled", true)
+                out.put("app", plan.app)
+                out.put("query", plan.query)
+                out.put("display", plan.display)
+                out.put("confirmText", plan.confirmText)
+                out.put("videoId", plan.videoId)
+                out.put("url", plan.url)
+                out.put("notInstalled", plan.notInstalled)
+                out.put("offerYoutube", plan.offerYoutube)
+                out.put("log", plan.log)
+            }
+            invoke.resolve(out)
+        }.start()
+    }
+
+    @Command
+    fun launchMedia(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(LaunchMediaArgs::class.java)
+        } catch (_: Exception) {
+            LaunchMediaArgs()
+        }
+        val launched = MediaPlayerHelper.launch(activity, args.app, args.query, args.videoId, args.url)
+        val out = JSObject()
+        out.put("launched", launched)
+        invoke.resolve(out)
     }
 
     @Command

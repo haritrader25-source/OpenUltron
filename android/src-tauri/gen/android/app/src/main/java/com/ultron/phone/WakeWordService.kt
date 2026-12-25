@@ -2086,6 +2086,27 @@ class WakeWordService : Service() {
         debugState = "Thinking..."
         updateNotification("Thinking...")
         worker.execute {
+            // 1b. Media playback commands ("YouTubil trailer play chey", "Spotifyil X song play chey", "athinte trailer play chey").
+            val mediaPlan = MediaPlayerHelper.planMedia(this, commandText)
+            if (mediaPlan != null) {
+                Log.i(TAG, mediaPlan.log)
+                ConversationContext.recordTurn(this, commandText, mediaPlan.confirmText)
+                recordHeadlessTurn(commandText, mediaPlan.confirmText)
+                speakHeadlessly(mediaPlan.confirmText)
+                if (!mediaPlan.notInstalled) {
+                    mainHandler.postDelayed({
+                        MediaPlayerHelper.launch(
+                            this,
+                            mediaPlan.app,
+                            mediaPlan.query,
+                            mediaPlan.videoId,
+                            mediaPlan.url
+                        )
+                    }, 1_400L)
+                }
+                return@execute
+            }
+
             val routes = pickHeadlessRoute(readVaultJson())
             if (routes.isEmpty()) {
                 val msg = "Please add a Gemini API key in the app first."
@@ -2097,7 +2118,20 @@ class WakeWordService : Service() {
             val topic = ConversationContext.updateTopicForUserText(this, commandText)
             val topicNote = ConversationContext.buildTopicPromptNote(topic, commandText)
             val shortCmd = ConversationContext.isShortCommand(commandText)
-            val sysPrompt = ConversationContext.buildSystemPrompt(memoryBlock, topicNote, shortCmd)
+            val wantsDetailed = ConversationContext.isDetailedRequest(commandText)
+            val isLatestQuery = ConversationContext.isLatestNewsOrTrailerQuery(commandText)
+            val webContext = if (isLatestQuery) {
+                " " + MediaPlayerHelper.fetchLatestWebContext(commandText)
+            } else {
+                ""
+            }
+            val sysPrompt = ConversationContext.buildSystemPrompt(
+                memoryBlock = memoryBlock,
+                topicNote = topicNote,
+                shortCmd = shortCmd,
+                wantsDetailed = wantsDetailed,
+                isLatestQuery = isLatestQuery,
+            ) + webContext
             val prior = ConversationContext.readHistory(this)
             val messages = JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sysPrompt))
@@ -2108,7 +2142,7 @@ class WakeWordService : Service() {
                 }
                 put(JSONObject().put("role", "user").put("content", commandText))
             }
-            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" followUp=${ConversationContext.isFollowUp(commandText)} short=$shortCmd")
+            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" detailed=$wantsDetailed latest=$isLatestQuery short=$shortCmd")
             for (route in routes) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -2117,10 +2151,10 @@ class WakeWordService : Service() {
                         put("messages", messages)
                         if (route.provider == "google") {
                             put("reasoning_effort", "low")
-                            put("max_tokens", if (shortCmd) 400 else 1400)
+                            put("max_tokens", if (shortCmd) 300 else if (wantsDetailed) 1400 else 600)
                         } else {
                             put("reasoning_effort", "none")
-                            put("max_tokens", if (shortCmd) 300 else 900)
+                            put("max_tokens", if (shortCmd) 300 else if (wantsDetailed) 900 else 450)
                         }
                     }
                     conn = (URL(route.url).openConnection() as HttpURLConnection).apply {

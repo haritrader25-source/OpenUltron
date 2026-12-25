@@ -359,6 +359,43 @@ export function clearConversationContext(): void {
   void invoke('plugin:ultronvoice|conv_clear').catch(() => undefined);
 }
 
+export type MediaPlan = {
+  handled: boolean;
+  app?: 'youtube' | 'spotify' | 'youtube_music';
+  query?: string;
+  display?: string;
+  confirmText?: string;
+  videoId?: string;
+  url?: string;
+  notInstalled?: boolean;
+  offerYoutube?: boolean;
+  log?: string;
+};
+
+/** Resolve YouTube / Spotify / YouTube Music playback commands (including pronouns like "athinte trailer play chey"). */
+export async function planMediaCommand(text: string): Promise<MediaPlan> {
+  try {
+    return await invoke<MediaPlan>('plugin:ultronvoice|plan_media', { text });
+  } catch {
+    return { handled: false };
+  }
+}
+
+/** Launch the resolved media intent (called right after speaking the short confirmation). */
+export async function launchMedia(plan: Pick<MediaPlan, 'app' | 'query' | 'videoId' | 'url'>): Promise<boolean> {
+  try {
+    const r = await invoke<{ launched?: boolean }>('plugin:ultronvoice|launch_media', {
+      app: plan.app ?? 'youtube',
+      query: plan.query ?? '',
+      videoId: plan.videoId ?? '',
+      url: plan.url ?? '',
+    });
+    return !!r?.launched;
+  } catch {
+    return false;
+  }
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);

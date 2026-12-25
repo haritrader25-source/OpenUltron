@@ -41,6 +41,7 @@ export function PhoneHud(p: {
   heard: string;
   wakeEnabled: boolean;
   wakeStatus: WakeStatus | null;
+  debugLogs?: boolean;
   wakeBridge?: string;
   wakePollCount?: number;
   tapDebug?: string;
@@ -68,6 +69,7 @@ export function PhoneHud(p: {
   onAsk: (s: string) => void;
 }) {
   const { phase, log, wakeStatus } = p;
+  const showDebug = !!p.debugLogs;
   const chatRef = useRef<HTMLDivElement>(null);
   const [talked, setTalked] = useState(false); // since opening: old history isn't a headline
   useEffect(() => {
@@ -138,8 +140,25 @@ export function PhoneHud(p: {
   const exactAlarmGranted = wakeStatus?.exactAlarmGranted;
   const showExactAlarmBtn = wakeStatus != null && exactAlarmGranted === false && !!p.onExactAlarm;
   const reminderLog = wakeStatus?.reminderLog || '';
-  const wakeLabel =
-    wakeState === 'off'
+  const cleanStatusLabel =
+    phase === 'speaking' || wakeState === 'speaking'
+      ? 'Speaking'
+      : phase === 'thinking'
+        ? 'Thinking'
+        : phase === 'listening' || wakeState === 'command' || wakeState === 'listening'
+          ? 'Listening'
+          : wakeState === 'off'
+            ? 'Off'
+            : wakeState === 'no_permission'
+              ? 'No mic permission'
+              : wakeState === 'paused'
+                ? 'Paused'
+                : wakeState === 'restarting'
+                  ? 'Listening'
+                  : 'Starting...';
+  const wakeLabel = !showDebug
+    ? cleanStatusLabel
+    : wakeState === 'off'
       ? 'Wake word off'
       : debugText ||
         (wakeState === 'speaking'
@@ -191,7 +210,7 @@ export function PhoneHud(p: {
           <span className={`ph-wake-dot ph-dot-${wakeState}`} aria-hidden />
           <span className="ph-wake-text">{wakeLabel}</span>
         </div>
-        {p.wakeEnabled && (
+        {showDebug && p.wakeEnabled && (
           <>
             <p className="ph-wake-heard">
               service:{serviceState} · sens:{wakeSensitivity}{thrBadge} · grammar:{grammarEnabled ? 'ON' : 'OFF'} · screen:{screenAtWake} · wake:#{wakeCount}{wakeAlias ? `(${wakeAlias})` : ''} · {langMode}
@@ -217,7 +236,7 @@ export function PhoneHud(p: {
             )}
           </>
         )}
-        {wakeStatus != null && (
+        {showDebug && wakeStatus != null && (
           <p className="ph-wake-heard">
             exactAlarm:{exactAlarmGranted ? 'YES' : 'NO'} · batteryOpt:{wakeStatus.ignoringBatteryOpt ? 'IGNORED' : 'ACTIVE'}
           </p>
@@ -262,7 +281,7 @@ export function PhoneHud(p: {
             )}
           </div>
         )}
-        {reminderLog && (
+        {showDebug && reminderLog && (
           <pre
             style={{
               margin: '6px 0 0',
@@ -283,10 +302,10 @@ export function PhoneHud(p: {
             {reminderLog}
           </pre>
         )}
-        {p.tapDebug && <p className="ph-wake-heard">{p.tapDebug}</p>}
-        {livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}
-        {lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
-        {lastErrorText && <p className="ph-wake-heard">Err: {lastErrorText}</p>}
+        {showDebug && p.tapDebug && <p className="ph-wake-heard">{p.tapDebug}</p>}
+        {showDebug && livePartial && <p className="ph-wake-heard">Partial: “{livePartial}”</p>}
+        {showDebug && lastHeardText && <p className="ph-wake-heard">Heard: “{lastHeardText}”</p>}
+        {showDebug && lastErrorText && <p className="ph-wake-heard">Err: {lastErrorText}</p>}
       </div>
 
       <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? 'Start talking' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
