@@ -126,7 +126,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
             type="button"
             className="jv-reset"
             onClick={() => {
-              void requestOverlayPermission().then((r) => setOverlayGranted(!!r.granted));
+              void requestOverlayPermission().then((granted) => setOverlayGranted(granted));
             }}
           >
             Allow overlay launch
