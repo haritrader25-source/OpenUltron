@@ -96,7 +96,20 @@ object LocalCommandRouter {
         val intent: String, // tool_time | tool_date | tool_battery | tool_reminder | tool_wakeup_alarm | tool_alarm_past | tool_alarm_failed
         val reply: String,
         val log: String,
+        val speechReply: String = "",
     )
+
+    private fun dualResult(intent: String, text: String, log: String, isMl: Boolean): RouteResult {
+        if (!isMl || text.isBlank()) {
+            return RouteResult(intent, text, log, text)
+        }
+        return RouteResult(
+            intent = intent,
+            reply = ManglishDisplay.toDisplayManglish(text),
+            log = log,
+            speechReply = ManglishDisplay.toSpeechMalayalam(text),
+        )
+    }
 
     data class ParsedReminder(
         val triggerAtMs: Long,
@@ -327,7 +340,7 @@ object LocalCommandRouter {
             val log = "route:tool_expense_summary source=$source"
             Log.i(TAG, log)
             LocalActivityLog.append(context, "expense_query", log)
-            return RouteResult("tool_expense_summary", reply, log)
+            return dualResult("tool_expense_summary", reply, log, useMl)
         }
 
         // 0e. EXPENSE SAVE ("Petrolinu 300 poyi", "Chaya 20").
@@ -341,7 +354,7 @@ object LocalCommandRouter {
                 "Saved expense: ${saved.note} ₹$amtStr (${saved.category})."
             }
             val log = "expense:saved amount=$amtStr cat=${saved.category} date=${saved.date} note=\"${saved.note}\""
-            return RouteResult("tool_expense_add", reply, log)
+            return dualResult("tool_expense_add", reply, log, useMl)
         }
 
         // 0f. If Ultron just asked "നാളെ set ചെയ്യട്ടെ?" after a past-time input, accept "yes"/"athe"/"naale".
@@ -371,7 +384,7 @@ object LocalCommandRouter {
                     savePendingClarify(context, outcome)
                     ReminderDebugLog.append(context, outcome.log)
                     Log.i(TAG, "route:tool_alarm_past source=$source ${outcome.log}")
-                    RouteResult("tool_alarm_past", outcome.reply, outcome.log)
+                    dualResult("tool_alarm_past", outcome.reply, outcome.log, outcome.useMl)
                 }
                 is AlarmParseOutcome.Scheduled -> {
                     clearPendingClarify(context)
@@ -388,7 +401,7 @@ object LocalCommandRouter {
             } else {
                 "I didn't catch the alarm/reminder time. Try saying, wake me at 7 AM, or remind me in 2 minutes to drink tea."
             }
-            return RouteResult("tool_reminder_clarify", ask, log)
+            return dualResult("tool_reminder_clarify", ask, log, useMl)
         }
 
         // 4. Time tool.
@@ -396,7 +409,7 @@ object LocalCommandRouter {
             val reply = formatCurrentTime(System.currentTimeMillis(), useMl)
             val log = "route:tool_time source=$source"
             Log.i(TAG, "$log reply=\"$reply\"")
-            return RouteResult("tool_time", reply, log)
+            return dualResult("tool_time", reply, log, useMl)
         }
 
         // 5. Date / day tool.
@@ -405,7 +418,7 @@ object LocalCommandRouter {
             val reply = formatDate(System.currentTimeMillis(), useMl, tomorrow)
             val log = "route:tool_date source=$source"
             Log.i(TAG, "$log reply=\"$reply\"")
-            return RouteResult("tool_date", reply, log)
+            return dualResult("tool_date", reply, log, useMl)
         }
 
         // 6. Battery tool.
@@ -413,7 +426,7 @@ object LocalCommandRouter {
             val reply = formatBattery(context, useMl)
             val log = "route:tool_battery source=$source"
             Log.i(TAG, "$log reply=\"$reply\"")
-            return RouteResult("tool_battery", reply, log)
+            return dualResult("tool_battery", reply, log, useMl)
         }
 
         // 7. MEMORY AUTO-SAVE for clear personal facts (never questions, never commands/secrets).
@@ -944,13 +957,13 @@ object LocalCommandRouter {
                 if (useMl) "അലാം set ചെയ്യാൻ കഴിഞ്ഞില്ല ($errorReason)."
                 else "Failed to schedule alarm ($errorReason)."
             }
-            return RouteResult(if (isPerm) "tool_reminder_permission" else "tool_alarm_failed", reply, log)
+            return dualResult(if (isPerm) "tool_reminder_permission" else "tool_alarm_failed", reply, log, useMl)
         }
         val intentName = if (reminder.mode == MODE_WAKEUP) "tool_wakeup_alarm" else "tool_reminder"
         val log = "alarm:scheduled mode=${reminder.mode} triggerAt=$triggerClock exact=true id=$id"
         Log.i(TAG, "route:$intentName source=$source $log task=\"${reminder.task}\"")
         LocalActivityLog.append(context, if (reminder.mode == MODE_WAKEUP) "wakeup_scheduled" else "reminder_scheduled", "$log task=\"${reminder.task}\"")
-        return RouteResult(intentName, reminder.confirmReply, log)
+        return dualResult(intentName, reminder.confirmReply, log, ManglishDisplay.isMalayalamOrManglish(reminder.confirmReply))
     }
 
     private data class CancelMatch(val query: String, val cancelAll: Boolean)
@@ -1024,7 +1037,7 @@ object LocalCommandRouter {
         Log.i(TAG, "route:tool_reminder_list source=$source $log")
         if (pending.isEmpty()) {
             val reply = if (useMl) "ഇപ്പോൾ അലാമുകളും റിമൈൻഡറുകളും ഒന്നുമില്ല." else "You have no pending alarms or reminders."
-            return RouteResult("tool_reminder_list", reply, log)
+            return dualResult("tool_reminder_list", reply, log, useMl)
         }
         val nowMs = System.currentTimeMillis()
         val parts = pending.map { obj ->
@@ -1041,7 +1054,7 @@ object LocalCommandRouter {
             if (pending.size == 1) "You have 1 alarm/reminder: ${parts[0]}."
             else "You have ${pending.size} alarms/reminders: ${parts.joinToString("; ")}."
         }
-        return RouteResult("tool_reminder_list", reply, log)
+        return dualResult("tool_reminder_list", reply, log, useMl)
     }
 
     private fun cancelReminder(context: Context, query: String, cancelAll: Boolean, useMl: Boolean, source: String): RouteResult {
@@ -1050,7 +1063,7 @@ object LocalCommandRouter {
             val log = "reminder:cancelled count=0 reason=none_pending"
             ReminderDebugLog.append(context, log)
             val reply = if (useMl) "ക്യാൻസൽ ചെയ്യാൻ റിമൈൻഡറുകൾ ഒന്നുമില്ല." else "There are no pending reminders to cancel."
-            return RouteResult("tool_reminder_cancel", reply, log)
+            return dualResult("tool_reminder_cancel", reply, log, useMl)
         }
         if (cancelAll) {
             for (obj in pending) cancelAlarmIntent(context, obj.optInt("id", -1))
@@ -1060,7 +1073,7 @@ object LocalCommandRouter {
             ReminderDebugLog.append(context, log)
             Log.i(TAG, "route:tool_reminder_cancel source=$source $log")
             val reply = if (useMl) "എല്ലാ $count റിമൈൻഡറുകളും ക്യാൻസൽ ചെയ്തു." else "Cancelled all $count reminders."
-            return RouteResult("tool_reminder_cancel", reply, log)
+            return dualResult("tool_reminder_cancel", reply, log, useMl)
         }
         val target = if (query.isBlank()) {
             pending.last()
@@ -1076,7 +1089,7 @@ object LocalCommandRouter {
             val log = "reminder:cancelled count=0 query=\"$query\""
             ReminderDebugLog.append(context, log)
             val reply = if (useMl) "$query എന്ന് ഒരു റിമൈൻഡർ കണ്ടെത്തിയില്ല." else "I couldn't find a reminder matching $query."
-            return RouteResult("tool_reminder_cancel", reply, log)
+            return dualResult("tool_reminder_cancel", reply, log, useMl)
         }
         val targetId = target.optInt("id", -1)
         val targetTask = target.optString("task", "reminder")
@@ -1092,7 +1105,7 @@ object LocalCommandRouter {
         } else {
             "Cancelled your $targetTime reminder for $targetTask."
         }
-        return RouteResult("tool_reminder_cancel", reply, log)
+        return dualResult("tool_reminder_cancel", reply, log, useMl)
     }
 
     private fun cancelAlarmIntent(context: Context, id: Int) {
@@ -1629,7 +1642,7 @@ object LocalCommandRouter {
             } else {
                 "Tell me what to remember. For example, ormichu vekku: favourite colour karuppu."
             }
-            return RouteResult("tool_memory_save", ask, log)
+            return dualResult("tool_memory_save", ask, log, useMl)
         }
         val res = LongTermMemory.saveStructured(
             context = context,
@@ -1645,7 +1658,7 @@ object LocalCommandRouter {
             } else {
                 "I don't save passwords, PINs, OTPs, or card numbers."
             }
-            return RouteResult("tool_memory_save", msg, res.log)
+            return dualResult("tool_memory_save", msg, res.log, useMl)
         }
         val entry = res.entry
         val reply = if (entry != null) {
@@ -1657,7 +1670,7 @@ object LocalCommandRouter {
         } else {
             if (useMl) "ഓർമ്മിച്ചു വെക്കാൻ കഴിഞ്ഞില്ല." else "Couldn't save that fact."
         }
-        return RouteResult("tool_memory_save", reply, res.log)
+        return dualResult("tool_memory_save", reply, res.log, useMl)
     }
 
     private fun handleMemoryList(context: Context, useMl: Boolean, source: String): RouteResult {
@@ -1679,7 +1692,7 @@ object LocalCommandRouter {
                 "Saved facts: $joined."
             }
         }
-        return RouteResult("tool_memory_list", reply, log)
+        return dualResult("tool_memory_list", reply, log, useMl)
     }
 
     private fun handleMemoryDelete(
@@ -1698,7 +1711,7 @@ object LocalCommandRouter {
             } else {
                 "Forgot all saved facts."
             }
-            return RouteResult("tool_memory_delete", reply, log)
+            return dualResult("tool_memory_delete", reply, log, useMl)
         }
         val res = LongTermMemory.deleteFact(context, query)
         Log.i(TAG, "route:tool_memory_delete source=$source ${res.log}")
@@ -1727,6 +1740,6 @@ object LocalCommandRouter {
                 }
             }
         }
-        return RouteResult("tool_memory_delete", reply, res.log)
+        return dualResult("tool_memory_delete", reply, res.log, useMl)
     }
 }

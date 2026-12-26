@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefing, getExpenseSpokenSummary, getLocalActivityLog, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefingDual, getExpenseSpokenSummaryDual, getLocalActivityLog, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -26,7 +26,7 @@ import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { fly, pilotState } from '../lib/pilot';
 import { fetchFactsResult, getLastLookup, memoryCommand, memoryNote, wants } from '../lib/skills';
-import { hasMalayalamScript, toDisplayManglish } from '../lib/manglish';
+import { extractPartialDisplay, hasMalayalamScript, isMalayalamOrManglish, parseDualReply, toDisplayManglish, toSpeechMalayalam } from '../lib/manglish';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -242,13 +242,13 @@ function systemPrompt(
         ? 'The user explicitly asked for details/explanation, so give a detailed, engaging spoken answer in 6 to 10 sentences covering story, key facts, and examples.'
         : 'Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics.';
   const newsRule = isNewsQuery
-    ? ' NEWS FORMAT: Summarize ONLY the fetched headlines below in short, clear Manglish using ONLY Latin letters (A-Z, a-z, 0-9 — ZERO Malayalam Unicode script!). Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. NEVER end with "kooduthal veno?".'
+    ? ' NEWS FORMAT: Summarize ONLY the fetched headlines below as raw JSON {"display":"<short Latin Manglish ONLY, zero Malayalam Unicode script>","speech":"<exact same summary in proper Malayalam script with numbers/dates as Malayalam words>"}. Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. NEVER end with "kooduthal veno?".'
     : '';
   const weatherRule = isWeatherQuery
-    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply in Latin Manglish (ZERO Malayalam script). NEVER ask "humidity venamo?".'
+    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply inside raw JSON {"display":"<Latin Manglish ONLY>","speech":"<proper Malayalam script with numbers as Malayalam words>"}. NEVER ask "humidity venamo?".'
     : '';
   const latestRule = isLatestQuery && !isNewsQuery
-    ? ' For latest news/trailers/releases/current questions: answer ONLY from the web search results provided below in Latin letters with exact name and date. NEVER tell the user to check Manorama, Indian Express, or any website. If not found in those results, say "News kittiyilla, veendum nokkatte?".'
+    ? ' For latest news/trailers/releases/current questions: answer ONLY from the web search results provided below as raw JSON {"display":"<Latin letters ONLY>","speech":"<proper Malayalam script with numbers/dates as Malayalam words if Malayalam, else English>"} with exact name and date. NEVER tell the user to check Manorama, Indian Express, or any website. If not found, return {"display":"News kittiyilla, veendum nokkatte?","speech":"ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"}.'
     : '';
   const styleRules =
     (isLongUpdate || isNewsQuery || isWeatherQuery
@@ -257,14 +257,16 @@ function systemPrompt(
     'NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, Google, or any website for updates — answer strictly from the fetched data provided. ' +
     'Never claim to set or confirm an alarm, wake-up call, reminder, or timer (NEVER say "alarm set cheythu", "vilikkaam", "ormippikkaam", or "set aayi") — only the native AlarmManager scheduler does that after scheduling succeeds. ' +
     'Never say "nokkam" or "pattum" or claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher executes and verifies apps. ' +
-    'Never use markdown, lists, code blocks, JSON or emoji. ';
+    'Never use markdown, lists, code blocks, or emoji inside either field. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
       'You are Ultron, a friendly, sharp personal AI assistant speaking out loud. ' +
-      'STRICT SCRIPT RULE: ALWAYS write replies in Manglish using ONLY Latin letters (A-Z, a-z, 0-9, basic punctuation). NEVER output a single Malayalam Unicode character (U+0D00-U+0D7F). Screen text must ALWAYS be Latin Manglish (example: "Innathe Kochi news ithaanu..."). ' +
-      'If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Manglish written in Latin letters (NOT formal bookish Malayalam). Keep simple English nouns, movie titles, and tech terms natural. ' +
+      'STRICT DUAL OUTPUT JSON RULE: ALWAYS reply with a single raw JSON object and NO markdown fences, NO extra text outside the braces: ' +
+      '{"display":"<screen text>","speech":"<TTS text>"}. ' +
+      '1) "display" (shown on screen ONLY): For Malayalam/Manglish replies, write natural, casual spoken Manglish using ONLY Latin letters (A-Z, a-z, 0-9, basic punctuation) — ZERO Malayalam Unicode characters (U+0D00-U+0D7F). ' +
+      '2) "speech" (sent to TTS ONLY, never shown): For Malayalam/Manglish replies, write the EXACT same reply in proper Malayalam script (ml-IN, e.g. "ഇന്നത്തെ കൊച്ചി വാർത്തകൾ ഇതാണ്...") with ALL numbers, times, dates, temperatures, percentages, and prices written as Malayalam words for accurate pronunciation. ' +
+      'If the user speaks English, put natural conversational English in both "display" and "speech". ' +
       'Always address the user casually like a friend using "nee" — NEVER use formal "thangal" or "ningal". ' +
-      'If the user speaks English, reply in natural conversational English. ' +
       `${length} ${styleRules}${newsRule}${weatherRule}${latestRule}` +
       (brief ? 'Keep the phrasing direct and easy to read aloud. ' : '') +
       topicNote +
@@ -1136,19 +1138,20 @@ export function UltronPage() {
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = /[\u0900-\u097f]/.test(text);
-        const malayalam = isMalayalamReply(text);
+        const malayalam = isMalayalamReply(text) || isMalayalamOrManglish(text);
+        const ttsText = malayalam ? toSpeechMalayalam(text) : text;
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) {
           const lang = malayalam ? 'ml-IN' : hindi ? 'hi-IN' : s.lang;
-          console.info('[ultron] speakNative', { lang, malayalam, len: text.length });
-          return void speakNative(text, lang)
+          console.info('[ultron] speakNative', { lang, malayalam, len: ttsText.length, mlScript: hasMalayalamScript(ttsText) });
+          return void speakNative(ttsText, lang)
             .catch((e) => {
               console.warn('[ultron] speakNative failed:', e);
               setLog((l) => [...l, { role: 'system', text: `Voice error: ${(e as Error)?.message ?? e}` }]);
             })
             .then(resolve);
         }
-        const u = new SpeechSynthesisUtterance(text);
+        const u = new SpeechSynthesisUtterance(ttsText);
         const v = malayalam
           ? speechSynthesis.getVoices().find((x) => /^ml/i.test(x.lang))
           : hindi
@@ -1239,12 +1242,12 @@ export function UltronPage() {
       const local = onPhone() ? await routeLocalCommand(text, prevUserText) : null;
       if (runId !== runIdRef.current) return;
       if (local?.handled && local.intent === 'tool_briefing') {
-        const briefing = await getDailyBriefing();
+        const briefing = await getDailyBriefingDual();
         if (runId !== runIdRef.current) return;
-        say({ role: 'ultron', text: briefing });
+        say({ role: 'ultron', text: toDisplayManglish(briefing.text) });
         void getLocalActivityLog().then(setLocalActivity);
         go('speaking');
-        await playBrowser(briefing, runId);
+        await playBrowser(briefing.speech || briefing.text, runId);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
         return finishTurn('tts_done');
@@ -1265,9 +1268,9 @@ export function UltronPage() {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
         }
-        say({ role: 'ultron', text: local.reply });
+        say({ role: 'ultron', text: toDisplayManglish(local.reply) });
         go('speaking');
-        await playBrowser(local.reply, runId);
+        await playBrowser(local.speechReply || local.reply, runId);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
         if (local.intent === 'tool_reminder_permission') {
@@ -1430,19 +1433,20 @@ export function UltronPage() {
       const fetchedWeb = needWebFacts && !isFollowUp ? await fetchFactsResult(text, abort.signal) : null;
       if (runId !== runIdRef.current) return;
       if (fetchedWeb && fetchedWeb.matched && !fetchedWeb.ok && (fetchedWeb.kind === 'news' || isNewsQuery)) {
-        const failMsg = 'News kittiyilla, veendum nokkatte?';
-        say({ role: 'ultron', text: failMsg });
-        historyRef.current.push({ role: 'assistant', content: failMsg });
-        if (onPhone()) recordConversationTurn(text, failMsg);
+        const failDisplay = 'News kittiyilla, veendum nokkatte?';
+        const failSpeech = 'ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?';
+        say({ role: 'ultron', text: failDisplay });
+        historyRef.current.push({ role: 'assistant', content: failDisplay });
+        if (onPhone()) recordConversationTurn(text, failDisplay);
         go('speaking');
-        await playBrowser(failMsg, runId);
+        await playBrowser(failSpeech, runId);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
         return finishTurn('tts_done');
       }
       const savedFollowUpNote =
         isFollowUp && savedLookup.results
-          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic in Latin Manglish (ZERO Malayalam script) without dropping it or asking "kooduthal veno?".`
+          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic as raw JSON {"display":"<Latin Manglish ONLY, zero Malayalam script>","speech":"<proper Malayalam script with numbers as Malayalam words>"} without dropping it or asking "kooduthal veno?".`
           : '';
       const known =
         (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
@@ -1463,18 +1467,19 @@ export function UltronPage() {
       ];
 
       // Sentences are voiced as soon as they complete, in order, so speech
-      // starts long before the whole reply has been generated.
+      // starts long before the whole reply has been generated (plain mode).
       let playing: Promise<void> = Promise.resolve();
       // Phone away from the PC: no PC voice, so Android's own (playBrowser -> native).
       const engine = isSynced() ? s.engine : 'browser';
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
         if (!/[a-z0-9\u0900-\u097f\u0d00-\u0d7f]/i.test(clean)) return; // Hindi- and Malayalam-only sentences are speech too
+        const ttsText = isMalayalamReply(clean) || isMalayalamOrManglish(clean) ? toSpeechMalayalam(clean) : clean;
         const audio =
           engine === 'kokoro'
-            ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
+            ? synthesizeSpeech(ttsText, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
             : engine === 'ultron'
-              ? ultronSpeech(clean, abort.signal).catch(() => null)
+              ? ultronSpeech(ttsText, abort.signal).catch(() => null)
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
@@ -1482,7 +1487,7 @@ export function UltronPage() {
           if (runId !== runIdRef.current) return;
           if (phaseRef.current !== 'speaking') go('speaking');
           if (engine !== 'browser' && blob) await playKokoro(blob, runId);
-          else await playBrowser(clean, runId);
+          else await playBrowser(ttsText, runId);
         });
       };
 
@@ -1527,20 +1532,39 @@ export function UltronPage() {
 
       let full = '';
       let pending = '';
+      let jsonMode = false;
+      let streamedAnySpeech = false;
       say({ role: 'ultron', text: '' });
-      // Show Latin Manglish on screen while keeping raw text for crisp ml-IN TTS input.
+      // Show Latin Manglish on screen; keep TTS strictly on the Malayalam `speech` field.
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
+        const tStart = full.trimStart();
+        if (!streamedAnySpeech && (tStart.startsWith('{') || tStart.startsWith('```') || (tStart.length < 4 && !/[a-zA-Z0-9\u0D00-\u0D7F]/.test(tStart)))) {
+          jsonMode = true;
+        }
+        if (jsonMode) {
+          const partialDisplay = extractPartialDisplay(full);
+          const displayShown = partialDisplay ? toDisplayManglish(cleanForSpeech(partialDisplay, s.creator)) : '';
+          replyRef.current = displayShown;
+          if (displayShown) {
+            setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: displayShown }]);
+          }
+          return;
+        }
         const shown = cleanForSpeech(full, s.creator);
         const displayShown = toDisplayManglish(shown);
         spokenRef.current = shown;
         replyRef.current = displayShown;
         setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: displayShown }]);
-        let m: RegExpMatchArray | null;
-        while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
-          speak(m[1]);
-          pending = pending.slice(m[0].length);
+        // Wait until we are confident the reply is plain text (not delayed JSON) before streaming TTS.
+        if (tStart.length >= 12) {
+          let m: RegExpMatchArray | null;
+          while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
+            streamedAnySpeech = true;
+            speak(m[1]);
+            pending = pending.slice(m[0].length);
+          }
         }
       };
       // The brain adds live data, Gmail, PC control, memory and reminders,
@@ -1636,41 +1660,42 @@ export function UltronPage() {
         if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
         else setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
       }
-      speak(pending);
+
+      let finalDisplayText = '';
+      if (full && runId === runIdRef.current) {
+        const evasiveRe = /(?:check|visit|open|go to)\s+(?:the\s+)?(?:manorama|indian\s+express|mathrubhumi|onmanorama|website|google)/i;
+        const dual = parseDualReply(full);
+        let displayCandidate = cleanForSpeech(dual.display, s.creator);
+        let speechCandidate = cleanForSpeech(dual.speech, s.creator);
+        if (fetchedWeb && fetchedWeb.ok && fetchedWeb.items.length > 0 && evasiveRe.test(displayCandidate)) {
+          const fallbackRaw = `Innathe update ithaanu: ${fetchedWeb.items.slice(0, 4).join('. ')}`;
+          displayCandidate = toDisplayManglish(fallbackRaw);
+          speechCandidate = toSpeechMalayalam(fallbackRaw);
+        }
+        const displayFinal = toDisplayManglish(displayCandidate);
+        const needsMlSpeech = isMalayalamReply(displayFinal) || isMalayalamOrManglish(displayFinal) || hasMalayalamScript(speechCandidate);
+        const speechFinal = needsMlSpeech
+          ? toSpeechMalayalam(speechCandidate || displayFinal)
+          : (speechCandidate || displayFinal);
+        finalDisplayText = displayFinal;
+        replyRef.current = displayFinal;
+        spokenRef.current = speechFinal;
+        setLog((l) => (l.length && l[l.length - 1].role === 'ultron' ? [...l.slice(0, -1), { role: 'ultron', text: displayFinal }] : l));
+        if (jsonMode || !streamedAnySpeech) {
+          speak(speechFinal);
+        } else if (pending.trim()) {
+          speak(pending);
+        }
+      } else if (pending.trim()) {
+        speak(pending);
+      }
       await playing;
 
       if (runId !== runIdRef.current) return;
-      if (full) {
-        const evasiveRe = /(?:check|visit|open|go to)\s+(?:the\s+)?(?:manorama|indian\s+express|mathrubhumi|onmanorama|website|google)/i;
-        let finalReply = cleanForSpeech(full, s.creator);
-        if (fetchedWeb && fetchedWeb.ok && fetchedWeb.items.length > 0 && evasiveRe.test(finalReply)) {
-          finalReply = `Innathe update ithaanu: ${fetchedWeb.items.slice(0, 4).join('. ')}`;
-        }
-        // If Gemini still leaked Malayalam Unicode script, retry once asking for pure Latin Manglish.
-        if (hasMalayalamScript(finalReply) && alone.length > 0) {
-          try {
-            let rewritten = '';
-            const retryMsgs = [
-              { role: 'system', content: 'Rewrite the user text in natural Manglish using ONLY Latin letters (A-Z, a-z, 0-9, punctuation). ZERO Malayalam Unicode characters (U+0D00-U+0D7F).' },
-              { role: 'user', content: finalReply },
-            ];
-            for await (const d of answer(alone[0], retryMsgs, null, abort.signal)) {
-              if (runId !== runIdRef.current) return;
-              rewritten += d;
-            }
-            const cleanRetry = cleanForSpeech(rewritten, s.creator);
-            if (cleanRetry && !hasMalayalamScript(cleanRetry)) {
-              finalReply = cleanRetry;
-            }
-          } catch {
-            /* fall back to deterministic transliterator below */
-          }
-        }
-        const displayFinal = toDisplayManglish(finalReply);
-        setLog((l) => (l.length && l[l.length - 1].role === 'ultron' ? [...l.slice(0, -1), { role: 'ultron', text: displayFinal }] : l));
-        full = displayFinal;
+      if (finalDisplayText) {
+        full = finalDisplayText;
+        orbBeat('doneAt');
       }
-      if (full) orbBeat('doneAt');
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name and strictly as Latin Manglish.
       const historyText = toDisplayManglish(cleanForSpeech(full).trim());
@@ -1696,11 +1721,15 @@ export function UltronPage() {
     async (text: string) => {
       const runId = ++runIdRef.current;
       const s = settingsRef.current;
-      const shown = cleanForSpeech(text, s.creator);
-      say({ role: 'ultron', text: shown });
-      spokenRef.current = shown;
+      const dual = parseDualReply(text);
+      const displayShown = toDisplayManglish(cleanForSpeech(dual.display, s.creator));
+      const speechShown = isMalayalamReply(displayShown) || isMalayalamOrManglish(displayShown) || hasMalayalamScript(dual.speech)
+        ? toSpeechMalayalam(cleanForSpeech(dual.speech || displayShown, s.creator))
+        : cleanForSpeech(dual.speech || displayShown, s.creator);
+      say({ role: 'ultron', text: displayShown });
+      spokenRef.current = speechShown;
       go('speaking');
-      for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
+      for (const part of speechShown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [speechShown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'ultron'
@@ -1991,11 +2020,13 @@ export function UltronPage() {
   const openExpensesWithSpeech = () => {
     setShowExpenses(true);
     if (!onPhone()) return;
-    void getExpenseSpokenSummary().then((summaryText) => {
-      if (!summaryText) return;
-      say({ role: 'ultron', text: summaryText });
+    void getExpenseSpokenSummaryDual().then((summary) => {
+      if (!summary.text && !summary.speech) return;
+      const displayText = toDisplayManglish(summary.text || summary.speech);
+      const speechText = toSpeechMalayalam(summary.speech || summary.text);
+      say({ role: 'ultron', text: displayText });
       go('speaking');
-      void speakNative(summaryText, 'ml-IN')
+      void speakNative(speechText, 'ml-IN')
         .catch(() => undefined)
         .finally(() => finishTurn('tts_done'));
     });

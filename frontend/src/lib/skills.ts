@@ -302,7 +302,7 @@ export async function fetchFactsResult(said: string, signal: AbortSignal): Promi
         matched: true,
         ok: !isErr || wText.includes('Ask which city'),
         kind: 'weather',
-        note: ` Live data, ${day}. ${wText} Reply in Latin Manglish ONLY (ZERO Malayalam script). Include temperature, feels-like, humidity, rain chance, wind speed, and today's full forecast together in one reply. Do NOT ask "humidity venamo?". Give round numbers.`,
+        note: ` Live data, ${day}. ${wText} Return raw JSON {"display":"<Latin Manglish ONLY, zero Malayalam script>","speech":"<exact same reply in proper Malayalam script with numbers as Malayalam words>"}. Include temperature, feels-like, humidity, rain chance, wind speed, and today's full forecast together in one reply. Do NOT ask "humidity venamo?". Give round numbers.`,
         items: [wText],
       };
     }
@@ -313,10 +313,10 @@ export async function fetchFactsResult(said: string, signal: AbortSignal): Promi
     const rule =
       want.kind === 'news'
         ? wantsMl
-          ? ' Summarize these REAL fetched headlines in short, clear Manglish using ONLY Latin letters (A-Z, 0-9 — ZERO Malayalam Unicode script!). Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. Do NOT end with "kooduthal veno?".'
-          : ' Summarize these REAL fetched headlines clearly with headline, brief detail, source, and date. If the user prefers Manglish, write ONLY in Latin letters (ZERO Malayalam script). NEVER tell the user to check Manorama, Indian Express, or any website.'
+          ? ' Summarize these REAL fetched headlines as raw JSON {"display":"<short Latin Manglish ONLY, zero Malayalam Unicode script>","speech":"<exact same summary in proper Malayalam script with numbers/dates as Malayalam words>"}. Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. Do NOT end with "kooduthal veno?".'
+          : ' Summarize these REAL fetched headlines clearly with headline, brief detail, source, and date. Return raw JSON {"display":"...","speech":"..."}. If using Manglish, "display" must be Latin letters ONLY and "speech" proper Malayalam script. NEVER tell the user to check Manorama, Indian Express, or any website.'
         : isLatest
-          ? ' Answer directly from these fetched results ONLY in Latin letters (ZERO Malayalam script) with exact name and date. NEVER tell the user to check any website. If not found, say "News kittiyilla, veendum nokkatte?".'
+          ? ' Answer directly from these fetched results ONLY as raw JSON {"display":"<Latin letters ONLY>","speech":"<proper Malayalam script with numbers/dates as Malayalam words if Malayalam, else English>"} with exact name and date. NEVER tell the user to check any website. If not found, return {"display":"News kittiyilla, veendum nokkatte?","speech":"ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"}.'
           : " Answer the question strictly from these results, and name the site. If the answer isn't in it, say so.";
     return {
       matched: true,

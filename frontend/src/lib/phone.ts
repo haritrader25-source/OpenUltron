@@ -309,6 +309,7 @@ export type LocalRouteResult = {
   handled: boolean;
   intent?: string;
   reply?: string;
+  speechReply?: string;
   log?: string;
 };
 
@@ -660,6 +661,12 @@ export async function getDailyBriefing(): Promise<string> {
   return r?.text ?? '';
 }
 
+export async function getDailyBriefingDual(): Promise<{ text: string; speech: string }> {
+  const r = await invoke<{ text?: string; speech?: string }>('plugin:ultronvoice|daily_briefing_get');
+  const text = r?.text ?? '';
+  return { text, speech: r?.speech || text };
+}
+
 export async function getBriefingConfig(): Promise<BriefingConfig> {
   try {
     return await invoke<BriefingConfig>('plugin:ultronvoice|daily_briefing_config_get');
@@ -693,6 +700,16 @@ export async function getExpenseSpokenSummary(month = ''): Promise<string> {
     return r?.text ?? '';
   } catch {
     return '';
+  }
+}
+
+export async function getExpenseSpokenSummaryDual(month = ''): Promise<{ text: string; speech: string }> {
+  try {
+    const r = await invoke<{ text?: string; speech?: string }>('plugin:ultronvoice|expense_spoken_summary', { month });
+    const text = r?.text ?? '';
+    return { text, speech: r?.speech || text };
+  } catch {
+    return { text: '', speech: '' };
   }
 }
 

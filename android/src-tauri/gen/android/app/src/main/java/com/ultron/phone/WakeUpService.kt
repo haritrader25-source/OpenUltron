@@ -563,19 +563,22 @@ class WakeUpService : Service() {
         saveAndSetAlarmVolume(targetPct)
 
         val line = buildNextLine()
-        currentLine = line
+        currentLine = ManglishDisplay.toDisplayManglish(line)
         cycle += 1
         statusLabel = "Speaking (#$cycle)..."
         vibratePulse()
 
         val t = tts
         if (ttsReady && t != null) {
-            if (MALAYALAM_SCRIPT.containsMatchIn(line)) {
+            val isMl = ManglishDisplay.isMalayalamOrManglish(line)
+            val ttsText = if (isMl) {
                 applyMalayalamLanguage(t)
+                ManglishDisplay.toSpeechMalayalam(line)
             } else {
                 t.setLanguage(Locale.US)
+                line
             }
-            val res = t.speak(line, TextToSpeech.QUEUE_FLUSH, null, "wakeup_line_$cycle")
+            val res = t.speak(ttsText, TextToSpeech.QUEUE_FLUSH, null, "wakeup_line_$cycle")
             if (res == TextToSpeech.ERROR) {
                 beginGapListenAndTone()
                 return
@@ -812,9 +815,16 @@ class WakeUpService : Service() {
         val t = tts
         if (spokenWrap.isNotBlank() && ttsReady && t != null) {
             statusLabel = if (snooze) "Snoozing 5 min..." else "Good morning!"
-            currentLine = spokenWrap
-            applyMalayalamLanguage(t)
-            val res = t.speak(spokenWrap, TextToSpeech.QUEUE_FLUSH, null, "wakeup_wrap")
+            currentLine = ManglishDisplay.toDisplayManglish(spokenWrap)
+            val isMl = ManglishDisplay.isMalayalamOrManglish(spokenWrap)
+            val wrapSpeech = if (isMl) {
+                applyMalayalamLanguage(t)
+                ManglishDisplay.toSpeechMalayalam(spokenWrap)
+            } else {
+                t.setLanguage(Locale.US)
+                spokenWrap
+            }
+            val res = t.speak(wrapSpeech, TextToSpeech.QUEUE_FLUSH, null, "wakeup_wrap")
             if (res == TextToSpeech.SUCCESS) {
                 mainHandler.postDelayed({ completeShutdown() }, 6_000L)
                 return

@@ -1163,6 +1163,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             out.put("handled", true)
             out.put("intent", result.intent)
             out.put("reply", result.reply)
+            out.put("speechReply", result.speechReply.ifBlank { result.reply })
             out.put("log", result.log)
         }
         invoke.resolve(out)
@@ -1451,8 +1452,12 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun dailyBriefingGet(invoke: Invoke) {
         Thread {
-            val text = DailyBriefing.generate(activity)
-            invoke.resolve(JSObject().put("text", text))
+            val raw = DailyBriefing.generate(activity)
+            invoke.resolve(
+                JSObject()
+                    .put("text", ManglishDisplay.toDisplayManglish(raw))
+                    .put("speech", ManglishDisplay.toSpeechMalayalam(raw))
+            )
         }.start()
     }
 
@@ -1536,8 +1541,13 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             ExpenseListArgs()
         }
         val month = args.month.ifBlank { ExpenseStore.currentMonthStr() }
-        val text = ExpenseStore.spokenMonthlySummary(activity, useMl = true, monthPrefix = month)
-        invoke.resolve(JSObject().put("text", text).put("month", month))
+        val raw = ExpenseStore.spokenMonthlySummary(activity, useMl = true, monthPrefix = month)
+        invoke.resolve(
+            JSObject()
+                .put("text", ManglishDisplay.toDisplayManglish(raw))
+                .put("speech", ManglishDisplay.toSpeechMalayalam(raw))
+                .put("month", month)
+        )
     }
 
     @Command
@@ -1984,7 +1994,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 englishLocale = requested
             }
 
-            val isMalayalam = isMalayalamText(args.text)
+            val isMalayalam = isMalayalamText(args.text) || ManglishDisplay.isMalayalamOrManglish(args.text)
+            val ttsText = if (isMalayalam) ManglishDisplay.toSpeechMalayalam(args.text) else args.text
             if (isMalayalam) {
                 val applied = applyMalayalamLocale(t)
                 if (!applied) {
@@ -2018,8 +2029,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             if (WakeWordService.enabled) {
                 WakeWordService.enterSpeaking()
             }
-            Log.i(TAG, "TTS speak() id=$id isMalayalam=$isMalayalam requestedLang=${args.lang} len=${args.text.length} voice=${t.voice?.name}")
-            val speakResult = t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)
+            Log.i(TAG, "TTS speak() id=$id isMalayalam=$isMalayalam requestedLang=${args.lang} len=${ttsText.length} mlScript=${ManglishDisplay.hasMalayalamScript(ttsText)} voice=${t.voice?.name}")
+            val speakResult = t.speak(ttsText, TextToSpeech.QUEUE_ADD, null, id)
             if (speakResult == TextToSpeech.ERROR) {
                 Log.e(TAG, "TTS speak() returned ERROR for utterance $id (isMalayalam=$isMalayalam)")
                 speaking.remove(id)?.resolve()

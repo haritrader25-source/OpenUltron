@@ -140,12 +140,13 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.8 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.9 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Fix Kochi news/varthakal/traffic/weather & latest queries: fetch real headlines first before summarizing with Gemini (never replies 'check Manorama / Indian Express website')." \
-            "- Fetch failure now replies cleanly: 'News kittiyilla, veendum nokkatte?' in Manglish." \
-            "- Screen text is strictly Latin Manglish (A-Z); Malayalam Unicode script is kept inside TTS input only, with retry + deterministic transliterator fallback." \
+            "- Voice pronunciation fix across all voice paths: every reply now uses dual {display, speech} — Latin Manglish on screen ONLY, proper Malayalam script (ml-IN) to TTS ONLY." \
+            "- Numbers, times, dates, temperatures, percentages, wind speed, and currency in Malayalam speech are normalized into Malayalam words for accurate pronunciation." \
+            "- If a reply omits the speech field, Manglish is deterministically transliterated to Malayalam script before TTS (pure English replies remain English)." \
+            "- Updated chat/voice, headless lock-screen voice, Wake-up Talk Mode, Daily Briefing, Kochi updates, Expense Tracker, and Alarm/Reminder paths to enforce the same rule." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

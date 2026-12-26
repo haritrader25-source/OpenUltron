@@ -271,15 +271,18 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                         cleanup("temp_tts_onError_$errorCode")
                     }
                 })
-                if (MALAYALAM_SCRIPT.containsMatchIn(speech)) {
+                val isMl = MALAYALAM_SCRIPT.containsMatchIn(speech) || ManglishDisplay.isMalayalamOrManglish(speech)
+                val ttsText = if (isMl) {
                     val r = t.setLanguage(MALAYALAM_LOCALE)
                     if (r < TextToSpeech.LANG_AVAILABLE || t.voice?.locale?.language?.equals("ml", ignoreCase = true) != true) {
                         findMalayalamVoice(t)?.let { v -> t.setVoice(v) }
                     }
+                    ManglishDisplay.toSpeechMalayalam(speech)
                 } else {
                     t.setLanguage(Locale.US)
+                    speech
                 }
-                val res = t.speak(speech, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+                val res = t.speak(ttsText, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
                 if (res == TextToSpeech.ERROR) {
                     cleanup("temp_tts_speak_error")
                 }

@@ -2128,13 +2128,15 @@ class WakeWordService : Service() {
                 debugState = "Briefing..."
                 worker.execute {
                     val brief = DailyBriefing.generate(this)
-                    recordHeadlessTurn(commandText, brief)
-                    speakHeadlessly(brief)
+                    recordHeadlessTurn(commandText, ManglishDisplay.toDisplayManglish(brief))
+                    speakHeadlessly(ManglishDisplay.normalizeSpeechNumbersMl(brief))
                 }
                 return
             }
-            recordHeadlessTurn(commandText, local.reply)
-            speakHeadlessly(local.reply)
+            val localDisplay = ManglishDisplay.toDisplayManglish(local.reply)
+            val localSpeech = local.speechReply.ifBlank { local.reply }
+            recordHeadlessTurn(commandText, localDisplay)
+            speakHeadlessly(localSpeech)
             return
         }
         lastHeadlessUserText = commandText
@@ -2149,8 +2151,9 @@ class WakeWordService : Service() {
                 Log.i(TAG, mediaPlan.log)
                 ReminderDebugLog.append(this, mediaPlan.log)
                 if (mediaPlan.notInstalled) {
-                    ConversationContext.recordTurn(this, commandText, mediaPlan.confirmText)
-                    recordHeadlessTurn(commandText, mediaPlan.confirmText)
+                    val mediaDisplay = ManglishDisplay.toDisplayManglish(mediaPlan.confirmText)
+                    ConversationContext.recordTurn(this, commandText, mediaDisplay)
+                    recordHeadlessTurn(commandText, mediaDisplay)
                     speakHeadlessly(mediaPlan.confirmText)
                     return@execute
                 }
@@ -2161,8 +2164,9 @@ class WakeWordService : Service() {
                     mediaPlan.videoId,
                     mediaPlan.url
                 )
-                ConversationContext.recordTurn(this, commandText, result.spokenText)
-                recordHeadlessTurn(commandText, result.spokenText)
+                val resDisplay = ManglishDisplay.toDisplayManglish(result.spokenText)
+                ConversationContext.recordTurn(this, commandText, resDisplay)
+                recordHeadlessTurn(commandText, resDisplay)
                 speakHeadlessly(result.spokenText)
                 return@execute
             }
@@ -2190,11 +2194,12 @@ class WakeWordService : Service() {
                 null
             }
             if (fetchedWeb != null && !fetchedWeb.ok && isNewsQuery) {
-                val fail = "News kittiyilla, veendum nokkatte?"
+                val failDisplay = "News kittiyilla, veendum nokkatte?"
+                val failSpeech = "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"
                 Log.w(TAG, "Headless news fetch failed for \"$commandText\"; returning fallback without calling Gemini")
-                ConversationContext.recordTurn(this, commandText, fail)
-                recordHeadlessTurn(commandText, fail)
-                speakHeadlessly(fail)
+                ConversationContext.recordTurn(this, commandText, failDisplay)
+                recordHeadlessTurn(commandText, failDisplay)
+                speakHeadlessly(failSpeech)
                 return@execute
             }
             val webContext = if (fetchedWeb != null) {
@@ -2259,7 +2264,7 @@ class WakeWordService : Service() {
                         continue
                     }
                     val respText = conn.inputStream.bufferedReader().use { it.readText() }
-                    var reply = JSONObject(respText)
+                    val reply = JSONObject(respText)
                         .optJSONArray("choices")
                         ?.optJSONObject(0)
                         ?.optJSONObject("message")
@@ -2267,15 +2272,22 @@ class WakeWordService : Service() {
                         ?.trim()
                         .orEmpty()
                     if (reply.isNotEmpty()) {
-                        if (fetchedWeb != null && fetchedWeb.ok && evasiveRe.containsMatchIn(reply)) {
-                            reply = "Innathe update ithaanu: " + fetchedWeb.snippets.take(4).joinToString(". ")
+                        val dual = ManglishDisplay.parseDualReply(reply)
+                        val displayReply: String
+                        val speechReply: String
+                        if (fetchedWeb != null && fetchedWeb.ok && evasiveRe.containsMatchIn(dual.display)) {
+                            val rawFallback = "Innathe update ithaanu: " + fetchedWeb.snippets.take(4).joinToString(". ")
+                            displayReply = ManglishDisplay.toDisplayManglish(rawFallback)
+                            speechReply = ManglishDisplay.toSpeechMalayalam(rawFallback)
+                        } else {
+                            displayReply = dual.display
+                            speechReply = dual.speech
                         }
-                        val displayReply = ManglishDisplay.toDisplayManglish(reply)
-                        Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (len=${displayReply.length}, hadMl=${ManglishDisplay.hasMalayalamScript(reply)})")
+                        Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (json=${dual.isJson}, dispLen=${displayReply.length}, speechMl=${ManglishDisplay.hasMalayalamScript(speechReply)})")
                         ConversationContext.recordTurn(this, commandText, displayReply)
-                        // LockedChatHistory stores strictly Latin Manglish; TTS receives the original string.
+                        // LockedChatHistory stores strictly Latin Manglish; TTS receives ONLY the Malayalam speech field.
                         recordHeadlessTurn(commandText, displayReply)
-                        speakHeadlessly(reply)
+                        speakHeadlessly(speechReply)
                         return@execute
                     }
                 } catch (e: Exception) {
@@ -2284,9 +2296,10 @@ class WakeWordService : Service() {
                     conn?.disconnect()
                 }
             }
-            val failMsg = if (isNewsQuery) "News kittiyilla, veendum nokkatte?" else "Sorry, I could not reach the brain right now."
-            recordHeadlessTurn(commandText, failMsg)
-            speakHeadlessly(failMsg)
+            val failDisplay = if (isNewsQuery) "News kittiyilla, veendum nokkatte?" else "Sorry, I could not reach the brain right now."
+            val failSpeech = if (isNewsQuery) "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?" else failDisplay
+            recordHeadlessTurn(commandText, failDisplay)
+            speakHeadlessly(failSpeech)
         }
     }
 
@@ -2386,10 +2399,11 @@ class WakeWordService : Service() {
                 finishHeadlessTurn(cooldownMs = 300L)
                 return@post
             }
-            val isMl = MALAYALAM_SCRIPT.containsMatchIn(text) || MANGLISH_WORDS.containsMatchIn(text)
+            val isMl = MALAYALAM_SCRIPT.containsMatchIn(text) || MANGLISH_WORDS.containsMatchIn(text) || ManglishDisplay.isMalayalamOrManglish(text)
+            val ttsText = if (isMl) ManglishDisplay.toSpeechMalayalam(text) else text
             if (isMl) {
                 val r = t.setLanguage(MALAYALAM_LOCALE)
-                Log.i(TAG, "Headless setLanguage(ml-IN)=$r")
+                Log.i(TAG, "Headless setLanguage(ml-IN)=$r mlScript=${ManglishDisplay.hasMalayalamScript(ttsText)}")
                 if (r < TextToSpeech.LANG_AVAILABLE || t.voice?.locale?.language?.equals("ml", ignoreCase = true) != true) {
                     findMalayalamVoice(t)?.let { v ->
                         val vr = t.setVoice(v)
@@ -2411,7 +2425,7 @@ class WakeWordService : Service() {
             mainHandler.postDelayed(safety, TTS_SAFETY_TIMEOUT_MS)
 
             val id = UUID.randomUUID().toString()
-            val res = t.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+            val res = t.speak(ttsText, TextToSpeech.QUEUE_FLUSH, null, id)
             if (res == TextToSpeech.ERROR) {
                 Log.e(TAG, "Headless TTS speak() returned ERROR")
                 handleReminderTtsFailure("service_tts_speak_error")
