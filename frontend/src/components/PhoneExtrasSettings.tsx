@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
+  cancelPendingReminder,
   getBriefingConfig,
   getNotifReaderStatus,
   getOverlayStatus,
+  listPendingReminders,
   openAppInfoSettings,
   openNotifReaderSettings,
   requestOverlayPermission,
@@ -10,6 +12,7 @@ import {
   saveNotifReaderConfig,
   type BriefingConfig,
   type NotifReaderConfig,
+  type PendingReminderItem,
 } from '../lib/phone';
 
 type Props = {
@@ -28,6 +31,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
   });
   const [briefMsg, setBriefMsg] = useState('');
   const [overlayGranted, setOverlayGranted] = useState(false);
+  const [reminders, setReminders] = useState<PendingReminderItem[]>([]);
   const [notif, setNotif] = useState<NotifReaderConfig>({
     permissionGranted: false,
     enabled: false,
@@ -40,6 +44,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
   const refreshPerms = () => {
     void getNotifReaderStatus().then(setNotif);
     void getOverlayStatus().then((r) => setOverlayGranted(!!r.granted));
+    void listPendingReminders().then(setReminders);
   };
 
   useEffect(() => {
@@ -79,6 +84,48 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
 
   return (
     <>
+      <fieldset>
+        <legend>Alarms &amp; Reminders ({reminders.length})</legend>
+        {reminders.length === 0 ? (
+          <p className="jv-hint">No pending alarms or reminders.</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {reminders.map((r) => (
+              <div
+                key={r.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 12,
+                  background: r.mode === 'wakeup' ? 'rgba(255,90,70,0.16)' : 'rgba(255,255,255,0.06)',
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>
+                    {r.mode === 'wakeup' ? '⏰ [Wake-up] ' : '🔔 '}
+                    {r.task}
+                  </div>
+                  <div style={{ fontSize: 11, opacity: 0.78 }}>{r.dateTime}</div>
+                </div>
+                <button
+                  type="button"
+                  className="jv-reset"
+                  style={{ height: 34, padding: '0 12px', fontSize: 12 }}
+                  onClick={() => {
+                    void cancelPendingReminder(r.id).then(() => void listPendingReminders().then(setReminders));
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </fieldset>
+
       <fieldset>
         <legend>Daily Briefing &amp; Expenses</legend>
         <label>

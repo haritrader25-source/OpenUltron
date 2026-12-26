@@ -253,6 +253,7 @@ function systemPrompt(
     (isLongUpdate || isNewsQuery || isWeatherQuery
       ? 'Finish cleanly after giving the full update; do NOT end with "kooduthal veno?" or generic questions. '
       : 'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ') +
+    'Never claim to set or confirm an alarm, wake-up call, reminder, or timer (NEVER say "alarm set cheythu", "vilikkaam", "ormippikkaam", or "set aayi") — only the native AlarmManager scheduler does that after scheduling succeeds. ' +
     'Never say "nokkam" or "pattum" or claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher executes and verifies apps. ' +
     'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
@@ -1244,7 +1245,13 @@ export function UltronPage() {
           console.info(local.log);
           setTapDebug(local.log);
         }
-        if (local.intent?.startsWith('tool_reminder') || local.intent?.startsWith('tool_memory') || local.intent?.startsWith('tool_expense')) {
+        if (
+          local.intent?.startsWith('tool_reminder') ||
+          local.intent?.startsWith('tool_wakeup') ||
+          local.intent?.startsWith('tool_alarm') ||
+          local.intent?.startsWith('tool_memory') ||
+          local.intent?.startsWith('tool_expense')
+        ) {
           if (local.log) say({ role: 'system', text: local.log });
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
@@ -1259,7 +1266,7 @@ export function UltronPage() {
             const msg = e instanceof Error ? e.message : String(e);
             console.warn('[ultron] requestExactAlarmPermission failed:', msg);
           });
-        } else if (local.intent === 'tool_reminder') {
+        } else if (local.intent === 'tool_reminder' || local.intent === 'tool_wakeup_alarm') {
           void getBatteryStatus()
             .then((b) => {
               if (!b?.ignoring) {
@@ -1269,7 +1276,12 @@ export function UltronPage() {
             })
             .catch(() => undefined);
         }
-        if (local.intent?.startsWith('tool_reminder') || local.intent?.startsWith('tool_memory')) {
+        if (
+          local.intent?.startsWith('tool_reminder') ||
+          local.intent?.startsWith('tool_wakeup') ||
+          local.intent?.startsWith('tool_alarm') ||
+          local.intent?.startsWith('tool_memory')
+        ) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
         }
         return finishTurn('tts_done');

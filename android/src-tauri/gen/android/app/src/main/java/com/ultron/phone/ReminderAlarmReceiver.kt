@@ -38,6 +38,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_ID = "id"
         const val EXTRA_TASK = "task"
         const val EXTRA_SPEECH = "speech"
+        const val EXTRA_MODE = "mode"
+        const val MODE_REMINDER = "reminder"
+        const val MODE_WAKEUP = "wakeup"
 
         private const val SILENT_CHANNEL_ID = "ultron_reminder_silent_channel"
         private const val FALLBACK_SOUND_CHANNEL_ID = "ultron_reminder_fallback_sound_channel"
@@ -146,8 +149,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra(EXTRA_ID, 1)
         val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "Reminder" }
         val speech = intent.getStringExtra(EXTRA_SPEECH).orEmpty().ifBlank { "Time to $task." }
+        val mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { MODE_REMINDER }
 
-        ReminderDebugLog.append(context, "reminder:fired id=$id task=$task")
+        ReminderDebugLog.append(context, if (mode == MODE_WAKEUP) "wakeup:fired id=$id task=$task" else "reminder:fired id=$id task=$task")
         LocalCommandRouter.removeReminder(context, id)
 
         val firedTime = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
@@ -155,10 +159,21 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             context,
             id = "rem-$id",
             role = "ultron",
-            text = "⏰ Reminder: $task ($firedTime)",
+            text = if (mode == MODE_WAKEUP) "⏰ Wake-up alarm: $task ($firedTime)" else "⏰ Reminder: $task ($firedTime)",
         )
 
-        // Check DND / silent mode FIRST — never bypass it.
+        // Wake-up Talk Mode behaves like a real alarm clock: bypasses silent/DND and launches full-screen UI.
+        if (mode == MODE_WAKEUP) {
+            WakeUpService.start(context, id, task)
+            try {
+                context.startActivity(Intent(context, WakeUpActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                })
+            } catch (_: Exception) {}
+            return
+        }
+
+        // Normal reminder: check DND / silent mode FIRST — never bypass it.
         val (skipVoice, detail) = isDndOrSilent(context)
         if (skipVoice) {
             ReminderDebugLog.append(context, "reminder:dnd_skip_voice id=$id $detail")

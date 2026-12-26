@@ -5,7 +5,9 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -57,6 +59,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Full-screen lock-screen Wake-up Talk Mode alarm screen. -->
+        <activity
+            android:name=".WakeUpActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
         <!-- Pilot: off until you switch it on in Android's Accessibility settings. Only Android can start it. -->
         <service
             android:name=".PilotService"
@@ -74,6 +87,13 @@
             android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Wake-up Talk Mode alarm service (bypasses silent/DND via STREAM_ALARM + listens for response). -->
+        <service
+            android:name=".WakeUpService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback|microphone" />
+
         <!-- Notification Reader (WhatsApp / Call announcements; blocks OTP & banking). Off until enabled. -->
         <service
             android:name=".UltronNotificationListener"
@@ -85,18 +105,20 @@
             </intent-filter>
         </service>
 
-        <!-- Voice-first exact alarm reminder receiver (no ringtone; respects DND/silent). -->
+        <!-- Voice-first exact alarm reminder & wake-up alarm receiver. -->
         <receiver
             android:name=".ReminderAlarmReceiver"
             android:exported="false" />
 
-        <!-- Reschedule persisted reminders after reboot or app update. -->
+        <!-- Reschedule persisted reminders/alarms after reboot, app update, or clock/timezone change. -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
 

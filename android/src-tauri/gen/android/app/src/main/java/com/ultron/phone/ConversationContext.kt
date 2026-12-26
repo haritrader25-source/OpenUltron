@@ -529,7 +529,7 @@ object ConversationContext {
             "$lengthRule " +
             "$endingRule " +
             "Never use markdown, bullet lists, code blocks, JSON, or emoji. " +
-            "Never claim to set or confirm a reminder, alarm, or timer. " +
+            "Never claim to set or confirm a reminder, alarm, wake-up call, or timer (NEVER say \"alarm set cheythu\", \"vilikkaam\", \"ormippikkaam\", or \"set aayi\") — only the native AlarmManager scheduler confirms alarms after scheduling succeeds. " +
             "Never say \"nokkam\" or \"pattum\" or claim you already opened, played, or loaded a YouTube/Spotify video (like \"play cheythu\" or \"video load aayi\") — only the native launcher executes and verifies apps." +
             newsRule +
             weatherRule +

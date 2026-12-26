@@ -167,6 +167,11 @@ class ExpenseDeleteArgs {
 }
 
 @InvokeArg
+class AlarmIdArgs {
+    var id: Int = -1
+}
+
+@InvokeArg
 class NotifReaderConfigArgs {
     var enabled: Boolean = false
     var readWhatsApp: Boolean = true
@@ -1533,6 +1538,22 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         val month = args.month.ifBlank { ExpenseStore.currentMonthStr() }
         val text = ExpenseStore.spokenMonthlySummary(activity, useMl = true, monthPrefix = month)
         invoke.resolve(JSObject().put("text", text).put("month", month))
+    }
+
+    @Command
+    fun remindersList(invoke: Invoke) {
+        invoke.resolve(JSObject().put("itemsJson", LocalCommandRouter.getPendingRemindersJson(activity)))
+    }
+
+    @Command
+    fun remindersCancel(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(AlarmIdArgs::class.java)
+        } catch (_: Exception) {
+            AlarmIdArgs()
+        }
+        val ok = LocalCommandRouter.cancelReminderById(activity, args.id)
+        invoke.resolve(JSObject().put("ok", ok))
     }
 
     @Command

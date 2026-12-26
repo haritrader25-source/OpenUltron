@@ -708,6 +708,34 @@ export async function openAppInfoSettings(): Promise<void> {
   await invoke('plugin:ultronvoice|open_app_info');
 }
 
+export type PendingReminderItem = {
+  id: number;
+  at: number;
+  dateTime: string;
+  task: string;
+  mode: 'reminder' | 'wakeup';
+};
+
+export async function listPendingReminders(): Promise<PendingReminderItem[]> {
+  try {
+    const r = await invoke<{ itemsJson?: string }>('plugin:ultronvoice|reminders_list');
+    if (!r?.itemsJson) return [];
+    const parsed = JSON.parse(r.itemsJson) as unknown;
+    return Array.isArray(parsed) ? (parsed as PendingReminderItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function cancelPendingReminder(id: number): Promise<boolean> {
+  try {
+    const r = await invoke<{ ok?: boolean }>('plugin:ultronvoice|reminders_cancel', { id });
+    return !!r?.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function addExpense(amount: number, category: string, note: string, date = ''): Promise<{ ok: boolean; id: string; category: string }> {
   return invoke<{ ok: boolean; id: string; category: string }>('plugin:ultronvoice|expenses_add', { amount, category, note, date });
 }
