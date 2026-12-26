@@ -140,13 +140,14 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.10 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.11 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Display language update ONLY (TTS / voice pipeline untouched): screen and chat now show proper Malayalam script instead of Manglish." \
-            "- Gemini dual JSON now returns proper Malayalam script for both display and speech (they can be the same text); English names like Kochi Update, Ultron, and app names stay in English where natural." \
-            "- User input in Manglish is still understood and answered in proper Malayalam script on screen." \
-            "- Applied across chat, Kochi updates, Daily Briefing, Wake-up Talk Mode, Expense Tracker, notifications, locked chat history, and error messages." \
+            "- Reply style fix (all voice & chat replies, TTS & morning briefing unchanged): stop over-suggesting and unnecessary follow-up questions." \
+            "- Answers only what was asked in 2-3 short lines for simple questions, without extra tips, remedy lists, or motivational lines unless asked." \
+            "- Never asks permission for user-performed actions (drinking water, eating, resting, going somewhere)." \
+            "- Asks a follow-up only when required information is missing or when confirming an in-app action (Kochi update, reminder, expense)." \
+            "- Health questions get a simple 1-2 line general suggestion, advising a doctor if pain is severe or repeated." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

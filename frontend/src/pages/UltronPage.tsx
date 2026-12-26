@@ -253,7 +253,11 @@ function systemPrompt(
   const styleRules =
     (isLongUpdate || isNewsQuery || isWeatherQuery
       ? 'Finish cleanly after giving the full update; do NOT end with "കൂടുതൽ വേണോ?" or generic questions. '
-      : 'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?"), otherwise finish cleanly without generic questions. ') +
+      : 'STOP IMMEDIATELY after answering what the user asked. Do NOT end with unnecessary follow-up questions or offers (bad example: user asks gas remedy -> NEVER ask "എന്നാൽ കുറച്ച് ജീരക വെള്ളം കുടിക്കട്ടെ?"; just state the remedy and stop). ') +
+    'Never ask permission for things the user themselves must do (drink water, eat, rest, sleep, go somewhere). ' +
+    'Ask a follow-up question ONLY if (a) required information is missing and the answer is impossible without it, OR (b) it is an action the app itself can execute next (play Kochi update/media, set reminder, save expense) and confirmation is needed. ' +
+    'Do NOT add extra tips, lists of home remedies, or motivational lines unless the user explicitly asks "വേറെ എന്തെങ്കിലും ഉണ്ടോ?" or "vere enthenkilum undo?". ' +
+    'HEALTH QUESTIONS: Give a simple general suggestion in 1 to 2 short lines only; if pain is severe or repeated, briefly say to see a doctor ("ഡോക്ടറെ കാണാൻ"). No long lecture and no follow-up question. ' +
     'NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, Google, or any website for updates — answer strictly from the fetched data provided. ' +
     'Never claim to set or confirm an alarm, wake-up call, reminder, or timer (NEVER say "അലാം set ചെയ്തു", "വിളിക്കാം", "ഓർമ്മിപ്പിക്കാം", or "set ആയി") — only the native AlarmManager scheduler does that after scheduling succeeds. ' +
     'Never say "നോക്കാം" or "പറ്റും" or claim you already opened, played, or loaded a YouTube/Spotify video (like "പ്ലേ ചെയ്തു" or "വീഡിയോ ലോഡ് ആയി") — only the native launcher executes and verifies apps. ' +
