@@ -1,7 +1,10 @@
 package com.ultron.phone
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -113,7 +116,24 @@ object DailyBriefing {
         }
     }
 
-    private fun fetchWeatherLine(city: String): String {
+    private fun isOnline(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun fetchWeatherLine(city: String): String? {
         var lat = 9.9312
         var lon = 76.2673
         var label = if (city.equals("Kochi", ignoreCase = true)) "കൊച്ചി" else city
@@ -133,6 +153,7 @@ object DailyBriefing {
                 "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m" +
                 "&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max,weather_code&timezone=auto&forecast_days=1"
         )
+        if (raw.isEmpty()) return null
         return try {
             val j = JSONObject(raw)
             val cur = j.getJSONObject("current")
@@ -148,11 +169,11 @@ object DailyBriefing {
             val todaySky = weatherCodeTextMl(daily.optJSONArray("weather_code")?.optInt(0, 0) ?: 0)
             "$label കാലാവസ്ഥ: ഇപ്പോൾ $temp ഡിഗ്രി സെൽഷ്യസ്, $sky, ഫീൽ ചെയ്യുന്നത് $feels ഡിഗ്രി, ഹ്യുമിഡിറ്റി $humidity ശതമാനം, കാറ്റ് മണിക്കൂറിൽ $wind കിലോമീറ്റർ, മഴ സാധ്യത $rainPct ശതമാനം. ഇന്നത്തെ പ്രവചനം: $minT മുതൽ $maxT ഡിഗ്രി വരെ, $todaySky."
         } catch (_: Exception) {
-            "$label കാലാവസ്ഥ ഇപ്പോൾ ലഭ്യമല്ല."
+            null
         }
     }
 
-    private fun fetchNewsLine(city: String): String {
+    private fun fetchNewsLine(city: String): String? {
         val cityLabel = if (city.equals("Kochi", ignoreCase = true)) "കൊച്ചി" else city
         val mlXml = fetchText(
             "https://news.google.com/rss/search?q=${Uri.encode("$city traffic OR $city news")}&hl=ml&gl=IN&ceid=IN:ml"
@@ -162,7 +183,7 @@ object DailyBriefing {
         } else {
             fetchText("https://news.google.com/rss/search?q=${Uri.encode("$city traffic OR $city news")}&hl=en-IN&gl=IN&ceid=IN:en")
         }
-        if (xml.isEmpty()) return "$cityLabel ട്രാഫിക് വാർത്തകൾ ഇപ്പോൾ ലഭ്യമല്ല."
+        if (xml.isEmpty()) return null
         val items = xml.split("<item>").drop(1).take(3).mapNotNull { part ->
             val raw = Regex("<title>([\\s\\S]*?)</title>").find(part)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
             val title = raw.replace(Regex("<!\\[CDATA\\[|\\]\\]>"), "")
@@ -173,7 +194,7 @@ object DailyBriefing {
             val src = Regex("<source[^>]*>([\\s\\S]*?)</source>").find(part)?.groupValues?.getOrNull(1)?.trim().orEmpty()
             title.takeIf { it.isNotEmpty() }?.let { if (src.isNotEmpty()) "$it ($src)" else it }
         }
-        return if (items.isEmpty()) "$cityLabel വാർത്തകൾ ഇപ്പോൾ ഒന്നുമില്ല."
+        return if (items.isEmpty()) null
         else "$cityLabel ട്രാഫിക് വാർത്തകളും പ്രധാന വിശേഷങ്ങളും: ${items.joinToString(". ")}."
     }
 
@@ -181,14 +202,16 @@ object DailyBriefing {
         val cfg = getConfigJson(context)
         val city = cfg.optString("city", "Kochi").ifBlank { "Kochi" }
         val target = cfg.optInt("earningsTarget", 1500)
+        val online = isOnline(context)
         val now = Date()
         val parts = mutableListOf<String>()
 
         val dayLabel = "${dayNameMl(now)}, ${SimpleDateFormat("MMM d", Locale.US).format(now)}"
         parts.add("സുപ്രഭാതം! ഇന്ന് $dayLabel.")
 
-        if (cfg.optBoolean("includeWeather", true)) {
-            parts.add(fetchWeatherLine(city))
+        // When offline, silently skip weather and news and speak local data only.
+        if (online && cfg.optBoolean("includeWeather", true)) {
+            fetchWeatherLine(city)?.let { parts.add(it) }
         }
         if (cfg.optBoolean("includeReminders", true)) {
             val remLine = LocalCommandRouter.todayRemindersSummary(context)
@@ -207,14 +230,14 @@ object DailyBriefing {
                 parts.add("ഇന്നത്തെ ചിലവ് ഇതുവരെ $spentStr രൂപ.")
             }
         }
-        if (cfg.optBoolean("includeNews", true)) {
-            parts.add(fetchNewsLine(city))
+        if (online && cfg.optBoolean("includeNews", true)) {
+            fetchNewsLine(city)?.let { parts.add(it) }
         }
 
         val text = parts.joinToString(" ")
-        LocalActivityLog.append(context, "daily_briefing", "city=$city target=$target lang=ml ok=true")
+        LocalActivityLog.append(context, "daily_briefing", "city=$city target=$target lang=ml offline=${!online} ok=true")
         ConversationContext.recordTurn(context, "good morning", text)
-        Log.i(TAG, "Malayalam briefing generated len=${text.length}")
+        Log.i(TAG, "Malayalam briefing generated len=${text.length} offline=${!online}")
         return text
     }
 }

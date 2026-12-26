@@ -33,6 +33,7 @@ class WakeUpActivity : Activity() {
     private lateinit var lineView: TextView
     private lateinit var statusView: TextView
     private lateinit var heardView: TextView
+    private lateinit var offlineWarnView: TextView
     private val timeFmt = SimpleDateFormat("h:mm", Locale.US)
     private val amPmFmt = SimpleDateFormat("a", Locale.US)
 
@@ -52,8 +53,22 @@ class WakeUpActivity : Activity() {
             val mm = elapsed / 60
             val ss = elapsed % 60
             statusView.text = "${WakeUpService.statusLabel}  ·  ${"%02d:%02d".format(mm, ss)} / 10:00  ·  Vol ${WakeUpService.volumePercent}%"
-            val heard = WakeUpService.lastHeard
-            heardView.text = if (heard.isNotBlank()) "Heard: \"$heard\"" else "ഏതെങ്കിലും വാക്ക് പറഞ്ഞാൽ (അല്ലെങ്കിൽ Stop / Mathi / Ezhunettu) അലാം നിർത്തും."
+
+            val offErr = WakeUpService.offlineVoiceError
+            if (offErr.isNotBlank()) {
+                offlineWarnView.visibility = android.view.View.VISIBLE
+                val detail = WakeUpService.offlineVoiceDetail
+                offlineWarnView.text = if (detail.isNotBlank()) "$offErr\n($detail)" else offErr
+                heardView.text = "താഴെയുള്ള STOP അല്ലെങ്കിൽ Snooze ബട്ടൺ ഉപയോഗിക്കുക."
+            } else {
+                offlineWarnView.visibility = android.view.View.GONE
+                val heard = WakeUpService.lastHeard
+                heardView.text = if (heard.isNotBlank()) {
+                    "കേട്ടത്: \"$heard\"  ·  \"എഴുന്നേറ്റു\" / \"Stop\" അല്ലെങ്കിൽ \"സ്നൂസ്\" പറയൂ."
+                } else {
+                    "\"എഴുന്നേറ്റു\" / \"Stop\" (നിർത്താൻ)  ·  \"സ്നൂസ്\" / \"5 മിനിറ്റ്\" (Snooze)"
+                }
+            }
             uiHandler.postDelayed(this, 450L)
         }
     }
@@ -193,12 +208,30 @@ class WakeUpActivity : Activity() {
         card.addView(statusView)
 
         heardView = TextView(this).apply {
-            text = "ഏതെങ്കിലും വാക്ക് പറഞ്ഞാൽ അലാം നിർത്തും."
+            text = "\"എഴുന്നേറ്റു\" / \"Stop\" (നിർത്താൻ)  ·  \"സ്നൂസ്\" / \"5 മിനിറ്റ്\" (Snooze)"
             setTextColor(Color.parseColor("#CCAFA8"))
             textSize = 13f
             gravity = Gravity.CENTER
         }
         card.addView(heardView)
+
+        offlineWarnView = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#FFE082"))
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundedBg(Color.parseColor("#44FF9800"), Color.parseColor("#99FFB74D"), 14)
+            visibility = android.view.View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+        }
+        card.addView(offlineWarnView)
 
         root.addView(card)
 

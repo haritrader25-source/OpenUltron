@@ -3,6 +3,7 @@ import {
   cancelPendingReminder,
   getBriefingConfig,
   getNotifReaderStatus,
+  getOfflineAlarmStatus,
   getOverlayStatus,
   listPendingReminders,
   openAppInfoSettings,
@@ -12,6 +13,7 @@ import {
   saveNotifReaderConfig,
   type BriefingConfig,
   type NotifReaderConfig,
+  type OfflineAlarmStatus,
   type PendingReminderItem,
 } from '../lib/phone';
 
@@ -32,6 +34,8 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
   const [briefMsg, setBriefMsg] = useState('');
   const [overlayGranted, setOverlayGranted] = useState(false);
   const [reminders, setReminders] = useState<PendingReminderItem[]>([]);
+  const [offlineStatus, setOfflineStatus] = useState<OfflineAlarmStatus | null>(null);
+  const [offlineChecking, setOfflineChecking] = useState(false);
   const [notif, setNotif] = useState<NotifReaderConfig>({
     permissionGranted: false,
     enabled: false,
@@ -41,10 +45,18 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     muteDuringCall: true,
   });
 
+  const checkOfflineVoice = () => {
+    setOfflineChecking(true);
+    void getOfflineAlarmStatus()
+      .then(setOfflineStatus)
+      .finally(() => setOfflineChecking(false));
+  };
+
   const refreshPerms = () => {
     void getNotifReaderStatus().then(setNotif);
     void getOverlayStatus().then((r) => setOverlayGranted(!!r.granted));
     void listPendingReminders().then(setReminders);
+    checkOfflineVoice();
   };
 
   useEffect(() => {
@@ -86,6 +98,51 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     <>
       <fieldset>
         <legend>Alarms &amp; Reminders ({reminders.length})</legend>
+        <div
+          style={{
+            padding: '8px 10px',
+            borderRadius: 12,
+            background: 'rgba(255,255,255,0.05)',
+            marginBottom: 8,
+            fontSize: 12,
+            lineHeight: 1.5,
+          }}
+        >
+          <div>
+            Offline alarm voice:{' '}
+            <b style={{ color: offlineStatus?.ready ? '#9ef0b0' : '#ffb8a0' }}>
+              {offlineChecking ? 'Checking...' : offlineStatus?.ready ? 'Ready' : 'Not ready'}
+            </b>
+          </div>
+          <div>
+            Offline Malayalam TTS:{' '}
+            <b style={{ color: offlineStatus?.ttsMlOfflineReady ? '#9ef0b0' : '#ffb8a0' }}>
+              {offlineChecking
+                ? 'Checking...'
+                : offlineStatus?.ttsMlOfflineReady
+                  ? `Ready${offlineStatus.ttsMlVoiceName ? ` (${offlineStatus.ttsMlVoiceName})` : ''}`
+                  : 'Not ready'}
+            </b>
+          </div>
+          {offlineStatus && (
+            <div style={{ fontSize: 11, opacity: 0.78, marginTop: 4 }}>
+              SDK {offlineStatus.androidSdk || '?'} · On-device: {offlineStatus.onDeviceAvailable ? 'yes' : 'no'} · ml-IN installed:{' '}
+              {offlineStatus.hasMlInstalled ? 'yes' : 'no'}
+              {offlineStatus.installedLanguages.length > 0 && ` · [${offlineStatus.installedLanguages.join(', ')}]`}
+              {offlineStatus.error && (
+                <div style={{ color: '#ffb8a0', marginTop: 2 }}>Debug: {offlineStatus.error}</div>
+              )}
+              {offlineStatus.lastRecognizerError && (
+                <div style={{ color: '#ffd180', marginTop: 2 }}>Last alarm err: {offlineStatus.lastRecognizerError}</div>
+              )}
+            </div>
+          )}
+          <div style={{ marginTop: 6 }}>
+            <button type="button" className="jv-reset" style={{ height: 32, padding: '0 10px', fontSize: 12 }} onClick={checkOfflineVoice} disabled={offlineChecking}>
+              Check offline voice
+            </button>
+          </div>
+        </div>
         {reminders.length === 0 ? (
           <p className="jv-hint">No pending alarms or reminders.</p>
         ) : (

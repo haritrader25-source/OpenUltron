@@ -791,6 +791,42 @@ export async function saveNotifReaderConfig(cfg: Omit<NotifReaderConfig, 'permis
   return invoke<NotifReaderConfig>('plugin:ultronvoice|notif_reader_set_config', cfg);
 }
 
+export type OfflineAlarmStatus = {
+  ready: boolean;
+  error: string;
+  androidSdk: number;
+  micPermission: boolean;
+  onDeviceAvailable: boolean;
+  hasMlInstalled: boolean;
+  installedLanguages: string[];
+  pendingLanguages: string[];
+  supportedLanguages: string[];
+  ttsMlOfflineReady: boolean;
+  ttsMlVoiceName: string;
+  lastRecognizerError: string;
+};
+
+export async function getOfflineAlarmStatus(): Promise<OfflineAlarmStatus> {
+  try {
+    return await invoke<OfflineAlarmStatus>('plugin:ultronvoice|offline_alarm_status');
+  } catch (e) {
+    return {
+      ready: false,
+      error: e instanceof Error ? e.message : String(e),
+      androidSdk: 0,
+      micPermission: false,
+      onDeviceAvailable: false,
+      hasMlInstalled: false,
+      installedLanguages: [],
+      pendingLanguages: [],
+      supportedLanguages: [],
+      ttsMlOfflineReady: false,
+      ttsMlVoiceName: '',
+      lastRecognizerError: '',
+    };
+  }
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);

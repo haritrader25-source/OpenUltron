@@ -140,15 +140,15 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.12 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.13 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Critical reminder intent fix: CREATE ('ormippikkanam / remind cheyyanam / parayanam' + time) now wins over cancel words." \
-            "- Negation scope fix: 'alarm venda' / 'voice lude' sets a voice-only reminder (no alarm sound, no snooze screen) instead of cancelling." \
-            "- Cancel intent only triggers when cancelling the reminder itself ('reminder venda / cancel cheyyu / ozhivakku') with no new time/task." \
-            "- Added daily recurring reminders ('Daily / ella divasavum') with automatic next-day rescheduling + reboot roll-forward, and extra time formats (9.50pm, 9:50, '9 mani 50', 'onpathu ara')." \
-            "- Duplicate/similar reminders update the existing entry instead of creating duplicates; confirmations use proper Malayalam script with time, task, daily, and voice-only." \
-            "- Hidden reminder/alarm debug log lines (e.g. 'reminder:cancelled count=0 reason=none_pending') from the chat UI (kept in logs only)." \
+            "- Offline alarm voice fix (Android 12+/13+/15, no Vosk): alarm ringing now uses strictly on-device SpeechRecognizer (createOnDeviceSpeechRecognizer, ml-IN, EXTRA_PREFER_OFFLINE=true) with zero cloud fallback." \
+            "- Limited vocabulary matching only (English/Manglish + Malayalam script): Stop ('ezhunettu/eneettu/stop/nirthu/mathi/off cheyyu') and Snooze ('snooze/kurach kazhinju/5 minute/pinne/kurachude'); random speech no longer stops the alarm." \
+            "- Auto-starts offline listening immediately when alarm rings, loops continuously after no-match/recoverable errors, and ducks alarm tone volume in a cycle and on speech detection." \
+            "- Alarm screen shows clear Malayalam warning ('വോയ്‌സ് പ്രവർത്തിക്കില്ല, ബട്ടൺ അമർത്തണം.') if on-device ml-IN recognition is unavailable; STOP/Snooze buttons remain active." \
+            "- Settings > Alarms & Reminders now shows 'Offline alarm voice: Ready / Not ready' (verified via checkRecognitionSupport), installed on-device languages, offline Malayalam TTS voice status, and exact debug error." \
+            "- Morning briefing silently skips weather/news when offline while still speaking greeting, reminders, and local earnings/expenses." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

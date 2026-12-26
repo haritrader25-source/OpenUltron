@@ -1567,6 +1567,13 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun offlineAlarmStatus(invoke: Invoke) {
+        WakeUpService.checkOfflineAlarmReadiness(activity, if (ttsReady) tts else null) { json ->
+            invoke.resolve(JSObject(json.toString()))
+        }
+    }
+
+    @Command
     fun notifReaderStatus(invoke: Invoke) {
         invoke.resolve(JSObject(UltronNotificationListener.getConfigJson(activity).toString()))
     }

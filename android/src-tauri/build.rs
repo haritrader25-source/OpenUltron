@@ -54,6 +54,7 @@ fn main() {
                     "expense_spoken_summary",
                     "reminders_list",
                     "reminders_cancel",
+                    "offline_alarm_status",
                     "notif_reader_status",
                     "notif_reader_open_settings",
                     "notif_reader_set_config",
