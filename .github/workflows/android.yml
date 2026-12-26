@@ -55,8 +55,8 @@ jobs:
       - name: Compute monotonic version
         run: |
           RUN_NUM="${{ github.run_number }}"
-          PATCH=$(( RUN_NUM - 32 ))
-          if [ "$PATCH" -lt 7 ]; then PATCH=7; fi
+          PATCH=$(( RUN_NUM - 33 ))
+          if [ "$PATCH" -lt 8 ]; then PATCH=8; fi
           VERSION_NAME="1.0.${PATCH}"
           VERSION_CODE=$(( 1000000 + RUN_NUM ))
           APK_NAME="Ultron-${VERSION_NAME}.apk"
@@ -138,20 +138,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${ULTRON_VERSION_NAME}"
-          NOTES="Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.7 without uninstalling, data preserved).
-
-Changelog:
-- Fix alarm/reminder intent routing for Malayalam, Manglish & English (vilikkanam, alarm set cheyyu, remind cheyyu, wake me at, vilichunarthanam, ezhunelppikkanam).
-- Strict local-timezone time parsing & past-time detection (never silently accepts past times like 4:17 at 4:19; asks about tomorrow with exact date).
-- Never fake-confirms alarms: confirms with exact date + time ONLY after AlarmManager succeeds.
-- Pending Alarms & Reminders list in Settings with Cancel button; reboot, update & timezone rescheduling.
-- NEW Wake-up Talk Mode: full-screen lock-screen WakeUpActivity, AlarmManager.setAlarmClock, DND/silent bypass on STREAM_ALARM, gradually increasing volume (30% -> 100%), varied Malayalam TTS lines + alarm tone bursts, simultaneous mic stop/snooze (any speech or Stop/Mathi/Ezhunettu stops immediately; 5 min koode/snooze reschedules +5 min), 10-minute auto-stop safety limit."
+          NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
+          printf '%s\n' \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.7 without uninstalling, data preserved)." \
+            "" \
+            "Changelog:" \
+            "- Fix alarm/reminder intent routing for Malayalam, Manglish & English (vilikkanam, alarm set cheyyu, remind cheyyu, wake me at, vilichunarthanam, ezhunelppikkanam)." \
+            "- Strict local-timezone time parsing & past-time detection (never silently accepts past times like 4:17 at 4:19; asks about tomorrow with exact date)." \
+            "- Never fake-confirms alarms: confirms with exact date + time ONLY after AlarmManager succeeds." \
+            "- Pending Alarms & Reminders list in Settings with Cancel button; reboot, update & timezone rescheduling." \
+            "- NEW Wake-up Talk Mode: full-screen lock-screen WakeUpActivity, AlarmManager.setAlarmClock, DND/silent bypass on STREAM_ALARM, gradually increasing volume (30% -> 100%), varied Malayalam TTS lines + alarm tone bursts, simultaneous mic stop/snooze (any speech or Stop/Mathi/Ezhunettu stops immediately; 5 min koode/snooze reschedules +5 min), 10-minute auto-stop safety limit." \
+            > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
           else
             gh release create "$TAG" "dist/${ULTRON_APK_NAME}" \
               --title "Ultron ${ULTRON_VERSION_NAME}" \
-              --notes "$NOTES" \
+              --notes-file "$NOTES_FILE" \
               --target "${{ github.sha }}"
           fi
 
