@@ -2128,12 +2128,12 @@ class WakeWordService : Service() {
                 debugState = "Briefing..."
                 worker.execute {
                     val brief = DailyBriefing.generate(this)
-                    recordHeadlessTurn(commandText, ManglishDisplay.toDisplayManglish(brief))
+                    recordHeadlessTurn(commandText, brief)
                     speakHeadlessly(ManglishDisplay.normalizeSpeechNumbersMl(brief))
                 }
                 return
             }
-            val localDisplay = ManglishDisplay.toDisplayManglish(local.reply)
+            val localDisplay = local.reply
             val localSpeech = local.speechReply.ifBlank { local.reply }
             recordHeadlessTurn(commandText, localDisplay)
             speakHeadlessly(localSpeech)
@@ -2151,7 +2151,7 @@ class WakeWordService : Service() {
                 Log.i(TAG, mediaPlan.log)
                 ReminderDebugLog.append(this, mediaPlan.log)
                 if (mediaPlan.notInstalled) {
-                    val mediaDisplay = ManglishDisplay.toDisplayManglish(mediaPlan.confirmText)
+                    val mediaDisplay = ManglishDisplay.toDisplayMalayalam(mediaPlan.confirmText)
                     ConversationContext.recordTurn(this, commandText, mediaDisplay)
                     recordHeadlessTurn(commandText, mediaDisplay)
                     speakHeadlessly(mediaPlan.confirmText)
@@ -2164,7 +2164,7 @@ class WakeWordService : Service() {
                     mediaPlan.videoId,
                     mediaPlan.url
                 )
-                val resDisplay = ManglishDisplay.toDisplayManglish(result.spokenText)
+                val resDisplay = ManglishDisplay.toDisplayMalayalam(result.spokenText)
                 ConversationContext.recordTurn(this, commandText, resDisplay)
                 recordHeadlessTurn(commandText, resDisplay)
                 speakHeadlessly(result.spokenText)
@@ -2173,7 +2173,7 @@ class WakeWordService : Service() {
 
             val routes = pickHeadlessRoute(readVaultJson())
             if (routes.isEmpty()) {
-                val msg = "Please add a Gemini API key in the app first."
+                val msg = "ദയവായി ആദ്യം ആപ്പിൽ ഒരു Gemini API key ചേർക്കുക."
                 recordHeadlessTurn(commandText, msg)
                 speakHeadlessly(msg)
                 return@execute
@@ -2194,7 +2194,7 @@ class WakeWordService : Service() {
                 null
             }
             if (fetchedWeb != null && !fetchedWeb.ok && isNewsQuery) {
-                val failDisplay = "News kittiyilla, veendum nokkatte?"
+                val failDisplay = "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"
                 val failSpeech = "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"
                 Log.w(TAG, "Headless news fetch failed for \"$commandText\"; returning fallback without calling Gemini")
                 ConversationContext.recordTurn(this, commandText, failDisplay)
@@ -2276,8 +2276,8 @@ class WakeWordService : Service() {
                         val displayReply: String
                         val speechReply: String
                         if (fetchedWeb != null && fetchedWeb.ok && evasiveRe.containsMatchIn(dual.display)) {
-                            val rawFallback = "Innathe update ithaanu: " + fetchedWeb.snippets.take(4).joinToString(". ")
-                            displayReply = ManglishDisplay.toDisplayManglish(rawFallback)
+                            val rawFallback = "ഇന്നത്തെ അപ്ഡേറ്റ് ഇതാണ്: " + fetchedWeb.snippets.take(4).joinToString(". ")
+                            displayReply = rawFallback
                             speechReply = ManglishDisplay.toSpeechMalayalam(rawFallback)
                         } else {
                             displayReply = dual.display
@@ -2285,7 +2285,6 @@ class WakeWordService : Service() {
                         }
                         Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (json=${dual.isJson}, dispLen=${displayReply.length}, speechMl=${ManglishDisplay.hasMalayalamScript(speechReply)})")
                         ConversationContext.recordTurn(this, commandText, displayReply)
-                        // LockedChatHistory stores strictly Latin Manglish; TTS receives ONLY the Malayalam speech field.
                         recordHeadlessTurn(commandText, displayReply)
                         speakHeadlessly(speechReply)
                         return@execute
@@ -2296,8 +2295,8 @@ class WakeWordService : Service() {
                     conn?.disconnect()
                 }
             }
-            val failDisplay = if (isNewsQuery) "News kittiyilla, veendum nokkatte?" else "Sorry, I could not reach the brain right now."
-            val failSpeech = if (isNewsQuery) "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?" else failDisplay
+            val failDisplay = if (isNewsQuery) "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?" else "ക്ഷമിക്കണം, ഇപ്പോൾ ബ്രെയിനുമായി ബന്ധപ്പെടാൻ കഴിഞ്ഞില്ല."
+            val failSpeech = failDisplay
             recordHeadlessTurn(commandText, failDisplay)
             speakHeadlessly(failSpeech)
         }

@@ -26,7 +26,7 @@ import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { fly, pilotState } from '../lib/pilot';
 import { fetchFactsResult, getLastLookup, memoryCommand, memoryNote, wants } from '../lib/skills';
-import { extractPartialDisplay, hasMalayalamScript, isMalayalamOrManglish, parseDualReply, toDisplayManglish, toSpeechMalayalam } from '../lib/manglish';
+import { extractPartialDisplay, hasMalayalamScript, isMalayalamOrManglish, parseDualReply, toDisplayMalayalam, toSpeechMalayalam } from '../lib/manglish';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -242,31 +242,32 @@ function systemPrompt(
         ? 'The user explicitly asked for details/explanation, so give a detailed, engaging spoken answer in 6 to 10 sentences covering story, key facts, and examples.'
         : 'Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics.';
   const newsRule = isNewsQuery
-    ? ' NEWS FORMAT: Summarize ONLY the fetched headlines below as raw JSON {"display":"<short Latin Manglish ONLY, zero Malayalam Unicode script>","speech":"<exact same summary in proper Malayalam script with numbers/dates as Malayalam words>"}. Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. NEVER end with "kooduthal veno?".'
+    ? ' NEWS FORMAT: Summarize ONLY the fetched headlines below as raw JSON {"display":"<short clear proper Malayalam script>","speech":"<same text in proper Malayalam script with numbers/dates as Malayalam words if helpful>"}. English names like Kochi Update/Ultron/app names may stay in English. Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. NEVER end with "കൂടുതൽ വേണോ?".'
     : '';
   const weatherRule = isWeatherQuery
-    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply inside raw JSON {"display":"<Latin Manglish ONLY>","speech":"<proper Malayalam script with numbers as Malayalam words>"}. NEVER ask "humidity venamo?".'
+    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply inside raw JSON {"display":"<proper Malayalam script>","speech":"<same text in proper Malayalam script with numbers as Malayalam words if helpful>"}. NEVER ask "ഹ്യുമിഡിറ്റി വേണോ?".'
     : '';
   const latestRule = isLatestQuery && !isNewsQuery
-    ? ' For latest news/trailers/releases/current questions: answer ONLY from the web search results provided below as raw JSON {"display":"<Latin letters ONLY>","speech":"<proper Malayalam script with numbers/dates as Malayalam words if Malayalam, else English>"} with exact name and date. NEVER tell the user to check Manorama, Indian Express, or any website. If not found, return {"display":"News kittiyilla, veendum nokkatte?","speech":"ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"}.'
+    ? ' For latest news/trailers/releases/current questions: answer ONLY from the web search results provided below as raw JSON {"display":"<proper Malayalam script if Malayalam/Manglish, else English>","speech":"<same text in proper Malayalam script with numbers/dates as Malayalam words if Malayalam/Manglish, else English>"} with exact name and date. NEVER tell the user to check Manorama, Indian Express, or any website. If not found, return {"display":"ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?","speech":"ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?"}.'
     : '';
   const styleRules =
     (isLongUpdate || isNewsQuery || isWeatherQuery
-      ? 'Finish cleanly after giving the full update; do NOT end with "kooduthal veno?" or generic questions. '
-      : 'When useful, end with one short practical suggestion (for example, "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ') +
+      ? 'Finish cleanly after giving the full update; do NOT end with "കൂടുതൽ വേണോ?" or generic questions. '
+      : 'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?"), otherwise finish cleanly without generic questions. ') +
     'NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, Google, or any website for updates — answer strictly from the fetched data provided. ' +
-    'Never claim to set or confirm an alarm, wake-up call, reminder, or timer (NEVER say "alarm set cheythu", "vilikkaam", "ormippikkaam", or "set aayi") — only the native AlarmManager scheduler does that after scheduling succeeds. ' +
-    'Never say "nokkam" or "pattum" or claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher executes and verifies apps. ' +
+    'Never claim to set or confirm an alarm, wake-up call, reminder, or timer (NEVER say "അലാം set ചെയ്തു", "വിളിക്കാം", "ഓർമ്മിപ്പിക്കാം", or "set ആയി") — only the native AlarmManager scheduler does that after scheduling succeeds. ' +
+    'Never say "നോക്കാം" or "പറ്റും" or claim you already opened, played, or loaded a YouTube/Spotify video (like "പ്ലേ ചെയ്തു" or "വീഡിയോ ലോഡ് ആയി") — only the native launcher executes and verifies apps. ' +
     'Never use markdown, lists, code blocks, or emoji inside either field. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
       'You are Ultron, a friendly, sharp personal AI assistant speaking out loud. ' +
       'STRICT DUAL OUTPUT JSON RULE: ALWAYS reply with a single raw JSON object and NO markdown fences, NO extra text outside the braces: ' +
       '{"display":"<screen text>","speech":"<TTS text>"}. ' +
-      '1) "display" (shown on screen ONLY): For Malayalam/Manglish replies, write natural, casual spoken Manglish using ONLY Latin letters (A-Z, a-z, 0-9, basic punctuation) — ZERO Malayalam Unicode characters (U+0D00-U+0D7F). ' +
-      '2) "speech" (sent to TTS ONLY, never shown): For Malayalam/Manglish replies, write the EXACT same reply in proper Malayalam script (ml-IN, e.g. "ഇന്നത്തെ കൊച്ചി വാർത്തകൾ ഇതാണ്...") with ALL numbers, times, dates, temperatures, percentages, and prices written as Malayalam words for accurate pronunciation. ' +
-      'If the user speaks English, put natural conversational English in both "display" and "speech". ' +
-      'Always address the user casually like a friend using "nee" — NEVER use formal "thangal" or "ningal". ' +
+      '1) For Malayalam OR Manglish user input (even if the user types in Manglish/Latin letters), understand it naturally and write BOTH "display" and "speech" in proper Malayalam script (ml-IN, e.g. "ഇന്നത്തെ Kochi Update ഇതാണ്..."). "display" and "speech" can be the same Malayalam script text. ' +
+      '2) English words like Kochi Update, Ultron, and app names (YouTube, Spotify, WhatsApp) can stay in English where natural. ' +
+      '3) In "speech", write numbers, times, dates, temperatures, percentages, and prices as Malayalam words where helpful for accurate pronunciation. ' +
+      'If the user speaks pure English, put natural conversational English in both "display" and "speech". ' +
+      'Always address the user casually like a friend using "നീ" — NEVER use formal "താങ്കൾ" or "നിങ്ങൾ". ' +
       `${length} ${styleRules}${newsRule}${weatherRule}${latestRule}` +
       (brief ? 'Keep the phrasing direct and easy to read aloud. ' : '') +
       topicNote +
@@ -831,7 +832,7 @@ export function UltronPage() {
     (line: Line) =>
       setLog((l) => [
         ...l.slice(-60),
-        line.role === 'ultron' ? { ...line, text: toDisplayManglish(line.text) } : line,
+        line.role === 'ultron' ? { ...line, text: toDisplayMalayalam(line.text) } : line,
       ]),
     [],
   );
@@ -1147,7 +1148,7 @@ export function UltronPage() {
           return void speakNative(ttsText, lang)
             .catch((e) => {
               console.warn('[ultron] speakNative failed:', e);
-              setLog((l) => [...l, { role: 'system', text: `Voice error: ${(e as Error)?.message ?? e}` }]);
+              setLog((l) => [...l, { role: 'system', text: `വോയ്സ് പിശക്: ${(e as Error)?.message ?? e}` }]);
             })
             .then(resolve);
         }
@@ -1244,7 +1245,7 @@ export function UltronPage() {
       if (local?.handled && local.intent === 'tool_briefing') {
         const briefing = await getDailyBriefingDual();
         if (runId !== runIdRef.current) return;
-        say({ role: 'ultron', text: toDisplayManglish(briefing.text) });
+        say({ role: 'ultron', text: toDisplayMalayalam(briefing.text) });
         void getLocalActivityLog().then(setLocalActivity);
         go('speaking');
         await playBrowser(briefing.speech || briefing.text, runId);
@@ -1268,7 +1269,7 @@ export function UltronPage() {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
         }
-        say({ role: 'ultron', text: toDisplayManglish(local.reply) });
+        say({ role: 'ultron', text: toDisplayMalayalam(local.reply) });
         go('speaking');
         await playBrowser(local.speechReply || local.reply, runId);
         if (runId !== runIdRef.current) return;
@@ -1433,7 +1434,7 @@ export function UltronPage() {
       const fetchedWeb = needWebFacts && !isFollowUp ? await fetchFactsResult(text, abort.signal) : null;
       if (runId !== runIdRef.current) return;
       if (fetchedWeb && fetchedWeb.matched && !fetchedWeb.ok && (fetchedWeb.kind === 'news' || isNewsQuery)) {
-        const failDisplay = 'News kittiyilla, veendum nokkatte?';
+        const failDisplay = 'ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?';
         const failSpeech = 'ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?';
         say({ role: 'ultron', text: failDisplay });
         historyRef.current.push({ role: 'assistant', content: failDisplay });
@@ -1446,7 +1447,7 @@ export function UltronPage() {
       }
       const savedFollowUpNote =
         isFollowUp && savedLookup.results
-          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic as raw JSON {"display":"<Latin Manglish ONLY, zero Malayalam script>","speech":"<proper Malayalam script with numbers as Malayalam words>"} without dropping it or asking "kooduthal veno?".`
+          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic as raw JSON {"display":"<proper Malayalam script>","speech":"<same text in proper Malayalam script with numbers as Malayalam words if helpful>"} without dropping it or asking "കൂടുതൽ വേണോ?".`
           : '';
       const known =
         (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
@@ -1524,7 +1525,7 @@ export function UltronPage() {
       if (runId !== runIdRef.current) return;
       if (!isSynced() && !alone.length) {
         historyRef.current.pop();
-        say({ role: 'system', text: 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
+        say({ role: 'system', text: 'ആദ്യം ഒരു ബ്രെയിൻ ചേർക്കുക: PC ലിങ്ക് ചെയ്യൂ, ഒരു സൗജന്യ AI key ചേർക്കൂ, അല്ലെങ്കിൽ ഈ ഫോണിൽ Gemma ഉപയോഗിക്കൂ.' });
         setSetup('start');
         abortRef.current = null;
         return finishTurn('tts_done');
@@ -1535,7 +1536,7 @@ export function UltronPage() {
       let jsonMode = false;
       let streamedAnySpeech = false;
       say({ role: 'ultron', text: '' });
-      // Show Latin Manglish on screen; keep TTS strictly on the Malayalam `speech` field.
+      // Show proper Malayalam script on screen; keep TTS strictly on the Malayalam `speech` field.
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
@@ -1545,7 +1546,7 @@ export function UltronPage() {
         }
         if (jsonMode) {
           const partialDisplay = extractPartialDisplay(full);
-          const displayShown = partialDisplay ? toDisplayManglish(cleanForSpeech(partialDisplay, s.creator)) : '';
+          const displayShown = partialDisplay ? toDisplayMalayalam(cleanForSpeech(partialDisplay, s.creator)) : '';
           replyRef.current = displayShown;
           if (displayShown) {
             setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: displayShown }]);
@@ -1553,7 +1554,7 @@ export function UltronPage() {
           return;
         }
         const shown = cleanForSpeech(full, s.creator);
-        const displayShown = toDisplayManglish(shown);
+        const displayShown = toDisplayMalayalam(shown);
         spokenRef.current = shown;
         replyRef.current = displayShown;
         setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: displayShown }]);
@@ -1668,11 +1669,11 @@ export function UltronPage() {
         let displayCandidate = cleanForSpeech(dual.display, s.creator);
         let speechCandidate = cleanForSpeech(dual.speech, s.creator);
         if (fetchedWeb && fetchedWeb.ok && fetchedWeb.items.length > 0 && evasiveRe.test(displayCandidate)) {
-          const fallbackRaw = `Innathe update ithaanu: ${fetchedWeb.items.slice(0, 4).join('. ')}`;
-          displayCandidate = toDisplayManglish(fallbackRaw);
+          const fallbackRaw = `ഇന്നത്തെ അപ്ഡേറ്റ് ഇതാണ്: ${fetchedWeb.items.slice(0, 4).join('. ')}`;
+          displayCandidate = fallbackRaw;
           speechCandidate = toSpeechMalayalam(fallbackRaw);
         }
-        const displayFinal = toDisplayManglish(displayCandidate);
+        const displayFinal = toDisplayMalayalam(displayCandidate);
         const needsMlSpeech = isMalayalamReply(displayFinal) || isMalayalamOrManglish(displayFinal) || hasMalayalamScript(speechCandidate);
         const speechFinal = needsMlSpeech
           ? toSpeechMalayalam(speechCandidate || displayFinal)
@@ -1697,8 +1698,8 @@ export function UltronPage() {
         orbBeat('doneAt');
       }
       orbRef.current.effort = 'easy';
-      // History goes back to the cloud, so store it without the creator's name and strictly as Latin Manglish.
-      const historyText = toDisplayManglish(cleanForSpeech(full).trim());
+      // History goes back to the cloud without the creator's name, preserving Malayalam script.
+      const historyText = toDisplayMalayalam(cleanForSpeech(full).trim());
       if (historyText) {
         historyRef.current.push({ role: 'assistant', content: historyText });
         if (historyRef.current.length > HISTORY_LIMIT * 2) {
@@ -1722,7 +1723,7 @@ export function UltronPage() {
       const runId = ++runIdRef.current;
       const s = settingsRef.current;
       const dual = parseDualReply(text);
-      const displayShown = toDisplayManglish(cleanForSpeech(dual.display, s.creator));
+      const displayShown = toDisplayMalayalam(cleanForSpeech(dual.display, s.creator));
       const speechShown = isMalayalamReply(displayShown) || isMalayalamOrManglish(displayShown) || hasMalayalamScript(dual.speech)
         ? toSpeechMalayalam(cleanForSpeech(dual.speech || displayShown, s.creator))
         : cleanForSpeech(dual.speech || displayShown, s.creator);
@@ -2022,7 +2023,7 @@ export function UltronPage() {
     if (!onPhone()) return;
     void getExpenseSpokenSummaryDual().then((summary) => {
       if (!summary.text && !summary.speech) return;
-      const displayText = toDisplayManglish(summary.text || summary.speech);
+      const displayText = toDisplayMalayalam(summary.text || summary.speech);
       const speechText = toSpeechMalayalam(summary.speech || summary.text);
       say({ role: 'ultron', text: displayText });
       go('speaking');

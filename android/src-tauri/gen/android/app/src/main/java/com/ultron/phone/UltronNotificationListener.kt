@@ -164,17 +164,17 @@ class UltronNotificationListener : NotificationListenerService() {
         val shortText = text.take(140)
         val spoken = when {
             isCall -> {
-                val who = title.ifEmpty { "Unknown" }
-                "$who aanu vilikkunnath."
+                val who = title.ifEmpty { "അജ്ഞാതൻ" }
+                "$who ആണ് വിളിക്കുന്നത്."
             }
             isWhatsApp -> {
-                val who = title.ifEmpty { "Someone" }
-                if (shortText.isNotEmpty()) "$who-nte WhatsApp message: $shortText"
-                else "$who-nte WhatsApp message vannu."
+                val who = title.ifEmpty { "ആരോ" }
+                if (shortText.isNotEmpty()) "$who-ന്റെ WhatsApp മെസ്സേജ്: $shortText"
+                else "$who-ന്റെ WhatsApp മെസ്സേജ് വന്നു."
             }
             else -> {
                 val who = title.ifEmpty { pkg.substringAfterLast('.') }
-                if (shortText.isNotEmpty()) "$who: $shortText" else "$who notification."
+                if (shortText.isNotEmpty()) "$who: $shortText" else "$who നോട്ടിഫിക്കേഷൻ."
             }
         }
 

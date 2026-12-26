@@ -1455,7 +1455,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             val raw = DailyBriefing.generate(activity)
             invoke.resolve(
                 JSObject()
-                    .put("text", ManglishDisplay.toDisplayManglish(raw))
+                    .put("text", raw)
                     .put("speech", ManglishDisplay.toSpeechMalayalam(raw))
             )
         }.start()
@@ -1544,7 +1544,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         val raw = ExpenseStore.spokenMonthlySummary(activity, useMl = true, monthPrefix = month)
         invoke.resolve(
             JSObject()
-                .put("text", ManglishDisplay.toDisplayManglish(raw))
+                .put("text", raw)
                 .put("speech", ManglishDisplay.toSpeechMalayalam(raw))
                 .put("month", month)
         )

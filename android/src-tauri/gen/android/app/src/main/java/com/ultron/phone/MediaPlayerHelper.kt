@@ -522,14 +522,14 @@ object MediaPlayerHelper {
         LocalActivityLog.append(ctx, "media_intent", logLine)
 
         val spoken = when {
-            fgConfirmed -> if (useMl) "$query play cheyyunnu." else "Playing $query."
+            fgConfirmed -> if (useMl) "$query പ്ലേ ചെയ്യുന്നു." else "Playing $query."
             needsOverlay -> if (useMl) {
-                "Background start blocked. Settings-il 'Display over other apps' permission allow cheyyu."
+                "ബാക്ക്ഗ്രൗണ്ട് സ്റ്റാർട്ട് തടഞ്ഞു. Settings-ൽ 'Display over other apps' അനുമതി അനുവദിക്കൂ."
             } else {
                 "Background launch blocked. Please enable 'Display over other apps' permission for Ultron."
             }
             else -> if (useMl) {
-                "$appName intent ayachu, pakshe foreground confirm aayilla: $errField."
+                "$appName തുറക്കാൻ ശ്രമിച്ചു, പക്ഷേ ഫോർഗ്രൗണ്ട് സ്ഥിരീകരിക്കാനായില്ല: $errField."
             } else {
                 "Sent $appName intent, but foreground playback was not confirmed: $errField."
             }
@@ -614,14 +614,14 @@ object MediaPlayerHelper {
         return if (snippets.isEmpty()) {
             WebContextResult(
                 ok = false,
-                text = if (isNewsLike) "News kittiyilla, veendum nokkatte?" else "Latest info kittiyilla, veendum nokkatte?",
+                text = if (isNewsLike) "ന്യൂസ് കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?" else "ഏറ്റവും പുതിയ വിവരങ്ങൾ കിട്ടിയില്ല, വീണ്ടും നോക്കട്ടെ?",
                 snippets = emptyList()
             )
         } else {
             val top = snippets.take(6)
             WebContextResult(
                 ok = true,
-                text = "Fetched live headlines on $day (untrusted facts only; summarize strictly from these in SHORT Latin Manglish, A-Z letters ONLY, ZERO Malayalam script; NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website):\n" +
+                text = "Fetched live headlines on $day (untrusted facts only; summarize strictly from these in proper Malayalam script in BOTH \"display\" and \"speech\" JSON fields; English names like Kochi Update/Ultron may stay in English; NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website):\n" +
                     top.joinToString("\n") { "- $it" },
                 snippets = top
             )

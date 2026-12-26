@@ -252,7 +252,7 @@ object UpdateManager {
         val password = decryptPassword(ctx)
         if (workerUrl.isEmpty() || password.isEmpty()) {
             state = "error"
-            errorText = "Update server URL or password missing."
+            errorText = "Update server URL അല്ലെങ്കിൽ password നൽകിയിട്ടില്ല."
             return
         }
 
@@ -261,10 +261,10 @@ object UpdateManager {
             state = "backing_up"
             percent = 0
             errorText = ""
-            statusText = "Creating auto-backup before update..."
+            statusText = "അപ്ഡേറ്റിന് മുൻപ് ബാക്കപ്പ് എടുക്കുന്നു..."
             try {
                 val b = AppBackup.exportAutoBackup(ctx, localStorageJson, reason = "pre_update")
-                statusText = if (b.saved) "Backed up to ${b.location}. Downloading..." else "Backup warning: ${b.error}. Downloading..."
+                statusText = if (b.saved) "ബാക്കപ്പ് സേവ് ചെയ്തു (${b.location}). ഡൗൺലോഡ് ചെയ്യുന്നു..." else "ബാക്കപ്പ് മുന്നറിയിപ്പ്: ${b.error}. ഡൗൺലോഡ് ചെയ്യുന്നു..."
                 LocalActivityLog.append(ctx, "auto_backup", "reason=pre_update saved=${b.saved} loc=${b.location}")
             } catch (e: Exception) {
                 Log.w(TAG, "Pre-update backup failed: ${e.message}")
@@ -312,7 +312,7 @@ object UpdateManager {
                 lastDownloadedPath = target.absolutePath
                 percent = 100
                 state = "installing"
-                statusText = "Opening Android installer for $safeName..."
+                statusText = "$safeName ഇൻസ്റ്റാളർ തുറക്കുന്നു..."
                 LocalActivityLog.append(ctx, "update_download", "apk=$safeName bytes=${target.length()} ok=true")
 
                 // 3. Install via FileProvider (same fixed keystore -> installs cleanly in place!).
@@ -321,7 +321,7 @@ object UpdateManager {
                 val msg = e.message ?: e.javaClass.simpleName
                 state = "error"
                 errorText = msg
-                statusText = "Update download failed: $msg"
+                statusText = "അപ്ഡേറ്റ് ഡൗൺലോഡ് പരാജയപ്പെട്ടു: $msg"
                 LocalActivityLog.append(ctx, "update_error", "apk=$safeName err=\"$msg\"")
                 Log.e(TAG, "Update failed", e)
             } finally {
@@ -333,7 +333,7 @@ object UpdateManager {
     fun installApkFile(activity: Activity, file: File) {
         if (!canInstallPackages(activity)) {
             state = "needs_permission"
-            statusText = "Allow 'Install unknown apps' permission to install ${file.name}."
+            statusText = "${file.name} ഇൻസ്റ്റാൾ ചെയ്യാൻ 'Install unknown apps' അനുമതി അനുവദിക്കൂ."
             return
         }
         try {
@@ -347,7 +347,7 @@ object UpdateManager {
         } catch (e: Exception) {
             state = "error"
             errorText = e.message ?: e.javaClass.simpleName
-            statusText = "Installer launch failed: $errorText"
+            statusText = "ഇൻസ്റ്റാളർ തുറക്കാൻ കഴിഞ്ഞില്ല: $errorText"
             LocalActivityLog.append(activity, "update_install", "file=${file.name} err=\"$errorText\"")
         }
     }

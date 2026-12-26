@@ -469,7 +469,23 @@ function finalizeDualSpeech(display: string, rawSpeech: string): string {
   return needsMl ? toSpeechMalayalam(display) : display;
 }
 
-/** Parses Gemini's {"display":"...","speech":"..."} reply with safe fallbacks for both fields. */
+/** Returns proper Malayalam script for screen/chat display (keeps English as-is). */
+export function toDisplayMalayalam(text: string): string {
+  if (!text.trim()) return text;
+  if (hasMalayalamScript(text)) return text;
+  return isMalayalamOrManglish(text) ? manglishToMalayalam(text) : text;
+}
+
+function resolveDisplayMalayalam(rawDisplay: string, rawSpeech: string): string {
+  if (rawDisplay) {
+    if (hasMalayalamScript(rawDisplay)) return rawDisplay;
+    if (rawSpeech && hasMalayalamScript(rawSpeech)) return rawSpeech;
+    return isMalayalamOrManglish(rawDisplay) ? manglishToMalayalam(rawDisplay) : rawDisplay;
+  }
+  return rawSpeech;
+}
+
+/** Parses Gemini's {"display":"...","speech":"..."} reply: Malayalam script for BOTH display and speech. TTS logic unchanged. */
 export function parseDualReply(raw: string): DualReply {
   const trimmed = raw.trim();
   const unfenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
@@ -482,7 +498,7 @@ export function parseDualReply(raw: string): DualReply {
       if (parsed && typeof parsed === 'object' && (typeof parsed.display === 'string' || typeof parsed.speech === 'string')) {
         const rawDisplay = typeof parsed.display === 'string' ? parsed.display.trim() : '';
         const rawSpeech = typeof parsed.speech === 'string' ? parsed.speech.trim() : '';
-        const display = toDisplayManglish(rawDisplay || rawSpeech);
+        const display = resolveDisplayMalayalam(rawDisplay, rawSpeech);
         const speech = finalizeDualSpeech(display, rawSpeech);
         return { display, speech, isJson: true };
       }
@@ -493,14 +509,14 @@ export function parseDualReply(raw: string): DualReply {
       if (dm || sm) {
         const rawDisplay = dm ? unescapeJsonFragment(dm[1]).trim() : '';
         const rawSpeech = sm ? unescapeJsonFragment(sm[1]).trim() : '';
-        const display = toDisplayManglish(rawDisplay || rawSpeech);
+        const display = resolveDisplayMalayalam(rawDisplay, rawSpeech);
         const speech = finalizeDualSpeech(display, rawSpeech);
         return { display, speech, isJson: true };
       }
     }
   }
 
-  const display = toDisplayManglish(trimmed);
+  const display = toDisplayMalayalam(trimmed);
   const speech = isMalayalamOrManglish(trimmed) ? toSpeechMalayalam(trimmed) : trimmed;
   return { display, speech, isJson: false };
 }

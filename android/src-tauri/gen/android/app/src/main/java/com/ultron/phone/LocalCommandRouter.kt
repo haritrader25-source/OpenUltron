@@ -105,7 +105,7 @@ object LocalCommandRouter {
         }
         return RouteResult(
             intent = intent,
-            reply = ManglishDisplay.toDisplayManglish(text),
+            reply = ManglishDisplay.toDisplayMalayalam(text),
             log = log,
             speechReply = ManglishDisplay.toSpeechMalayalam(text),
         )

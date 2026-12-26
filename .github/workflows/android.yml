@@ -140,13 +140,13 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.9 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.10 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Voice pronunciation fix across all voice paths: every reply now uses dual {display, speech} — Latin Manglish on screen ONLY, proper Malayalam script (ml-IN) to TTS ONLY." \
-            "- Numbers, times, dates, temperatures, percentages, wind speed, and currency in Malayalam speech are normalized into Malayalam words for accurate pronunciation." \
-            "- If a reply omits the speech field, Manglish is deterministically transliterated to Malayalam script before TTS (pure English replies remain English)." \
-            "- Updated chat/voice, headless lock-screen voice, Wake-up Talk Mode, Daily Briefing, Kochi updates, Expense Tracker, and Alarm/Reminder paths to enforce the same rule." \
+            "- Display language update ONLY (TTS / voice pipeline untouched): screen and chat now show proper Malayalam script instead of Manglish." \
+            "- Gemini dual JSON now returns proper Malayalam script for both display and speech (they can be the same text); English names like Kochi Update, Ultron, and app names stay in English where natural." \
+            "- User input in Manglish is still understood and answered in proper Malayalam script on screen." \
+            "- Applied across chat, Kochi updates, Daily Briefing, Wake-up Talk Mode, Expense Tracker, notifications, locked chat history, and error messages." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

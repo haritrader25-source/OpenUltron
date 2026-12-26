@@ -213,7 +213,7 @@ object DailyBriefing {
 
         val text = parts.joinToString(" ")
         LocalActivityLog.append(context, "daily_briefing", "city=$city target=$target lang=ml ok=true")
-        ConversationContext.recordTurn(context, "good morning", ManglishDisplay.toDisplayManglish(text))
+        ConversationContext.recordTurn(context, "good morning", text)
         Log.i(TAG, "Malayalam briefing generated len=${text.length}")
         return text
     }

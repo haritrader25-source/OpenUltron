@@ -426,7 +426,7 @@ class WakeUpService : Service() {
             if (!finishing) {
                 ReminderDebugLog.append(this, "wakeup:auto_stop id=$alarmId reason=no_response")
                 LocalActivityLog.append(this, "wakeup_timeout", "no response after 10 min task=\"$currentTask\"")
-                LockedChatHistory.append(this, "wakeup-miss-$alarmId", "ultron", "⏰ Missed wake-up alarm: $currentTask (no response after 10 min)")
+                LockedChatHistory.append(this, "wakeup-miss-$alarmId", "ultron", "⏰ വേക്കപ്പ് അലാം നഷ്ടമായി: $currentTask (10 മിനിറ്റ് മറുപടിയില്ല)")
                 postMissedNotification()
                 finishWakeUp(reason = "no_response", spokenWrap = "", snooze = false)
             }
@@ -563,7 +563,7 @@ class WakeUpService : Service() {
         saveAndSetAlarmVolume(targetPct)
 
         val line = buildNextLine()
-        currentLine = ManglishDisplay.toDisplayManglish(line)
+        currentLine = line
         cycle += 1
         statusLabel = "Speaking (#$cycle)..."
         vibratePulse()
@@ -802,20 +802,20 @@ class WakeUpService : Service() {
             val log = "wakeup:snooze id=$scheduledId until=$clock reason=$reason"
             ReminderDebugLog.append(this, log)
             LocalActivityLog.append(this, "wakeup_snooze", log)
-            LockedChatHistory.append(this, "wakeup-snooze-$alarmId-${System.currentTimeMillis()}", "ultron", "⏰ Snoozed wake-up alarm until $clock")
+            LockedChatHistory.append(this, "wakeup-snooze-$alarmId-${System.currentTimeMillis()}", "ultron", "⏰ വേക്കപ്പ് അലാം $clock വരെ സ്നൂസ് ചെയ്തു.")
         } else {
             val log = "wakeup:stopped id=$alarmId reason=$reason elapsed=${elapsedSeconds}s"
             ReminderDebugLog.append(this, log)
             LocalActivityLog.append(this, "wakeup_stop", log)
             if (reason != "no_response") {
-                LockedChatHistory.append(this, "wakeup-done-$alarmId-${System.currentTimeMillis()}", "ultron", "⏰ Wake-up alarm stopped ($reason)")
+                LockedChatHistory.append(this, "wakeup-done-$alarmId-${System.currentTimeMillis()}", "ultron", "⏰ വേക്കപ്പ് അലാം നിർത്തി ($reason).")
             }
         }
 
         val t = tts
         if (spokenWrap.isNotBlank() && ttsReady && t != null) {
             statusLabel = if (snooze) "Snoozing 5 min..." else "Good morning!"
-            currentLine = ManglishDisplay.toDisplayManglish(spokenWrap)
+            currentLine = spokenWrap
             val isMl = ManglishDisplay.isMalayalamOrManglish(spokenWrap)
             val wrapSpeech = if (isMl) {
                 applyMalayalamLanguage(t)

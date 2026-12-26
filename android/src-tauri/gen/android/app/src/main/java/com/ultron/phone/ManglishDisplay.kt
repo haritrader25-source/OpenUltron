@@ -390,6 +390,22 @@ object ManglishDisplay {
         }
     }
 
+    /** Returns proper Malayalam script for screen/chat display (keeps English as-is). */
+    fun toDisplayMalayalam(text: String): String {
+        if (text.isBlank()) return text
+        if (hasMalayalamScript(text)) return text
+        return if (isMalayalamOrManglish(text)) manglishToMalayalam(text) else text
+    }
+
+    private fun resolveDisplayMalayalam(rawDisplay: String, rawSpeech: String): String {
+        if (rawDisplay.isNotEmpty()) {
+            if (hasMalayalamScript(rawDisplay)) return rawDisplay
+            if (rawSpeech.isNotEmpty() && hasMalayalamScript(rawSpeech)) return rawSpeech
+            return if (isMalayalamOrManglish(rawDisplay)) manglishToMalayalam(rawDisplay) else rawDisplay
+        }
+        return rawSpeech
+    }
+
     fun parseDualReply(raw: String): DualReply {
         val trimmed = raw.trim()
         val unfenced = trimmed
@@ -404,7 +420,7 @@ object ManglishDisplay {
                 val rawDisplay = obj.optString("display", "").trim()
                 val rawSpeech = obj.optString("speech", "").trim()
                 if (rawDisplay.isNotEmpty() || rawSpeech.isNotEmpty()) {
-                    val display = toDisplayManglish(rawDisplay.ifEmpty { rawSpeech })
+                    val display = resolveDisplayMalayalam(rawDisplay, rawSpeech)
                     val speech = finalizeDualSpeech(display, rawSpeech)
                     return DualReply(display, speech, isJson = true)
                 }
@@ -412,7 +428,7 @@ object ManglishDisplay {
                 // Fall through to plain fallback.
             }
         }
-        val display = toDisplayManglish(trimmed)
+        val display = toDisplayMalayalam(trimmed)
         val speech = if (isMalayalamOrManglish(trimmed)) toSpeechMalayalam(trimmed) else trimmed
         return DualReply(display, speech, isJson = false)
     }

@@ -101,7 +101,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val n = NotificationCompat.Builder(context, SILENT_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Ultron reminder")
+                .setContentTitle("Ultron റിമൈൻഡർ")
                 .setContentText(speech.ifBlank { task })
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setSilent(true)
@@ -118,7 +118,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val n = NotificationCompat.Builder(context, FALLBACK_SOUND_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Ultron reminder")
+                .setContentTitle("Ultron റിമൈൻഡർ")
                 .setContentText(speech.ifBlank { task })
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setSound(soundUri)
@@ -147,8 +147,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_TRIGGER) return
         val id = intent.getIntExtra(EXTRA_ID, 1)
-        val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "Reminder" }
-        val speech = intent.getStringExtra(EXTRA_SPEECH).orEmpty().ifBlank { "Time to $task." }
+        val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "റിമൈൻഡർ" }
+        val speech = intent.getStringExtra(EXTRA_SPEECH).orEmpty().ifBlank { "$task സമയം ആയി." }
         val mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { MODE_REMINDER }
 
         ReminderDebugLog.append(context, if (mode == MODE_WAKEUP) "wakeup:fired id=$id task=$task" else "reminder:fired id=$id task=$task")
@@ -159,7 +159,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             context,
             id = "rem-$id",
             role = "ultron",
-            text = if (mode == MODE_WAKEUP) "⏰ Wake-up alarm: $task ($firedTime)" else "⏰ Reminder: $task ($firedTime)",
+            text = if (mode == MODE_WAKEUP) "⏰ വേക്കപ്പ് അലാം: $task ($firedTime)" else "⏰ റിമൈൻഡർ: $task ($firedTime)",
         )
 
         // Wake-up Talk Mode behaves like a real alarm clock: bypasses silent/DND and launches full-screen UI.
