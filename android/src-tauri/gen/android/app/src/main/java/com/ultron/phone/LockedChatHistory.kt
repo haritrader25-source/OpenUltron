@@ -23,8 +23,9 @@ object LockedChatHistory {
     private val lock = Any()
 
     fun append(context: Context, id: String, role: String, text: String, tsMs: Long = System.currentTimeMillis()) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
+        val rawClean = text.trim()
+        if (rawClean.isEmpty()) return
+        val clean = if (role == "ultron") ManglishDisplay.toDisplayManglish(rawClean) else rawClean
         val timeLabel = SimpleDateFormat("h:mm a", Locale.US).format(Date(tsMs))
         synchronized(lock) {
             try {

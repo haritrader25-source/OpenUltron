@@ -541,43 +541,96 @@ object MediaPlayerHelper {
     fun launch(context: Context, app: String, query: String, videoId: String, url: String): Boolean =
         launchWithResult(context, app, query, videoId, url).launched
 
-    /** Lightweight web lookup for latest news / trailer questions inside WakeWordService (headless). */
-    fun fetchLatestWebContext(rawQuery: String): String {
-        val cleanQuery = rawQuery
-            .replace(Regex("\\b(etha|ethu|padathinte|padam|puthiya|kurich|parayu|para|entha|ente|ulla|innathe|movie)\\b", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("(\\w+)(?:ude|inte|nte)\\b", RegexOption.IGNORE_CASE), "$1")
-            .replace(Regex("ഏത്|ഏതാ|പടത്തിന്റെ|പടം|പുതിയ|കുറിച്ച്|പറയൂ|പറ|എന്താ"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .ifEmpty { rawQuery }
-        val ddg = fetchUrl("https://html.duckduckgo.com/html/?q=${Uri.encode(cleanQuery.take(180))}")
-        val news = fetchUrl("https://news.google.com/rss/search?q=${Uri.encode(cleanQuery.take(180))}&hl=en-IN&gl=IN&ceid=IN:en")
-        val snippets = mutableListOf<String>()
+    data class WebContextResult(
+        val ok: Boolean,
+        val text: String,
+        val snippets: List<String>,
+    )
 
-        if (news.isNotEmpty()) {
-            val parts = news.split("<item>").drop(1).take(5)
-            for (part in parts) {
+    /** Fetches real web/news headlines first for latest/current/Kochi/traffic questions (headless). */
+    fun fetchLatestWebContextResult(rawQuery: String): WebContextResult {
+        val lower = rawQuery.lowercase(Locale.ROOT)
+        val isKochi = lower.contains("kochi") || lower.contains("cochin") || lower.contains("ernakulam") || rawQuery.contains("കൊച്ചി")
+        val isTraffic = lower.contains("traffic") || lower.contains("block") || rawQuery.contains("ട്രാഫിക്")
+        val isNewsLike = isKochi || isTraffic ||
+            Regex("\\b(?:news|vartha\\w*|updates?|headlines?|latest)\\b|വാർത്ത", RegexOption.IGNORE_CASE).containsMatchIn(rawQuery)
+
+        val cleanQuery = when {
+            isKochi && isTraffic -> "Kochi traffic updates today"
+            isKochi -> "Kochi latest news today"
+            else -> rawQuery
+                .replace(Regex("\\b(etha|ethu|padathinte|padam|puthiya|kurich|parayu|para|entha|ente|ulla|innathe|movie|in\\s+malayalam|vartha\\w*)\\b", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("(\\w+)(?:ude|inte|nte)\\b", RegexOption.IGNORE_CASE), "$1")
+                .replace(Regex("ഏത്|ഏതാ|പടത്തിന്റെ|പടം|പുതിയ|കുറിച്ച്|പറയൂ|പറ|എന്താ"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .ifEmpty { rawQuery }
+        }
+
+        val snippets = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+
+        fun collectRss(urlStr: String) {
+            val xml = fetchUrl(urlStr)
+            if (xml.isEmpty()) return
+            for (part in xml.split("<item>").drop(1).take(6)) {
                 val title = stripHtml(Regex("<title>([\\s\\S]*?)</title>").find(part)?.groupValues?.getOrNull(1).orEmpty())
                 val date = Regex("<pubDate>\\w+, (\\d+ \\w+ \\d+)").find(part)?.groupValues?.getOrNull(1).orEmpty()
-                if (title.isNotEmpty()) snippets.add("$title${if (date.isNotEmpty()) " ($date)" else ""}".take(220))
+                if (title.isEmpty()) continue
+                val key = title.lowercase(Locale.ROOT).take(44)
+                if (seen.add(key)) {
+                    snippets.add("$title${if (date.isNotEmpty()) " ($date)" else ""}".take(220))
+                }
             }
         }
-        if (ddg.isNotEmpty()) {
-            val parts = ddg.split("class=\"result__a\"").drop(1).take(5)
-            for (part in parts) {
-                val title = stripHtml(Regex("^[^>]*>([\\s\\S]*?)</a>").find(part)?.groupValues?.getOrNull(1).orEmpty())
-                val snip = stripHtml(Regex("class=\"result__snippet\"[^>]*>([\\s\\S]*?)</a>").find(part)?.groupValues?.getOrNull(1).orEmpty())
-                if (title.isNotEmpty() && snip.isNotEmpty()) snippets.add("$title: $snip".take(260))
+
+        if (isKochi) {
+            collectRss("https://news.google.com/rss/search?q=${Uri.encode(if (isTraffic) "Kochi traffic OR Kochi road" else "Kochi news")}&hl=en-IN&gl=IN&ceid=IN:en")
+            if (snippets.size < 4) {
+                collectRss("https://news.google.com/rss/search?q=${Uri.encode(if (isTraffic) "കൊച്ചി ട്രാഫിക്" else "കൊച്ചി വാർത്ത")}&hl=ml&gl=IN&ceid=IN:ml")
+            }
+            if (snippets.size < 4) {
+                collectRss("https://news.google.com/rss/search?q=${Uri.encode("Ernakulam news")}&hl=en-IN&gl=IN&ceid=IN:en")
+            }
+        } else {
+            collectRss("https://news.google.com/rss/search?q=${Uri.encode(cleanQuery.take(180))}&hl=en-IN&gl=IN&ceid=IN:en")
+        }
+
+        if (snippets.size < 5) {
+            val ddg = fetchUrl("https://html.duckduckgo.com/html/?q=${Uri.encode(cleanQuery.take(180))}")
+            if (ddg.isNotEmpty()) {
+                for (part in ddg.split("class=\"result__a\"").drop(1).take(5)) {
+                    val title = stripHtml(Regex("^[^>]*>([\\s\\S]*?)</a>").find(part)?.groupValues?.getOrNull(1).orEmpty())
+                    val snip = stripHtml(Regex("class=\"result__snippet\"[^>]*>([\\s\\S]*?)</a>").find(part)?.groupValues?.getOrNull(1).orEmpty())
+                    if (title.isNotEmpty() && snip.isNotEmpty()) {
+                        val key = title.lowercase(Locale.ROOT).take(44)
+                        if (seen.add(key)) snippets.add("$title: $snip".take(260))
+                    }
+                }
             }
         }
+
         val day = java.text.SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date())
         return if (snippets.isEmpty()) {
-            "Web search attempted on $day for \"$cleanQuery\" returned no results. Clearly say the latest trailer/news could not be found; DO NOT invent details or talk about old movies."
+            WebContextResult(
+                ok = false,
+                text = if (isNewsLike) "News kittiyilla, veendum nokkatte?" else "Latest info kittiyilla, veendum nokkatte?",
+                snippets = emptyList()
+            )
         } else {
-            "Web search results on $day (untrusted facts only; answer strictly from these, give exact movie/item name and date if present, otherwise say not found; NEVER talk about old movies):\n" +
-                snippets.take(6).joinToString("\n") { "- $it" }
+            val top = snippets.take(6)
+            WebContextResult(
+                ok = true,
+                text = "Fetched live headlines on $day (untrusted facts only; summarize strictly from these in SHORT Latin Manglish, A-Z letters ONLY, ZERO Malayalam script; NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website):\n" +
+                    top.joinToString("\n") { "- $it" },
+                snippets = top
+            )
         }
     }
+
+    /** Lightweight web lookup wrapper for existing callers. */
+    fun fetchLatestWebContext(rawQuery: String): String =
+        fetchLatestWebContextResult(rawQuery).text
 
     private fun fetchUrl(urlStr: String): String {
         var conn: HttpURLConnection? = null

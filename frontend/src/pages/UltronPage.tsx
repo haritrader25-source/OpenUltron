@@ -25,7 +25,8 @@ import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRo
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { fly, pilotState } from '../lib/pilot';
-import { facts, getLastLookup, memoryCommand, memoryNote } from '../lib/skills';
+import { fetchFactsResult, getLastLookup, memoryCommand, memoryNote, wants } from '../lib/skills';
+import { hasMalayalamScript, toDisplayManglish } from '../lib/manglish';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -126,11 +127,11 @@ const FOLLOW_UP_RE =
 const DETAILED_REQUEST_RE =
   /\b(?:explain|venam|kurach\w*\s*k(?:oo|u)d\w*|details?\s*(?:para\w*|parayu\w*|please|pls)?|in\s+detail|kooduthal(?:\s*(?:para\w*|parayu\w*|vivar\w*))?|visadh\w*|elaborate|continue|tell\s+(?:me\s+)?more|more\s+details?|go\s+on|pinne|baaki\s*para\w*)\b|വേണം|കുറച്ചു\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ച്\s*കൂടി|വിശദമായി|കൂടുതൽ|തുടരൂ|ബാക്കി\s*പറ/i;
 const LATEST_QUERY_RE =
-  /\b(?:trailer|teaser|latest|puthiya|new\s+movie|new\s+film|upcoming|padathinte|release\s*date|release|news|vartha|varthakal|currently|today'?s|who\s+won|live\s+score)\b|ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|വാർത്തകൾ|റിലീസ്|ഏത്\s*പട|ഏതാ\s*പട/iu;
+  /\b(?:trailer|teaser|latest|puthiya|new\s+movie|new\s+film|upcoming|padathinte|release\s*date|release|news|vartha|varthakal|updates?|traffic|kochi|ernakulam|currently|today'?s|innathe|who\s+won|live\s+score|gold\s+rate|petrol\s+price|diesel\s+price|fuel\s+price|stock\s+price|exchange\s+rate)\b|ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|വാർത്തകൾ|റിലീസ്|ഏത്\s*പട|ഏതാ\s*പട|കൊച്ചി|ട്രാഫിക്|ഇന്നത്തെ/iu;
 const WEATHER_QUERY_RE =
   /\b(?:weather|forecast|temperature|humidity|rain|mazha|kalavastha|kalam)\b|കാലാവസ്ഥ|മഴ|താപനില|കാറ്റ്/iu;
 const NEWS_QUERY_RE =
-  /\b(?:news|headlines|vartha|varthakal|kerala\s+news|latest\s+news|briefing|good\s+morning|suprabhatham)\b|വാർത്ത|വാർത്തകൾ|ബ്രീഫിംഗ്|സുപ്രഭാതം/iu;
+  /\b(?:news|headlines|vartha|varthakal|kerala\s+news|latest\s+news|latest\s+updates?|updates?|kochi\s+(?:news|updates?|vartha\w*|traffic|weather)|ernakulam\s+news|traffic|briefing|good\s+morning|suprabhatham)\b|വാർത്ത|വാർത്തകൾ|ബ്രീഫിംഗ്|സുപ്രഭാതം|ട്രാഫിക്/iu;
 const SHORT_COMMAND_RE =
   /\b(?:time|samayam|mani|alarm|reminder|ormippik\w*|call|dial|phone|battery|charge|date|theeyathi|volume|brightness|torch|flashlight)\b|സമയം|മണി|അലാം|റിമൈൻഡ|ഓർമ്മിപ്പ|ബാറ്ററി|തീയതി/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
@@ -241,27 +242,28 @@ function systemPrompt(
         ? 'The user explicitly asked for details/explanation, so give a detailed, engaging spoken answer in 6 to 10 sentences covering story, key facts, and examples.'
         : 'Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics.';
   const newsRule = isNewsQuery
-    ? ' NEWS FORMAT: Give 5 to 7 latest news items from the search results below. For each item include headline, 2 to 3 sentence detail, source name, and time/date. If asked in Malayalam or for Malayalam news, write every item naturally in Malayalam script (ml-IN). NEVER end with "kooduthal veno?".'
+    ? ' NEWS FORMAT: Summarize ONLY the fetched headlines below in short, clear Manglish using ONLY Latin letters (A-Z, a-z, 0-9 — ZERO Malayalam Unicode script!). Include source and date where shown. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. NEVER end with "kooduthal veno?".'
     : '';
   const weatherRule = isWeatherQuery
-    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply. NEVER ask "humidity venamo?".'
+    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply in Latin Manglish (ZERO Malayalam script). NEVER ask "humidity venamo?".'
     : '';
   const latestRule = isLatestQuery && !isNewsQuery
-    ? ' For latest news/trailers/releases: answer ONLY from the web search results provided below with the exact movie/item name and date. If not found in those results, say it was not found; NEVER invent details or talk about old movies.'
+    ? ' For latest news/trailers/releases/current questions: answer ONLY from the web search results provided below in Latin letters with exact name and date. NEVER tell the user to check Manorama, Indian Express, or any website. If not found in those results, say "News kittiyilla, veendum nokkatte?".'
     : '';
   const styleRules =
     (isLongUpdate || isNewsQuery || isWeatherQuery
       ? 'Finish cleanly after giving the full update; do NOT end with "kooduthal veno?" or generic questions. '
-      : 'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ') +
+      : 'When useful, end with one short practical suggestion (for example, "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ') +
+    'NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, Google, or any website for updates — answer strictly from the fetched data provided. ' +
     'Never claim to set or confirm an alarm, wake-up call, reminder, or timer (NEVER say "alarm set cheythu", "vilikkaam", "ormippikkaam", or "set aayi") — only the native AlarmManager scheduler does that after scheduling succeeds. ' +
     'Never say "nokkam" or "pattum" or claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher executes and verifies apps. ' +
     'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
     return (
       'You are Ultron, a friendly, sharp personal AI assistant speaking out loud. ' +
-      'If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Malayalam (Manglish style) written in Malayalam script (ml-IN), NOT formal bookish Malayalam ' +
-      '(keep short English nouns, movie titles, and tech terms natural when people use them). ' +
-      'Always address the user casually like a friend using "നീ" (nee) — NEVER use formal "താങ്കൾ" (thangal) or "നിങ്ങൾ" (ningal). ' +
+      'STRICT SCRIPT RULE: ALWAYS write replies in Manglish using ONLY Latin letters (A-Z, a-z, 0-9, basic punctuation). NEVER output a single Malayalam Unicode character (U+0D00-U+0D7F). Screen text must ALWAYS be Latin Manglish (example: "Innathe Kochi news ithaanu..."). ' +
+      'If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Manglish written in Latin letters (NOT formal bookish Malayalam). Keep simple English nouns, movie titles, and tech terms natural. ' +
+      'Always address the user casually like a friend using "nee" — NEVER use formal "thangal" or "ningal". ' +
       'If the user speaks English, reply in natural conversational English. ' +
       `${length} ${styleRules}${newsRule}${weatherRule}${latestRule}` +
       (brief ? 'Keep the phrasing direct and easy to read aloud. ' : '') +
@@ -319,7 +321,7 @@ function cleanForSpeech(text: string, creator = ''): string {
     .trim();
 }
 
-const MANGLISH_WORDS_RE = /\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu)\b/i;
+const MANGLISH_WORDS_RE = /\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu|kittiyilla|veendum|nokkatte|vartha|varthakal|innathe|puthiya|aayi|mazha|kochi|ernakulam|naale|innu|aano|alle|und|poyi|vannu|koode|kurichu|paranj|parayam|cheythu|sheri|mathi|ezhunettu|kalavastha)\b/i;
 
 function isMalayalamReply(text: string): boolean {
   return /[\u0d00-\u0d7f]/.test(text) || MANGLISH_WORDS_RE.test(text);
@@ -823,7 +825,14 @@ export function UltronPage() {
     setPhase(p);
   }, []);
 
-  const say = useCallback((line: Line) => setLog((l) => [...l.slice(-60), line]), []);
+  const say = useCallback(
+    (line: Line) =>
+      setLog((l) => [
+        ...l.slice(-60),
+        line.role === 'ultron' ? { ...line, text: toDisplayManglish(line.text) } : line,
+      ]),
+    [],
+  );
 
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
@@ -1415,16 +1424,30 @@ export function UltronPage() {
       // Inject persistent long-term memory every turn on phone (both standalone and synced).
       const longTermMem = onPhone() ? await getLongTermMemoryPrompt() : null;
       if (runId !== runIdRef.current) return;
-      // Away from the PC the phone looks up web facts itself; for latest news/trailer/weather queries on phone, always search web first.
-      const needWebFacts = onPhone() && (!isSynced() || isLatestQuery || isNewsQuery || isWeatherQuery);
+      // Always fetch real headlines/data first for Kochi news, varthakal, traffic, weather, and any latest/current question.
+      const matchedSkill = onPhone() ? wants(text) : null;
+      const needWebFacts = onPhone() && (!isSynced() || isLatestQuery || isNewsQuery || isWeatherQuery || !!matchedSkill);
+      const fetchedWeb = needWebFacts && !isFollowUp ? await fetchFactsResult(text, abort.signal) : null;
+      if (runId !== runIdRef.current) return;
+      if (fetchedWeb && fetchedWeb.matched && !fetchedWeb.ok && (fetchedWeb.kind === 'news' || isNewsQuery)) {
+        const failMsg = 'News kittiyilla, veendum nokkatte?';
+        say({ role: 'ultron', text: failMsg });
+        historyRef.current.push({ role: 'assistant', content: failMsg });
+        if (onPhone()) recordConversationTurn(text, failMsg);
+        go('speaking');
+        await playBrowser(failMsg, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return finishTurn('tts_done');
+      }
       const savedFollowUpNote =
         isFollowUp && savedLookup.results
-          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic without dropping it or asking "kooduthal veno?".`
+          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic in Latin Manglish (ZERO Malayalam script) without dropping it or asking "kooduthal veno?".`
           : '';
       const known =
         (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
         (onPhone() && !isSynced() ? memoryNote() : '') +
-        (needWebFacts && !isFollowUp ? await facts(text, abort.signal) : '') +
+        (fetchedWeb?.note ?? '') +
         savedFollowUpNote;
       if (runId !== runIdRef.current) return;
       const recentMessages = historyRef.current.slice(-HISTORY_LIMIT);
@@ -1505,14 +1528,15 @@ export function UltronPage() {
       let full = '';
       let pending = '';
       say({ role: 'ultron', text: '' });
-      // Show and voice text as it arrives, one finished sentence at a time.
+      // Show Latin Manglish on screen while keeping raw text for crisp ml-IN TTS input.
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
         const shown = cleanForSpeech(full, s.creator);
+        const displayShown = toDisplayManglish(shown);
         spokenRef.current = shown;
-        replyRef.current = cleanForSpeech(full);
-        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
+        replyRef.current = displayShown;
+        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: displayShown }]);
         let m: RegExpMatchArray | null;
         while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
           speak(m[1]);
@@ -1616,10 +1640,40 @@ export function UltronPage() {
       await playing;
 
       if (runId !== runIdRef.current) return;
+      if (full) {
+        const evasiveRe = /(?:check|visit|open|go to)\s+(?:the\s+)?(?:manorama|indian\s+express|mathrubhumi|onmanorama|website|google)/i;
+        let finalReply = cleanForSpeech(full, s.creator);
+        if (fetchedWeb && fetchedWeb.ok && fetchedWeb.items.length > 0 && evasiveRe.test(finalReply)) {
+          finalReply = `Innathe update ithaanu: ${fetchedWeb.items.slice(0, 4).join('. ')}`;
+        }
+        // If Gemini still leaked Malayalam Unicode script, retry once asking for pure Latin Manglish.
+        if (hasMalayalamScript(finalReply) && alone.length > 0) {
+          try {
+            let rewritten = '';
+            const retryMsgs = [
+              { role: 'system', content: 'Rewrite the user text in natural Manglish using ONLY Latin letters (A-Z, a-z, 0-9, punctuation). ZERO Malayalam Unicode characters (U+0D00-U+0D7F).' },
+              { role: 'user', content: finalReply },
+            ];
+            for await (const d of answer(alone[0], retryMsgs, null, abort.signal)) {
+              if (runId !== runIdRef.current) return;
+              rewritten += d;
+            }
+            const cleanRetry = cleanForSpeech(rewritten, s.creator);
+            if (cleanRetry && !hasMalayalamScript(cleanRetry)) {
+              finalReply = cleanRetry;
+            }
+          } catch {
+            /* fall back to deterministic transliterator below */
+          }
+        }
+        const displayFinal = toDisplayManglish(finalReply);
+        setLog((l) => (l.length && l[l.length - 1].role === 'ultron' ? [...l.slice(0, -1), { role: 'ultron', text: displayFinal }] : l));
+        full = displayFinal;
+      }
       if (full) orbBeat('doneAt');
       orbRef.current.effort = 'easy';
-      // History goes back to the cloud, so store it without the creator's name.
-      const historyText = cleanForSpeech(full).trim();
+      // History goes back to the cloud, so store it without the creator's name and strictly as Latin Manglish.
+      const historyText = toDisplayManglish(cleanForSpeech(full).trim());
       if (historyText) {
         historyRef.current.push({ role: 'assistant', content: historyText });
         if (historyRef.current.length > HISTORY_LIMIT * 2) {

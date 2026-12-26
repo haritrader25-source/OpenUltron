@@ -230,7 +230,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         private const val COMMAND_LANG = "ml-IN"
         private val MALAYALAM_SCRIPT = Regex("[\\u0D00-\\u0D7F]")
         private val MANGLISH_WORDS = Regex(
-            "\\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu|ormichu|vechu|vechittundu|marannu|kalayu|orkkuka)\\b",
+            "\\b(aanu|ennu|cheyyu|njan|entha|engane|illa|undu|venam|parayu|ormichu|vechu|vechittundu|marannu|kalayu|orkkuka|kittiyilla|veendum|nokkatte|vartha|varthakal|innathe|puthiya|aayi|mazha|kochi|ernakulam|naale|innu|aano|alle|und|poyi|vannu|koode|kurichu|paranj|parayam|cheythu|sheri|mathi|ezhunettu|kalavastha)\\b",
             RegexOption.IGNORE_CASE
         )
         private val MALAYALAM_LOCALE = Locale("ml", "IN")

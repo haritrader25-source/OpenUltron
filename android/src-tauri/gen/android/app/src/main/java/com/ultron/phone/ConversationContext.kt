@@ -89,8 +89,8 @@ object ConversationContext {
     )
 
     private val LATEST_QUERY_RE = Regex(
-        "\\b(?:trailer|teaser|latest|puthiya|new\\s+movie|new\\s+film|upcoming|padathinte|release\\s*date|release|news|vartha|currently|today'?s|who\\s+won|live\\s+score)\\b|" +
-            "ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|വാർത്തകൾ|റിലീസ്|ഏത്\\s*പട|ഏതാ\\s*പട",
+        "\\b(?:trailer|teaser|latest|puthiya|new\\s+movie|new\\s+film|upcoming|padathinte|release\\s*date|release|news|vartha|varthakal|updates?|traffic|kochi|ernakulam|currently|today'?s|innathe|who\\s+won|live\\s+score|gold\\s+rate|petrol\\s+price|diesel\\s+price|fuel\\s+price|stock\\s+price|exchange\\s+rate)\\b|" +
+            "ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|വാർത്തകൾ|റിലീസ്|ഏത്\\s*പട|ഏതാ\\s*പട|കൊച്ചി|ട്രാഫിക്|ഇന്നത്തെ",
         RegexOption.IGNORE_CASE
     )
 
@@ -100,7 +100,7 @@ object ConversationContext {
     )
 
     private val NEWS_QUERY_RE = Regex(
-        "\\b(?:news|headlines|vartha|varthakal|kerala\\s+news|latest\\s+news|briefing|good\\s+morning|suprabhatham)\\b|വാർത്ത|വാർത്തകൾ|ബ്രീഫിംഗ്|സുപ്രഭാതം",
+        "\\b(?:news|headlines|vartha|varthakal|kerala\\s+news|latest\\s+news|latest\\s+updates?|updates?|kochi\\s+(?:news|updates?|vartha\\w*|traffic|weather)|ernakulam\\s+news|traffic|briefing|good\\s+morning|suprabhatham)\\b|വാർത്ത|വാർത്തകൾ|ബ്രീഫിംഗ്|സുപ്രഭാതം|ട്രാഫിക്",
         RegexOption.IGNORE_CASE
     )
 
@@ -503,32 +503,33 @@ object ConversationContext {
             else -> "Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics."
         }
         val newsRule = if (isNewsQuery) {
-            " NEWS FORMAT: Cover 5 to 7 latest news items from the search results below. For each item include the headline, a 2 to 3 sentence detail explaining what happened, the source name, and the time/date. If the user asked in Malayalam or asked for Malayalam news, write every item naturally in Malayalam script (ml-IN). NEVER end with \"kooduthal veno?\"."
+            " NEWS FORMAT: Summarize the fetched headlines below in short, clear Manglish (Latin letters A-Z ONLY — ZERO Malayalam script characters!). Cover the top items with headline + brief summary + source/date. NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, or any website. NEVER end with \"kooduthal veno?\"."
         } else {
             ""
         }
         val weatherRule = if (isWeatherQuery) {
-            " WEATHER FORMAT: Always include temperature, feels-like temperature, humidity, rain chance, wind speed, and today's full forecast (min/max and sky) together in one reply. NEVER ask \"humidity venamo?\" or omit any metric."
+            " WEATHER FORMAT: Always include temperature, feels-like temperature, humidity, rain chance, wind speed, and today's full forecast (min/max and sky) together in one reply in Latin Manglish. NEVER ask \"humidity venamo?\" or omit any metric."
         } else {
             ""
         }
         val latestRule = if (isLatestQuery && !isNewsQuery) {
-            " For latest news/trailers/releases: answer ONLY from the web search results provided below with the exact movie/item name and date. If it is not found in the results, clearly say it was not found; NEVER invent details or talk about old movies."
+            " For latest news/trailers/releases/current questions: answer ONLY from the web search results provided below with exact names and dates. NEVER tell the user to check Manorama, Indian Express, or any website. If not found in the results, say \"News kittiyilla, veendum nokkatte?\"."
         } else {
             ""
         }
         val endingRule = if (isLongUpdate || isNewsQuery || isWeatherQuery) {
             "Finish cleanly after giving the full update; do NOT end with \"kooduthal veno?\" or \"want more details?\"."
         } else {
-            "When useful, end with one short practical suggestion (for example, \"ട്രെയിലർ പ്ലേ ചെയ്യണോ?\" or \"Trailer play cheyyano?\"), otherwise finish cleanly without generic questions."
+            "When useful, end with one short practical suggestion (for example, \"Trailer play cheyyano?\"), otherwise finish cleanly without generic questions."
         }
         return "You are Ultron, a friendly, smart personal AI voice assistant speaking out loud. " +
-            "If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Malayalam (Manglish style) written in Malayalam script (ml-IN), NOT formal bookish Malayalam. Keep simple English nouns/movie/tech names natural when people use them. " +
-            "Always talk to the user casually like a friend using \"നീ\" (nee) — NEVER use formal \"താങ്കൾ\" (thangal) or \"നിങ്ങൾ\" (ningal). " +
+            "STRICT SCRIPT RULE: Screen text MUST ALWAYS be in Manglish using ONLY Latin letters (A-Z, a-z, 0-9, basic punctuation). NEVER write a single Malayalam Unicode character (U+0D00-U+0D7F like അ, ആ, ക, മ). If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Manglish in LATIN LETTERS (for example: \"Innathe Kochi news ithaanu...\", NOT Malayalam script). Keep simple English nouns/movie/tech names natural. " +
+            "Always talk to the user casually like a friend using \"nee\" — NEVER use formal \"thangal\" or \"ningal\". " +
             "If the user speaks English, reply in natural conversational English. " +
             "$lengthRule " +
             "$endingRule " +
             "Never use markdown, bullet lists, code blocks, JSON, or emoji. " +
+            "NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, Google, or any website for latest updates — answer strictly from the fetched data provided. " +
             "Never claim to set or confirm a reminder, alarm, wake-up call, or timer (NEVER say \"alarm set cheythu\", \"vilikkaam\", \"ormippikkaam\", or \"set aayi\") — only the native AlarmManager scheduler confirms alarms after scheduling succeeds. " +
             "Never say \"nokkam\" or \"pattum\" or claim you already opened, played, or loaded a YouTube/Spotify video (like \"play cheythu\" or \"video load aayi\") — only the native launcher executes and verifies apps." +
             newsRule +

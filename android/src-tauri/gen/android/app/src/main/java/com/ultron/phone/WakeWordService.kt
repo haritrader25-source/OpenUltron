@@ -2184,12 +2184,24 @@ class WakeWordService : Service() {
             val isNewsQuery = ConversationContext.isNewsQuery(commandText)
             val isLongUpdate = ConversationContext.isLongUpdateQuery(commandText) ||
                 (ConversationContext.isFollowUp(commandText) && ConversationContext.getLastResults(this).isNotBlank())
-            val webContext = if (isLatestQuery || isNewsQuery) {
-                val fetched = MediaPlayerHelper.fetchLatestWebContext(commandText)
-                if (fetched.isNotBlank()) {
-                    ConversationContext.setLastResults(this, fetched)
+            val fetchedWeb = if (isLatestQuery || isNewsQuery) {
+                MediaPlayerHelper.fetchLatestWebContextResult(commandText)
+            } else {
+                null
+            }
+            if (fetchedWeb != null && !fetchedWeb.ok && isNewsQuery) {
+                val fail = "News kittiyilla, veendum nokkatte?"
+                Log.w(TAG, "Headless news fetch failed for \"$commandText\"; returning fallback without calling Gemini")
+                ConversationContext.recordTurn(this, commandText, fail)
+                recordHeadlessTurn(commandText, fail)
+                speakHeadlessly(fail)
+                return@execute
+            }
+            val webContext = if (fetchedWeb != null) {
+                if (fetchedWeb.ok) {
+                    ConversationContext.setLastResults(this, fetchedWeb.text)
                 }
-                " " + fetched
+                " " + fetchedWeb.text
             } else if (ConversationContext.isFollowUp(commandText)) {
                 val saved = ConversationContext.getLastResults(this)
                 if (saved.isNotBlank()) " Previously fetched results for the same topic \"$topic\": $saved" else ""
@@ -2216,7 +2228,8 @@ class WakeWordService : Service() {
                 }
                 put(JSONObject().put("role", "user").put("content", commandText))
             }
-            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" detailed=$wantsDetailed long=$isLongUpdate weather=$isWeatherQuery news=$isNewsQuery latest=$isLatestQuery short=$shortCmd")
+            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" detailed=$wantsDetailed long=$isLongUpdate weather=$isWeatherQuery news=$isNewsQuery latest=$isLatestQuery short=$shortCmd webOk=${fetchedWeb?.ok}")
+            val evasiveRe = Regex("(?:check|visit|open|go to)\\s+(?:the\\s+)?(?:manorama|indian\\s+express|mathrubhumi|onmanorama|website|google)", RegexOption.IGNORE_CASE)
             for (route in routes) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -2246,7 +2259,7 @@ class WakeWordService : Service() {
                         continue
                     }
                     val respText = conn.inputStream.bufferedReader().use { it.readText() }
-                    val reply = JSONObject(respText)
+                    var reply = JSONObject(respText)
                         .optJSONArray("choices")
                         ?.optJSONObject(0)
                         ?.optJSONObject("message")
@@ -2254,9 +2267,14 @@ class WakeWordService : Service() {
                         ?.trim()
                         .orEmpty()
                     if (reply.isNotEmpty()) {
-                        Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (len=${reply.length})")
-                        ConversationContext.recordTurn(this, commandText, reply)
-                        recordHeadlessTurn(commandText, reply)
+                        if (fetchedWeb != null && fetchedWeb.ok && evasiveRe.containsMatchIn(reply)) {
+                            reply = "Innathe update ithaanu: " + fetchedWeb.snippets.take(4).joinToString(". ")
+                        }
+                        val displayReply = ManglishDisplay.toDisplayManglish(reply)
+                        Log.i(TAG, "Headless reply from ${route.provider}/${route.model} (len=${displayReply.length}, hadMl=${ManglishDisplay.hasMalayalamScript(reply)})")
+                        ConversationContext.recordTurn(this, commandText, displayReply)
+                        // LockedChatHistory stores strictly Latin Manglish; TTS receives the original string.
+                        recordHeadlessTurn(commandText, displayReply)
                         speakHeadlessly(reply)
                         return@execute
                     }
@@ -2266,7 +2284,7 @@ class WakeWordService : Service() {
                     conn?.disconnect()
                 }
             }
-            val failMsg = "Sorry, I could not reach the brain right now."
+            val failMsg = if (isNewsQuery) "News kittiyilla, veendum nokkatte?" else "Sorry, I could not reach the brain right now."
             recordHeadlessTurn(commandText, failMsg)
             speakHeadlessly(failMsg)
         }

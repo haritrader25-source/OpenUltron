@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowUp, Camera, Crosshair, MessageSquareText, Mic, Orbit, PersonStanding, Settings2, Square, X } from 'lucide-react';
 import { openKeyPage } from '../lib/brain';
 import { allowPilot } from '../lib/pilot';
+import { toDisplayManglish } from '../lib/manglish';
 import type { WakeStatus } from '../lib/phone';
 
 /**
@@ -82,7 +83,8 @@ export function PhoneHud(p: {
   }, [p.sheet, log]);
 
   const last = log[log.length - 1];
-  const reply = [...log].reverse().find((l) => l.role === 'ultron' && l.text)?.text ?? '';
+  const rawReply = [...log].reverse().find((l) => l.role === 'ultron' && l.text)?.text ?? '';
+  const reply = toDisplayManglish(rawReply);
   const asked = [...log].reverse().find((l) => l.role === 'user')?.text ?? '';
   const waiting = phase === 'thinking' && !(last?.role === 'ultron' && last.text);
   const head = p.heard || (waiting ? asked : talked && reply ? reply : p.vision ? '' : greeting(p.callMe));
@@ -383,7 +385,11 @@ export function PhoneHud(p: {
             <div className="ph-body" ref={chatRef} role="tabpanel">
               {p.sheet === 'chat' &&
                 (log.length ? (
-                  log.map((l, i) => <p key={i} className={`ph-msg ph-${l.role}`}>{l.text || '···'}</p>)
+                  log.map((l, i) => (
+                    <p key={i} className={`ph-msg ph-${l.role}`}>
+                      {(l.role === 'ultron' ? toDisplayManglish(l.text) : l.text) || '···'}
+                    </p>
+                  ))
                 ) : (
                   <p className="ph-empty">Your chats with Ultron show up here.</p>
                 ))}
