@@ -140,14 +140,15 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.11 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.12 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Reply style fix (all voice & chat replies, TTS & morning briefing unchanged): stop over-suggesting and unnecessary follow-up questions." \
-            "- Answers only what was asked in 2-3 short lines for simple questions, without extra tips, remedy lists, or motivational lines unless asked." \
-            "- Never asks permission for user-performed actions (drinking water, eating, resting, going somewhere)." \
-            "- Asks a follow-up only when required information is missing or when confirming an in-app action (Kochi update, reminder, expense)." \
-            "- Health questions get a simple 1-2 line general suggestion, advising a doctor if pain is severe or repeated." \
+            "- Critical reminder intent fix: CREATE ('ormippikkanam / remind cheyyanam / parayanam' + time) now wins over cancel words." \
+            "- Negation scope fix: 'alarm venda' / 'voice lude' sets a voice-only reminder (no alarm sound, no snooze screen) instead of cancelling." \
+            "- Cancel intent only triggers when cancelling the reminder itself ('reminder venda / cancel cheyyu / ozhivakku') with no new time/task." \
+            "- Added daily recurring reminders ('Daily / ella divasavum') with automatic next-day rescheduling + reboot roll-forward, and extra time formats (9.50pm, 9:50, '9 mani 50', 'onpathu ara')." \
+            "- Duplicate/similar reminders update the existing entry instead of creating duplicates; confirmations use proper Malayalam script with time, task, daily, and voice-only." \
+            "- Hidden reminder/alarm debug log lines (e.g. 'reminder:cancelled count=0 reason=none_pending') from the chat UI (kept in logs only)." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

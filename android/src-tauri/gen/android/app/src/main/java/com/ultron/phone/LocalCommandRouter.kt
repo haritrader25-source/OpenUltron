@@ -35,16 +35,32 @@ object LocalCommandRouter {
 
     private val MALAYALAM_SCRIPT = Regex("[\\u0D00-\\u0D7F]")
     private val MANGLISH_HINT = Regex(
-        "\\b(ethra|ethraya|ethrayayi|samayam|mani|manikku|aayi|ayi|ippo|ippol|divasam|theeyathi|thiyathi|innu|innathe|naale|ormippikku|ormipikku|ormippikane|ormipikkamo|ormikk|urangikko|orangikko|kazhinju|kazhinj|kazinj|kazhikkan|kudikkan|edukkan|cheyyan|parayu|para|undo|und|aano|aanu|ennu|cheyyu|njan|entha|enthu|engane|illa|undu|venam|ravile|uchakku|vaikunneram|vaikittu|rathri|vilikkanam|vilikku|vilichunarthanam|ezhunelppikkanam|ezhunettu|mathi|enne)\\b",
+        "\\b(ethra|ethraya|ethrayayi|samayam|mani|manikku|aayi|ayi|ippo|ippol|divasam|divasavum|ella|theeyathi|thiyathi|innu|innathe|naale|ormippikku|ormipikku|ormippikkanam|ormippikane|ormipikkamo|ormikk|urangikko|orangikko|kazhinju|kazhinj|kazinj|kazhikkan|kudikkan|edukkan|cheyyan|cheyyanam|parayu|parayanam|paranjaal|para|undo|und|aano|aanu|ennu|cheyyu|njan|entha|enthu|engane|illa|undu|venam|venda|ravile|uchakku|vaikunneram|vaikittu|rathri|vilikkan|vilikkanam|vilikku|vilichunarthanam|ezhunelppikkanam|ezhunettu|mathi|enne|ozhivakku|veettilekk|voice\\s*lude)\\b",
         RegexOption.IGNORE_CASE
     )
 
     // Broad reminder/alarm intent/verb detector including Malayalam/Manglish wake-up words and STT mishears.
     private const val REMINDER_VERB_PATTERN =
-        "(?:ormippik\\w*|ormipik\\w*|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|ezhunel\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|vilikku|vilikk\\b|remind(?:er|s|ed|ing)?(?:\\s*cheyy\\w*)?|reminder\\s*vekk\\w*|reminder\\s*id\\w*|alarm(?:\\s*set|\\s*vekk\\w*|\\s*id\\w*)?|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?alarm|ഓർമ്മിപ്പ\\S*|ഓർമിപ്പ\\S*|ഓർമ്മിക്ക\\S*|ഓർമിക്ക\\S*|ഉറങ്ങിക്ക\\S*|റിമൈൻഡ\\S*|വിളിച്ചുണർ\\S*|എഴുന്നേൽപ്പി\\S*|ഉണർത്ത\\S*|വിളിക്കണ\\S*|വിളിക്കൂ|അലാം)"
+        "(?:ormippik\\w*|ormipik\\w*|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|ezhunel\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|vilikku|vilikk\\b|parayanam|parayane|paranjaal\\s*mathi|paranjal\\s*mathi|remind(?:er|s|ed|ing)?(?:\\s*cheyy\\w*)?|reminder\\s*vekk\\w*|reminder\\s*id\\w*|alarm(?:\\s*set|\\s*vekk\\w*|\\s*id\\w*)?|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?alarm|ഓർമ്മിപ്പ\\S*|ഓർമിപ്പ\\S*|ഓർമ്മിക്ക\\S*|ഓർമിക്ക\\S*|ഉറങ്ങിക്ക\\S*|റിമൈൻഡ\\S*|വിളിച്ചുണർ\\S*|എഴുന്നേൽപ്പി\\S*|ഉണർത്ത\\S*|വിളിക്കണ\\S*|വിളിക്കൂ|പറയണം|പറഞ്ഞാൽ\\s*മതി|അലാം)"
     private val REMINDER_VERB_RE = Regex(REMINDER_VERB_PATTERN, RegexOption.IGNORE_CASE)
     private val REMINDER_INTENT_RE = Regex(
-        "(?:\\b(?:ormippik\\w*|ormipik\\w*|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|remind(?:er)?|set\\s+(?:a\\s+)?reminder|alarm|wake\\s*me(?:\\s*up)?)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|ഓർമ്മിക്ക|ഓർമിക്ക|ഉറങ്ങിക്ക|റിമൈൻഡ|വിളിച്ചുണർ|എഴുന്നേൽപ്പി|ഉണർത്ത|എന്നെ\\s*വിളി|അലാം)",
+        "(?:\\b(?:ormippik\\w*|ormipik\\w*|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|parayanam|parayane|remind(?:er)?|set\\s+(?:a\\s+)?reminder|alarm|wake\\s*me(?:\\s*up)?)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|ഓർമ്മിക്ക|ഓർമിക്ക|ഉറങ്ങിക്ക|റിമൈൻഡ|വിളിച്ചുണർ|എഴുന്നേൽപ്പി|ഉണർത്ത|എന്നെ\\s*വിളി|പറയണം|അലാം)",
+        RegexOption.IGNORE_CASE
+    )
+    private val STRONG_CREATE_VERB_RE = Regex(
+        "(?:\\b(?:ormippik\\w*|ormipik\\w*|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|remind(?:\\s+me)?(?:\\s*cheyy\\w*)?|parayanam|parayane|paranjaal\\s*mathi|paranjal\\s*mathi|vilichunarth\\w*|ezhunelp\\w*|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?(?:alarm|reminder)|alarm\\s*set)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|പറയണം|പറഞ്ഞാൽ\\s*മതി|വിളിച്ചുണർ|എഴുന്നേൽപ്പി)",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Recurring daily detector.
+    private val DAILY_RE = Regex(
+        "\\b(?:daily|every\\s*day|everyday|ella\\s+divas\\w*|elladivas\\w*|divasavum|nithyam)\\b|എല്ലാ\\s*ദിവസവും|ദിവസവും|നിത്യം",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Negation scope: "alarm venda" / "no alarm" / "voice lude" disables alarm sound ONLY (voice-only reminder).
+    private val ALARM_NEGATION_RE = Regex(
+        "(?:\\b(?:no\\s+alarm|without\\s+alarm|alarm\\s*(?:sound\\s*|tone\\s*|ring\\s*)?(?:venda\\w*|vendaa|illathe|illa|alla|off|no|not)|voice[\\s-]*(?:only|lude|iloode|il|aayi|ayitt)|only\\s+voice)\\b|അലാം\\s*(?:ശബ്ദം\\s*)?(?:വേണ്ട|വേണ്ടാ|ഇല്ലാതെ|ഇല്ല|അല്ല)|വോയ്‌?സ്\\s*(?:മാത്രം|ലൂടെ|യിലൂടെ|ആയി)|ശബ്ദമില്ലാതെ)",
         RegexOption.IGNORE_CASE
     )
 
@@ -77,15 +93,19 @@ object LocalCommandRouter {
     private val NUMBER_WORDS = mapOf(
         "a" to 1, "an" to 1, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
         "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10, "eleven" to 11, "twelve" to 12,
-        "fifteen" to 15, "twenty" to 20, "thirty" to 30, "forty" to 40, "fortyfive" to 45,
+        "fifteen" to 15, "twenty" to 20, "twentyfive" to 25, "thirty" to 30, "forty" to 40, "fortyfive" to 45, "fifty" to 50,
         "oru" to 1, "onna" to 1, "onnu" to 1, "randu" to 2, "rand" to 2, "moonnu" to 3, "moonu" to 3,
         "naalu" to 4, "naal" to 4, "anju" to 5, "anj" to 5, "aaru" to 6, "aar" to 6,
-        "ezhu" to 7, "ezh" to 7, "ettu" to 8, "ett" to 8, "onpathu" to 9, "ombathu" to 9,
+        "ezhu" to 7, "ezh" to 7, "ettu" to 8, "ett" to 8, "onpathu" to 9, "ombathu" to 9, "onbathu" to 9,
         "pathu" to 10, "pathinonnu" to 11, "panthrandu" to 12, "pantrandu" to 12,
+        "pathinanj" to 15, "pathinanchu" to 15, "irupathu" to 20, "irupath" to 20,
+        "muppathu" to 30, "muppath" to 30, "nalppathu" to 40, "nalpathu" to 40,
+        "anpathu" to 50, "ampathu" to 50, "anpath" to 50, "ampath" to 50,
         "ഒരു" to 1, "ഒന്ന്" to 1, "രണ്ട്" to 2, "രണ്ടു" to 2, "മൂന്ന്" to 3, "മൂന്നു" to 3,
         "നാല്" to 4, "നാലു" to 4, "അഞ്ച്" to 5, "അഞ്ചു" to 5, "ആറ്" to 6, "ആറു" to 6,
         "ഏഴ്" to 7, "ഏഴു" to 7, "എട്ട്" to 8, "എട്ടു" to 8, "ഒൻപത്" to 9, "ഒമ്പത്" to 9,
         "പത്ത്" to 10, "പതിനൊന്ന്" to 11, "പന്ത്രണ്ട്" to 12,
+        "പതിനഞ്ച്" to 15, "ഇരുപത്" to 20, "മുപ്പത്" to 30, "നാൽപ്പത്" to 40, "അൻപത്" to 50, "അമ്പത്" to 50,
     )
 
     private val NUM_TOKEN = (
@@ -118,6 +138,8 @@ object LocalCommandRouter {
         val confirmReply: String,
         val isRelative: Boolean,
         val mode: String = MODE_REMINDER,
+        val daily: Boolean = false,
+        val voiceOnly: Boolean = false,
     )
 
     sealed class AlarmParseOutcome {
@@ -131,6 +153,8 @@ object LocalCommandRouter {
             val mode: String,
             val useMl: Boolean,
             val style: String,
+            val daily: Boolean = false,
+            val voiceOnly: Boolean = false,
         ) : AlarmParseOutcome()
     }
 
@@ -286,7 +310,7 @@ object LocalCommandRouter {
         RegexOption.IGNORE_CASE
     )
     private val HAS_TIME_EXPR_RE = Regex(
-        "\\b\\d{1,2}[:.]\\d{2}\\b|\\b\\d+\\s*(?:seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|mani|manikku|manikk|nu|nnu|am|pm)\\b|മണി|മിനി|മണിക്കൂർ|സെക്കൻഡ്",
+        "\\b\\d{1,2}[:.]\\d{2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?|am|pm)?\\b|\\b\\d+\\s*(?:seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|mani|manikku|manikk|nu|nnu|am|pm)\\b|\\b(?:ara|അര)\\b|മണി|മിനി|മണിക്കൂർ|സെക്കൻഡ്",
         RegexOption.IGNORE_CASE
     )
 
@@ -365,18 +389,7 @@ object LocalCommandRouter {
             }
         }
 
-        // 1. CANCEL FIRST (deterministic: reminder/alarm + cancel/nirthu/venda, before list and create).
-        val cancelMatch = parseCancelReminder(cleaned, matchText)
-        if (cancelMatch != null) {
-            return cancelReminder(context, cancelMatch.query, cancelMatch.cancelAll, useMl, source)
-        }
-
-        // 2. LIST SECOND (reminder/alarm + enthokke/bakki/und/list/ini, NO create verb, NO time).
-        if (isReminderListQuery(matchText, cleaned)) {
-            return listReminders(context, useMl, source)
-        }
-
-        // 3. CREATE THIRD (calls real AlarmManager — NEVER fake-confirms!).
+        // 1. CREATE FIRST: "ormippikkanam / remind cheyyanam / parayanam" + time WINS over other words (incl. "alarm venda").
         val outcome = parseAlarmOrReminder(cleaned, System.currentTimeMillis())
         if (outcome != null) {
             return when (outcome) {
@@ -392,14 +405,29 @@ object LocalCommandRouter {
                 }
             }
         }
+
+        // 2. CANCEL SECOND: ONLY when user cancels the reminder itself ("reminder venda / cancel cheyyu / ozhivakku") with NO new time/create verb.
+        val hasCreateSignal = STRONG_CREATE_VERB_RE.containsMatchIn(cleaned) && HAS_TIME_EXPR_RE.containsMatchIn(cleaned)
+        if (!hasCreateSignal) {
+            val cancelMatch = parseCancelReminder(cleaned, matchText)
+            if (cancelMatch != null) {
+                return cancelReminder(context, cancelMatch.query, cancelMatch.cancelAll, useMl, source)
+            }
+        }
+
+        // 3. LIST THIRD (reminder/alarm + enthokke/bakki/und/list/ini, NO create verb, NO time).
+        if (isReminderListQuery(matchText, cleaned)) {
+            return listReminders(context, useMl, source)
+        }
+
         if (REMINDER_INTENT_RE.containsMatchIn(cleaned)) {
             val log = "reminder:parse_failed raw=\"$cleaned\""
             ReminderDebugLog.append(context, log)
             Log.w(TAG, "route:tool_reminder_clarify source=$source $log")
             val ask = if (useMl) {
-                "ഏത് സമയത്താണ് അലാം/റിമൈൻഡർ set ചെയ്യേണ്ടതെന്ന് മനസ്സിലായില്ല. ഉദാഹരണത്തിന്, \"രാവിലെ 7 മണിക്ക് എന്നെ വിളിക്കണം\" അല്ലെങ്കിൽ \"2 മിനിറ്റ് കഴിഞ്ഞ് ചായ കുടിക്കാൻ ഓർമ്മിപ്പിക്കൂ\" എന്ന് പറയൂ."
+                "ഏത് സമയത്താണ് അലാം/റിമൈൻഡർ set ചെയ്യേണ്ടതെന്ന് മനസ്സിലായില്ല. ഉദാഹരണത്തിന്, \"രാവിലെ 7 മണിക്ക് എന്നെ വിളിക്കണം\" അല്ലെങ്കിൽ \"ദിവസവും രാത്രി 9:50 PM-ന് വീട്ടിലേക്ക് വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം\" എന്ന് പറയൂ."
             } else {
-                "I didn't catch the alarm/reminder time. Try saying, wake me at 7 AM, or remind me in 2 minutes to drink tea."
+                "I didn't catch the alarm/reminder time. Try saying, wake me at 7 AM, or remind me daily at 9:50 PM to call home."
             }
             return dualResult("tool_reminder_clarify", ask, log, useMl)
         }
@@ -660,6 +688,9 @@ object LocalCommandRouter {
         return task
             .replace(Regex(",.*$"), "")
             .replace(Regex("/.*$"), "")
+            .replace(ALARM_NEGATION_RE, " ")
+            .replace(DAILY_RE, " ")
+            .replace(Regex("\\b(?:night|morning|evening|afternoon|noon|today|tomorrow|innu|naale|ravile|uchakku|vaikunneram|vaikittu|rathri|nee|voice|lude|nu|nnu|at|for|on|in)\\b|രാത്രി|രാവിലെ|ഉച്ചയ്ക്ക്|വൈകുന്നേരം|വൈകിട്ട്|ഇന്ന്|നാളെ", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("^(?:to|about|that|for|enne|എന്നെ)\\s+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s*$REMINDER_VERB_PATTERN\\s*$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s*(?:set\\s*cheyy\\w*|cheyy\\w*|please|plz|pls|alarm|അലാം)\\s*$", RegexOption.IGNORE_CASE), "")
@@ -676,17 +707,29 @@ object LocalCommandRouter {
         return "$h12:${"%02d".format(m)} ${if (h24 < 12) "AM" else "PM"}"
     }
 
+    private fun dayPeriodMl(ms: Long): String {
+        val h24 = localCal(ms).get(Calendar.HOUR_OF_DAY)
+        return when (h24) {
+            in 4..11 -> "രാവിലെ"
+            in 12..15 -> "ഉച്ചയ്ക്ക്"
+            in 16..18 -> "വൈകുന്നേരം"
+            else -> "രാത്രി"
+        }
+    }
+
     private fun formatConfirmDateTime(ms: Long, nowMs: Long, useMl: Boolean): String {
         val label = formatDateLabel(ms, nowMs, useMl)
         val clock = formatConfirmClock(ms)
         return "$label, $clock"
     }
 
-    private fun detectMode(fullText: String, taskRaw: String): String {
+    private fun detectMode(fullText: String, taskRaw: String, voiceOnly: Boolean): String {
+        // Negation scope: "alarm venda" / "no alarm" / "voice lude" -> ALWAYS voice-only reminder (NO alarm ring, NO snooze screen).
+        if (voiceOnly) return MODE_REMINDER
         // Explicit wake-up / alarm / "enne vilikkanam" / "reply tharunnathu vare" -> Wake-up Talk Mode by default.
         if (WAKEUP_MODE_RE.containsMatchIn(fullText)) return MODE_WAKEUP
         // Calling someone else (e.g. "4 manikku ammaye vilikkanam") stays a normal single reminder.
-        if (Regex("\\b(?:ormippik\\w*|ormipik\\w*|remind)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ", RegexOption.IGNORE_CASE).containsMatchIn(fullText)) {
+        if (Regex("\\b(?:ormippik\\w*|ormipik\\w*|remind|parayanam|paranjaal\\s*mathi)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|പറയണം", RegexOption.IGNORE_CASE).containsMatchIn(fullText)) {
             return MODE_REMINDER
         }
         if (Regex("\\b(?:vilikkan\\w*|vilikkane|vilikku)\\b|വിളിക്ക", RegexOption.IGNORE_CASE).containsMatchIn(fullText) &&
@@ -705,17 +748,27 @@ object LocalCommandRouter {
         mode: String,
         isRelative: Boolean,
         spanText: String = "",
+        daily: Boolean = false,
+        voiceOnly: Boolean = false,
     ): ParsedReminder {
         val useMl = style != "en"
         val dateTime = formatConfirmDateTime(triggerAtMs, nowMs, useMl)
         val clock = formatConfirmClock(triggerAtMs)
+        val periodMl = dayPeriodMl(triggerAtMs)
         val isWake = mode == MODE_WAKEUP
+        val dailyLabel = if (daily) (if (useMl) "ദിവസവും " else "daily ") else ""
+        val voiceTagMl = if (voiceOnly || !isWake) " വോയ്‌സ് ആയി ഓർമ്മിപ്പിക്കാം (അലാം ഇല്ല)." else " ഓർമ്മിപ്പിക്കാൻ set ചെയ്തു."
         val confirm = when {
+            useMl && isWake && daily -> "ശരി, ദിവസവും $periodMl $clock-ന് Wake-up alarm set ചെയ്തു ($task)."
             useMl && isWake && isRelative -> "ശരി, $spanText കഴിഞ്ഞ് $dateTime-ന് Wake-up alarm set ചെയ്തു. നീ പ്രതികരിക്കുന്നതുവരെ ഞാൻ വിളിച്ചുകൊണ്ടിരിക്കും."
             useMl && isWake -> "ശരി, $dateTime-ന് Wake-up alarm set ചെയ്തു ($task). നീ പ്രതികരിക്കുന്നതുവരെ ഞാൻ വിളിച്ചുകൊണ്ടിരിക്കും."
-            useMl && isRelative -> "ശരി, $spanText കഴിഞ്ഞ് $dateTime-ന് $task ഓർമ്മിപ്പിക്കാൻ set ചെയ്തു."
-            useMl -> "ശരി, $dateTime-ന് $task ഓർമ്മിപ്പിക്കാൻ set ചെയ്തു."
-            isWake -> "Alarm set for $dateTime ($task). Wake-up Talk Mode will keep talking until you respond."
+            useMl && daily -> "ശരി, ദിവസവും $periodMl $clock-ന് $task$voiceTagMl"
+            useMl && isRelative -> "ശരി, $spanText കഴിഞ്ഞ് $dateTime-ന് $task$voiceTagMl"
+            useMl -> "ശരി, $dateTime-ന് $task$voiceTagMl"
+            isWake -> "Alarm set ${dailyLabel}for $dateTime ($task). Wake-up Talk Mode will keep talking until you respond."
+            voiceOnly && daily -> "Daily voice-only reminder set for $clock: $task (no alarm sound)."
+            daily -> "Daily reminder set for $clock: $task."
+            voiceOnly -> "Voice-only reminder set for $dateTime: $task (no alarm sound)."
             else -> "Reminder set for $dateTime: $task."
         }
         val speech = if (isWake) {
@@ -732,6 +785,8 @@ object LocalCommandRouter {
             confirmReply = confirm,
             isRelative = isRelative,
             mode = mode,
+            daily = daily,
+            voiceOnly = voiceOnly || !isWake,
         )
     }
 
@@ -746,6 +801,8 @@ object LocalCommandRouter {
         nowMs: Long,
         style: String,
         mode: String,
+        daily: Boolean = false,
+        voiceOnly: Boolean = false,
     ): AlarmParseOutcome? {
         val defaultTask = if (mode == MODE_WAKEUP) (if (style == "en") "Wake up" else "എഴുന്നേൽക്കുക") else (if (style == "en") "check your reminder" else "ഓർമ്മിപ്പിക്കൽ")
         val cleanedTask = cleanTask(taskRaw)
@@ -754,10 +811,16 @@ object LocalCommandRouter {
         return when (slot) {
             is ClockSlot.Upcoming -> {
                 AlarmParseOutcome.Scheduled(
-                    makeScheduledReminder(slot.triggerAtMs, task, nowMs, style, mode, isRelative = false)
+                    makeScheduledReminder(slot.triggerAtMs, task, nowMs, style, mode, isRelative = false, daily = daily, voiceOnly = voiceOnly)
                 )
             }
             is ClockSlot.AlreadyPassed -> {
+                // Daily recurring reminders automatically start tomorrow at the same local time.
+                if (daily) {
+                    return AlarmParseOutcome.Scheduled(
+                        makeScheduledReminder(slot.tomorrowCal.timeInMillis, task, nowMs, style, mode, isRelative = false, daily = true, voiceOnly = voiceOnly)
+                    )
+                }
                 val useMl = style != "en"
                 val passedClock = formatConfirmClock(slot.todayCal.timeInMillis)
                 val nowClock = formatConfirmClock(nowMs)
@@ -768,7 +831,7 @@ object LocalCommandRouter {
                     "$passedClock has already passed today (it's $nowClock now). Should I set it for tomorrow ($tomorrowDate) at $passedClock, or a different time?"
                 }
                 val log = "alarm:past_time requested=$passedClock now=$nowClock tomorrow=$tomorrowDate mode=$mode"
-                AlarmParseOutcome.PastTime(reply, log, slot.hour24, slot.minute, task, mode, useMl, style)
+                AlarmParseOutcome.PastTime(reply, log, slot.hour24, slot.minute, task, mode, useMl, style, daily = daily, voiceOnly = voiceOnly)
             }
         }
     }
@@ -779,6 +842,8 @@ object LocalCommandRouter {
         nowMs: Long,
         style: String,
         mode: String,
+        daily: Boolean = false,
+        voiceOnly: Boolean = false,
     ): AlarmParseOutcome? {
         if (seconds < 1L || seconds > 7L * 24L * 3600L) return null
         val defaultTask = if (mode == MODE_WAKEUP) (if (style == "en") "Wake up" else "എഴുന്നേൽക്കുക") else (if (style == "en") "check your reminder" else "ഓർമ്മിപ്പിക്കൽ")
@@ -797,7 +862,7 @@ object LocalCommandRouter {
             else -> if (style == "en") "$seconds seconds" else "$seconds സെക്കൻഡ്"
         }
         return AlarmParseOutcome.Scheduled(
-            makeScheduledReminder(triggerAtMs, task, nowMs, style, mode, isRelative = true, spanText = spanText)
+            makeScheduledReminder(triggerAtMs, task, nowMs, style, mode, isRelative = true, spanText = spanText, daily = daily, voiceOnly = voiceOnly)
         )
     }
 
@@ -806,24 +871,33 @@ object LocalCommandRouter {
         (parseAlarmOrReminder(rawText, nowMs) as? AlarmParseOutcome.Scheduled)?.reminder
 
     /**
-     * Parses Malayalam, Manglish, and English alarm, wake-up talk alarm, and reminder commands.
-     * Supports multi-clause sentences like:
+     * Parses Malayalam, Manglish, and English alarm, wake-up talk alarm, and voice-only/daily reminder commands.
+     * Supports multi-sentence inputs like:
+     *   "Daily night 9.50pm nu Veettilekk vilikkan ormippikkanam. Alarm venda, nee voice lude paranjaal mathi"
      *   "Ravile 7 nu enne vilikkanam, njan reply tharunnathu vare enthenkilum okke paranjukondirikkanam"
-     *   "4 manikku enne vilikkanam / alarm set cheyyu"
-     *   "4:17 alarm set cheyyu" (flags past time if currently 4:19!)
+     *   "9 mani 50 nu medicine kazhikkan ormippikkanam"
+     *   "onpathu ara nu call cheyyan parayanam"
      */
     fun parseAlarmOrReminder(rawText: String, nowMs: Long = System.currentTimeMillis()): AlarmParseOutcome? {
         val normalized = stripWakeFiller(normalize(rawText))
         if (normalized.isEmpty()) return null
-        val primaryClause = normalized.split(Regex("[,;/]")).firstOrNull()?.trim().orEmpty().ifBlank { normalized }
+        // Split on sentence boundaries (preserving decimal times like "9.50pm") and commas, pick first clause with a time expression.
+        val clauses = normalized.split(Regex("(?<!\\d)\\.(?!\\d)|[,;/\\n]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val primaryClause = clauses.firstOrNull { HAS_TIME_EXPR_RE.containsMatchIn(it) }
+            ?: clauses.firstOrNull().orEmpty().ifBlank { normalized }
+
         val hasMlScript = MALAYALAM_SCRIPT.containsMatchIn(normalized)
         val style = if (hasMlScript) "ml" else if (MANGLISH_HINT.containsMatchIn(normalized)) "manglish" else "en"
         val explicitTomorrow = Regex("\\b(tomorrow|naale)\\b|നാളെ", RegexOption.IGNORE_CASE).containsMatchIn(normalized)
         val explicitToday = Regex("\\b(today|innu)\\b|ഇന്ന്", RegexOption.IGNORE_CASE).containsMatchIn(normalized)
+        val daily = DAILY_RE.containsMatchIn(normalized)
+        val voiceOnly = ALARM_NEGATION_RE.containsMatchIn(normalized)
         val period = detectDayPeriod(normalized)
         val hasAlarmOrRemind = REMINDER_INTENT_RE.containsMatchIn(normalized) || REMINDER_VERB_RE.containsMatchIn(normalized)
         if (!hasAlarmOrRemind) return null
-        val mode = detectMode(normalized, primaryClause)
+        val mode = detectMode(normalized, primaryClause, voiceOnly)
 
         // 1. Relative span anywhere in primary clause: "2 minute kazhinju enne vilikkanam" / "in 2 minutes" / "for 2 mins"
         val relAnyRe = Regex(
@@ -842,11 +916,11 @@ object LocalCommandRouter {
                     else -> 1L
                 }
                 val taskPart = primaryClause.replace(relMatch.value, " ")
-                buildRelativeOutcome(n * mult, taskPart, nowMs, style, mode)?.let { return it }
+                buildRelativeOutcome(n * mult, taskPart, nowMs, style, mode, daily = daily, voiceOnly = voiceOnly)?.let { return it }
             }
         }
 
-        // 2. Clock time with colon/dot (e.g. "4:17", "4.17 pm", "16:30") anywhere in primary clause.
+        // 2. Clock time with colon/dot (e.g. "9.50pm", "9:50", "4:17", "4.17 pm", "16:30") anywhere in primary clause.
         val colonClockRe = Regex(
             "\\b(\\d{1,2})[:.](\\d{2})\\s*(a\\.?m\\.?|p\\.?m\\.?|am|pm)?\\s*(?:[-–]\\s*)?(?:manikku|manikk|mani|nu|nnu|മണിക്ക്|മണിക്കു|മണി|ന്|നു)?",
             RegexOption.IGNORE_CASE
@@ -861,7 +935,38 @@ object LocalCommandRouter {
             }
             val taskPart = primaryClause.replace(m.value, " ")
                 .replace(Regex("\\b(?:at|for|tomorrow|today|naale|innu|ravile|uchakku|vaikunneram|vaikittu|rathri|set|an|a|wake|me|up|remind)\\b", RegexOption.IGNORE_CASE), " ")
-            buildClockOutcome(normalized, hour, min, taskPart, p, explicitTomorrow, explicitToday, nowMs, style, mode)?.let { return it }
+            buildClockOutcome(normalized, hour, min, taskPart, p, explicitTomorrow, explicitToday, nowMs, style, mode, daily = daily, voiceOnly = voiceOnly)?.let { return it }
+        }
+
+        // 2b. Spoken hour + minute ("9 mani 50", "9 manikku 50", "9 മണി 50", "onpathu mani anpathu").
+        val maniMinRe = Regex(
+            "(?:^|\\s)($NUM_TOKEN)\\s*(a\\.?m\\.?|p\\.?m\\.?|am|pm)?\\s*(?:manikku|manikk|mani|മണിക്ക്|മണിക്കു|മണി)\\s+($NUM_TOKEN)(?:\\s*(?:minutes?|mins?|min|മിനിറ്റ്|മിനിട്ട്|nu|nnu|ന്|നു))?(?=\\s|$|[.,!?])",
+            RegexOption.IGNORE_CASE
+        )
+        maniMinRe.find(primaryClause)?.let { m ->
+            val after = primaryClause.substring(m.range.last + 1).trimStart()
+            if (Regex("^(?:kazhinj|കഴിഞ്ഞ്)", RegexOption.IGNORE_CASE).containsMatchIn(after)) return@let
+            val hour = parseNumber(m.groupValues[1]) ?: return@let
+            val min = parseNumber(m.groupValues[3]) ?: return@let
+            if (hour !in 0..23 || min !in 1..59) return@let
+            val p = when {
+                m.groupValues[2].lowercase(Locale.ROOT).startsWith("a") -> "am"
+                m.groupValues[2].lowercase(Locale.ROOT).startsWith("p") -> "pm"
+                else -> period
+            }
+            val taskPart = primaryClause.replace(m.value, " ")
+            buildClockOutcome(normalized, hour, min, taskPart, p, explicitTomorrow, explicitToday, nowMs, style, mode, daily = daily, voiceOnly = voiceOnly)?.let { return it }
+        }
+
+        // 2c. Bare "<hour> ara" ("onpathu ara", "9 ara", "ഒൻപത് അര") with optional mani/nu.
+        val mlAraRe = Regex(
+            "(?:^|\\s)($NUM_TOKEN)\\s+(ara|അര)(?:\\s*(?:manikku|manikk|mani|nu|nnu|മണിക്ക്|മണിക്കു|മണി|ന്|നു))?(?=\\s|$|[.,!?])",
+            RegexOption.IGNORE_CASE
+        )
+        mlAraRe.find(primaryClause)?.let { m ->
+            val hour = parseNumber(m.groupValues[1]) ?: return@let
+            val taskPart = primaryClause.replace(m.value, " ")
+            buildClockOutcome(normalized, hour, 30, taskPart, period, explicitTomorrow, explicitToday, nowMs, style, mode, daily = daily, voiceOnly = voiceOnly)?.let { return it }
         }
 
         // 3. Malayalam / Manglish clock time ("4 manikku", "7 nu", "രാവിലെ 7 മണിക്ക്", "7.30-ന്", "1 ara mani").
@@ -879,7 +984,7 @@ object LocalCommandRouter {
             }
             val taskPart = primaryClause.replace(m.value, " ")
                 .replace(Regex("\\b(?:naale|innu|ravile|uchakku|vaikunneram|vaikittu|rathri|tomorrow|today|enne|alarm|set|cheyyu)\\b|നാളെ|ഇന്ന്|രാവിലെ|ഉച്ചയ്ക്ക്|വൈകുന്നേരം|വൈകിട്ട്|രാത്രി|എന്നെ", RegexOption.IGNORE_CASE), " ")
-            buildClockOutcome(normalized, hour, min, taskPart, p, explicitTomorrow, explicitToday, nowMs, style, mode)?.let { return it }
+            buildClockOutcome(normalized, hour, min, taskPart, p, explicitTomorrow, explicitToday, nowMs, style, mode, daily = daily, voiceOnly = voiceOnly)?.let { return it }
         }
 
         // 4. English "at 7 am" / "for 7 pm" / "at 7".
@@ -896,7 +1001,7 @@ object LocalCommandRouter {
             }
             val taskPart = primaryClause.replace(m.value, " ")
                 .replace(Regex("\\b(?:remind|me|set|a|an|reminder|alarm|wake|up|tomorrow|today|to|about|that)\\b", RegexOption.IGNORE_CASE), " ")
-            buildClockOutcome(normalized, hour, 0, taskPart, p, explicitTomorrow, explicitToday, nowMs, "en", mode)?.let { return it }
+            buildClockOutcome(normalized, hour, 0, taskPart, p, explicitTomorrow, explicitToday, nowMs, "en", mode, daily = daily, voiceOnly = voiceOnly)?.let { return it }
         }
 
         return null
@@ -910,6 +1015,8 @@ object LocalCommandRouter {
             .put("task", past.task)
             .put("mode", past.mode)
             .put("style", past.style)
+            .put("daily", past.daily)
+            .put("voiceOnly", past.voiceOnly)
         context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
             .edit().putString(KEY_PENDING_CLARIFY, obj.toString()).commit()
     }
@@ -934,9 +1041,11 @@ object LocalCommandRouter {
             val task = obj.optString("task", "Wake up")
             val mode = obj.optString("mode", MODE_WAKEUP)
             val style = obj.optString("style", "ml")
+            val daily = obj.optBoolean("daily", false)
+            val voiceOnly = obj.optBoolean("voiceOnly", mode != MODE_WAKEUP)
             val slot = computeClockSlot(h, m, if (h < 12) "am" else "pm", explicitTomorrow = true, explicitToday = false, nowMs = nowMs)
             val triggerAt = (slot as? ClockSlot.Upcoming)?.triggerAtMs ?: return null
-            makeScheduledReminder(triggerAt, task, nowMs, style, mode, isRelative = false)
+            makeScheduledReminder(triggerAt, task, nowMs, style, mode, isRelative = false, daily = daily, voiceOnly = voiceOnly)
         } catch (_: Exception) {
             null
         }
@@ -944,33 +1053,34 @@ object LocalCommandRouter {
 
     private fun scheduleAndConfirm(context: Context, reminder: ParsedReminder, source: String, useMl: Boolean): RouteResult {
         val triggerClock = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date(reminder.triggerAtMs))
-        ReminderDebugLog.append(context, "reminder:parsed mode=${reminder.mode} time=$triggerClock task=${reminder.task}")
-        val (id, errorReason) = scheduleExactReminderDetailed(context, reminder)
+        ReminderDebugLog.append(context, "reminder:parsed mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} time=$triggerClock task=${reminder.task}")
+        val (id, errorReason, updated) = scheduleExactReminderDetailedFull(context, reminder)
         if (id == null) {
             val isPerm = errorReason == "permission_denied"
-            val log = "alarm:scheduled mode=${reminder.mode} triggerAt=$triggerClock exact=false reason=$errorReason"
+            val log = "alarm:scheduled mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} triggerAt=$triggerClock exact=false reason=$errorReason"
             Log.w(TAG, "route:${if (isPerm) "tool_reminder_permission" else "tool_alarm_failed"} source=$source ($log)")
             val reply = if (isPerm) {
-                if (useMl) "അലാം set ചെയ്യാൻ കഴിഞ്ഞില്ല: Alarms & reminders അനുമതി ഓഫാണ്. ദയവായി അത് അനുവദിക്കുക."
+                if (useMl) "അലാം/റിമൈൻഡർ set ചെയ്യാൻ കഴിഞ്ഞില്ല: Alarms & reminders അനുമതി ഓഫാണ്. ദയവായി അത് അനുവദിക്കുക."
                 else "Alarm was NOT set: Exact alarm permission is off. Please allow Alarms & reminders for Ultron, then try again."
             } else {
-                if (useMl) "അലാം set ചെയ്യാൻ കഴിഞ്ഞില്ല ($errorReason)."
+                if (useMl) "അലാം/റിമൈൻഡർ set ചെയ്യാൻ കഴിഞ്ഞില്ല ($errorReason)."
                 else "Failed to schedule alarm ($errorReason)."
             }
             return dualResult(if (isPerm) "tool_reminder_permission" else "tool_alarm_failed", reply, log, useMl)
         }
         val intentName = if (reminder.mode == MODE_WAKEUP) "tool_wakeup_alarm" else "tool_reminder"
-        val log = "alarm:scheduled mode=${reminder.mode} triggerAt=$triggerClock exact=true id=$id"
+        val log = "alarm:scheduled mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} updated=$updated triggerAt=$triggerClock exact=true id=$id"
         Log.i(TAG, "route:$intentName source=$source $log task=\"${reminder.task}\"")
         LocalActivityLog.append(context, if (reminder.mode == MODE_WAKEUP) "wakeup_scheduled" else "reminder_scheduled", "$log task=\"${reminder.task}\"")
-        return dualResult(intentName, reminder.confirmReply, log, ManglishDisplay.isMalayalamOrManglish(reminder.confirmReply))
+        val finalConfirm = if (updated && useMl) reminder.confirmReply.replaceFirst("ശരി,", "ശരി, അപ്ഡേറ്റ് ചെയ്തു:") else reminder.confirmReply
+        return dualResult(intentName, finalConfirm, log, ManglishDisplay.isMalayalamOrManglish(finalConfirm))
     }
 
     private data class CancelMatch(val query: String, val cancelAll: Boolean)
 
     private fun isReminderListQuery(matchText: String, raw: String): Boolean {
         if (!Regex("\\b(?:reminders?|alarms?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)) return false
-        if (HAS_CREATE_VERB_RE.containsMatchIn(matchText)) return false
+        if (HAS_CREATE_VERB_RE.containsMatchIn(matchText) || STRONG_CREATE_VERB_RE.containsMatchIn(raw)) return false
         if (HAS_TIME_EXPR_RE.containsMatchIn(matchText) || HAS_TIME_EXPR_RE.containsMatchIn(raw)) return false
         // Standalone "reminder" / "alarm" or any list/pending indicator word.
         if (Regex("^(?:reminders?|alarms?)$", RegexOption.IGNORE_CASE).matches(matchText)) return true
@@ -979,16 +1089,22 @@ object LocalCommandRouter {
     }
 
     private fun parseCancelReminder(raw: String, matchText: String): CancelMatch? {
+        // Never cancel if a create verb or new time expression is present (negation scope rule!).
+        if (STRONG_CREATE_VERB_RE.containsMatchIn(raw) || HAS_TIME_EXPR_RE.containsMatchIn(raw)) return null
         val hasRem = Regex("\\b(?:reminders?|alarms?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
-        val hasCancelWord = Regex("\\b(?:cancel|delete|remove|clear|stop|nirthu|nirth|venda|vendaa)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        val hasCancelWord = Regex("\\b(?:cancel|delete|remove|clear|stop|nirthu|nirth|venda|vendaa|ozhivakk\\w*)\\b|ഒഴിവാക്ക", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
         if (!hasRem || !hasCancelWord) return null
+        // Require negation/cancel to actually target the reminder/alarm itself (e.g. "reminder venda", "cancel reminder", "alarm ozhivakku").
+        val hasScopedCancel = Regex("\\b(?:cancel|delete|remove|clear|stop|ozhivakk\\w*)\\b|ഒഴിവാക്ക", RegexOption.IGNORE_CASE).containsMatchIn(matchText) ||
+            Regex("\\b(?:reminders?|alarms?)\\s+(?:venda\\w*|vendaa|nirth\\w*)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
+        if (!hasScopedCancel) return null
 
         val cancelAll = Regex("\\b(?:all|every|ella)\\b", RegexOption.IGNORE_CASE).containsMatchIn(matchText)
         if (cancelAll) return CancelMatch(query = "", cancelAll = true)
 
         val fillerWords = setOf(
             "reminder", "reminders", "alarm", "alarms", "cancel", "delete", "remove", "clear", "stop",
-            "nirthu", "nirth", "venda", "vendaa", "cheyyu", "cheyy", "chey", "please", "plz", "pls",
+            "ozhivakku", "ozhivakk", "ozhivakuka", "nirthu", "nirth", "venda", "vendaa", "cheyyu", "cheyy", "chey", "please", "plz", "pls",
             "last", "latest", "recent", "the", "my", "ente", "oru", "for", "about", "to", "a", "an",
             "ippo", "ippol", "ini", "um", "aano", "aanu", "parayu"
         )
@@ -1041,10 +1157,21 @@ object LocalCommandRouter {
         }
         val nowMs = System.currentTimeMillis()
         val parts = pending.map { obj ->
-            val dt = formatConfirmDateTime(obj.optLong("at", 0L), nowMs, useMl)
+            val atMs = obj.optLong("at", 0L)
+            val daily = obj.optBoolean("daily", false)
+            val dt = if (daily) {
+                if (useMl) "ദിവസവും ${dayPeriodMl(atMs)} ${formatConfirmClock(atMs)}" else "Daily, ${formatConfirmClock(atMs)}"
+            } else {
+                formatConfirmDateTime(atMs, nowMs, useMl)
+            }
             val task = obj.optString("task", "reminder")
             val isWake = obj.optString("mode", MODE_REMINDER) == MODE_WAKEUP
-            val tag = if (isWake) (if (useMl) " (Wake-up alarm)" else " [Wake-up]") else ""
+            val voiceOnly = obj.optBoolean("voiceOnly", !isWake)
+            val tag = when {
+                isWake -> if (useMl) " (Wake-up alarm)" else " [Wake-up]"
+                voiceOnly -> if (useMl) " (വോയ്‌സ് മാത്രം)" else " [Voice-only]"
+                else -> ""
+            }
             if (useMl) "$dt-ന് $task$tag" else "$dt, $task$tag"
         }
         val reply = if (useMl) {
@@ -1142,6 +1269,7 @@ object LocalCommandRouter {
         task: String,
         speechText: String,
         mode: String = MODE_REMINDER,
+        daily: Boolean = false,
     ): String? {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (mode != MODE_WAKEUP && !ReminderDebugLog.canScheduleExactAlarms(context)) {
@@ -1153,6 +1281,7 @@ object LocalCommandRouter {
             putExtra(ReminderAlarmReceiver.EXTRA_TASK, task)
             putExtra(ReminderAlarmReceiver.EXTRA_SPEECH, speechText)
             putExtra(ReminderAlarmReceiver.EXTRA_MODE, mode)
+            putExtra(ReminderAlarmReceiver.EXTRA_DAILY, daily)
         }
         val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -1184,23 +1313,76 @@ object LocalCommandRouter {
         }
     }
 
+    private fun rollToNextFutureOccurrence(atMs: Long, nowMs: Long): Long {
+        val cal = localCal(atMs)
+        while (cal.timeInMillis <= nowMs + 1_000L) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return cal.timeInMillis
+    }
+
+    /** Called by ReminderAlarmReceiver when a daily recurring reminder fires to arm tomorrow at the same local time. */
+    fun rescheduleDailyNextDay(context: Context, id: Int) {
+        try {
+            val prefs = context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
+            val arr = JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]")
+            val nowMs = System.currentTimeMillis()
+            var changed = false
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optInt("id", -1) != id) continue
+                if (!obj.optBoolean("daily", false)) return
+                val nextAt = rollToNextFutureOccurrence(obj.optLong("at", nowMs), nowMs + 60_000L)
+                val task = obj.optString("task", "reminder")
+                val speech = obj.optString("speech", "Time to $task.")
+                val mode = obj.optString("mode", MODE_REMINDER)
+                obj.put("at", nextAt)
+                changed = true
+                val err = scheduleAlarmForEntry(context, id, nextAt, task, speech, mode, daily = true)
+                val nextClock = SimpleDateFormat("yyyy-MM-dd HH:mm z", Locale.US).format(Date(nextAt))
+                ReminderDebugLog.append(context, "reminder:daily_rescheduled id=$id next=$nextClock ok=${err == null}${if (err != null) " err=$err" else ""}")
+                break
+            }
+            if (changed) {
+                prefs.edit().putString(KEY_ITEMS, arr.toString()).commit()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to reschedule daily reminder id=$id", e)
+        }
+    }
+
     /** Called by BootReceiver after reboot/update/time change to re-arm all upcoming persisted reminders & alarms. */
     fun rescheduleAllPending(context: Context) {
         val now = System.currentTimeMillis()
-        val pending = readPendingReminders(context).filter { it.optLong("at", 0L) > now + 1_000L }
-        writeReminders(context, pending)
+        val prefs = context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
+        val rawArr = try { JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+        val kept = mutableListOf<JSONObject>()
+        for (i in 0 until rawArr.length()) {
+            val obj = rawArr.optJSONObject(i) ?: continue
+            val daily = obj.optBoolean("daily", false)
+            var at = obj.optLong("at", 0L)
+            if (daily && at <= now + 1_000L) {
+                at = rollToNextFutureOccurrence(at, now)
+                obj.put("at", at)
+                kept.add(obj)
+            } else if (at > now + 1_000L) {
+                kept.add(obj)
+            }
+        }
+        writeReminders(context, kept)
         var rescheduled = 0
-        for (obj in pending) {
+        for (obj in kept) {
             val id = obj.optInt("id", -1)
             val at = obj.optLong("at", 0L)
             val task = obj.optString("task", "reminder")
             val speech = obj.optString("speech", "Time to $task.")
             val mode = obj.optString("mode", MODE_REMINDER)
-            if (id > 0 && scheduleAlarmForEntry(context, id, at, task, speech, mode) == null) {
+            val daily = obj.optBoolean("daily", false)
+            if (id > 0 && scheduleAlarmForEntry(context, id, at, task, speech, mode, daily = daily) == null) {
                 rescheduled += 1
             }
         }
-        ReminderDebugLog.append(context, "reminder:rescheduled count=$rescheduled total=${pending.size}")
+        ReminderDebugLog.append(context, "reminder:rescheduled count=$rescheduled total=${kept.size}")
     }
 
     /** Returns a JSON array string of all upcoming alarms & reminders for the UI. */
@@ -1210,12 +1392,17 @@ object LocalCommandRouter {
         val pending = readPendingReminders(context).sortedBy { it.optLong("at", 0L) }
         for (obj in pending) {
             val at = obj.optLong("at", 0L)
+            val daily = obj.optBoolean("daily", false)
+            val voiceOnly = obj.optBoolean("voiceOnly", obj.optString("mode", MODE_REMINDER) != MODE_WAKEUP)
+            val dt = formatConfirmDateTime(at, nowMs, useMl = false)
             arr.put(JSONObject().apply {
                 put("id", obj.optInt("id", -1))
                 put("at", at)
-                put("dateTime", formatConfirmDateTime(at, nowMs, useMl = false))
+                put("dateTime", if (daily) "Daily, ${formatConfirmClock(at)}" else dt)
                 put("task", obj.optString("task", "reminder"))
                 put("mode", obj.optString("mode", MODE_REMINDER))
+                put("daily", daily)
+                put("voiceOnly", voiceOnly)
             })
         }
         return arr.toString()
@@ -1251,17 +1438,62 @@ object LocalCommandRouter {
         return "Today's reminders (${todays.size}): $items."
     }
 
-    fun scheduleExactReminderDetailed(context: Context, reminder: ParsedReminder): Pair<Int?, String> {
-        val triggerClock = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date(reminder.triggerAtMs))
-        val id = nextReminderId(context)
-        val err = scheduleAlarmForEntry(context, id, reminder.triggerAtMs, reminder.task, reminder.speechText, reminder.mode)
-        if (err != null) {
-            ReminderDebugLog.append(context, "alarm:scheduled mode=${reminder.mode} triggerAt=$triggerClock exact=false reason=$err")
-            return null to err
+    private fun normalizedTaskTokens(task: String): Set<String> {
+        val stop = setOf("the", "a", "an", "to", "for", "my", "check", "your", "reminder", "alarm", "daily", "voice")
+        return task.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{M}\\p{N}]+"))
+            .filter { it.length >= 3 && it !in stop }
+            .toSet()
+    }
+
+    private fun findSimilarReminder(existing: List<JSONObject>, candidate: ParsedReminder): JSONObject? {
+        val candTask = candidate.task.trim().lowercase(Locale.ROOT)
+        val candTokens = normalizedTaskTokens(candidate.task)
+        val candCal = localCal(candidate.triggerAtMs)
+        val candH = candCal.get(Calendar.HOUR_OF_DAY)
+        val candM = candCal.get(Calendar.MINUTE)
+        return existing.firstOrNull { obj ->
+            val oldTask = obj.optString("task", "").trim().lowercase(Locale.ROOT)
+            if (oldTask.isNotEmpty() && oldTask == candTask) return@firstOrNull true
+            val oldTokens = normalizedTaskTokens(oldTask)
+            if (candTokens.isNotEmpty() && oldTokens.isNotEmpty() && candTokens == oldTokens) return@firstOrNull true
+            val oldCal = localCal(obj.optLong("at", 0L))
+            oldCal.get(Calendar.HOUR_OF_DAY) == candH &&
+                oldCal.get(Calendar.MINUTE) == candM &&
+                obj.optString("mode", MODE_REMINDER) == candidate.mode &&
+                obj.optBoolean("daily", false) == candidate.daily
         }
-        saveReminder(context, id, reminder)
-        ReminderDebugLog.append(context, "alarm:scheduled mode=${reminder.mode} triggerAt=$triggerClock exact=true id=$id")
-        return id to ""
+    }
+
+    private fun scheduleExactReminderDetailedFull(context: Context, reminder: ParsedReminder): Triple<Int?, String, Boolean> {
+        val triggerClock = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date(reminder.triggerAtMs))
+        val pending = readPendingReminders(context)
+        val similar = findSimilarReminder(pending, reminder)
+        val reuseId = similar?.optInt("id", -1)?.takeIf { it > 0 }
+        val id = reuseId ?: nextReminderId(context)
+        val err = scheduleAlarmForEntry(context, id, reminder.triggerAtMs, reminder.task, reminder.speechText, reminder.mode, daily = reminder.daily)
+        if (err != null) {
+            ReminderDebugLog.append(context, "alarm:scheduled mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} triggerAt=$triggerClock exact=false reason=$err")
+            return Triple(null, err, false)
+        }
+        val updated = similar != null
+        if (updated) {
+            val oldId = similar!!.optInt("id", -1)
+            if (oldId > 0 && oldId != id) cancelAlarmIntent(context, oldId)
+            val kept = pending.filter { it.optInt("id", -1) != oldId && it.optInt("id", -1) != id }.toMutableList()
+            kept.add(reminderToJson(id, reminder))
+            writeReminders(context, kept)
+            ReminderDebugLog.append(context, "reminder:updated id=$id mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} triggerAt=$triggerClock task=${reminder.task}")
+        } else {
+            saveReminder(context, id, reminder)
+            ReminderDebugLog.append(context, "alarm:scheduled mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} triggerAt=$triggerClock exact=true id=$id")
+        }
+        return Triple(id, "", updated)
+    }
+
+    fun scheduleExactReminderDetailed(context: Context, reminder: ParsedReminder): Pair<Int?, String> {
+        val (id, err, _) = scheduleExactReminderDetailedFull(context, reminder)
+        return id to err
     }
 
     /**
@@ -1271,17 +1503,22 @@ object LocalCommandRouter {
     fun scheduleExactReminder(context: Context, reminder: ParsedReminder): Int? =
         scheduleExactReminderDetailed(context, reminder).first
 
+    private fun reminderToJson(id: Int, reminder: ParsedReminder): JSONObject =
+        JSONObject().apply {
+            put("id", id)
+            put("at", reminder.triggerAtMs)
+            put("task", reminder.task)
+            put("speech", reminder.speechText)
+            put("mode", reminder.mode)
+            put("daily", reminder.daily)
+            put("voiceOnly", reminder.voiceOnly)
+        }
+
     private fun saveReminder(context: Context, id: Int, reminder: ParsedReminder) {
         try {
             val prefs = context.getSharedPreferences(PREFS_REMINDERS, Context.MODE_PRIVATE)
             val arr = JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]")
-            arr.put(JSONObject().apply {
-                put("id", id)
-                put("at", reminder.triggerAtMs)
-                put("task", reminder.task)
-                put("speech", reminder.speechText)
-                put("mode", reminder.mode)
-            })
+            arr.put(reminderToJson(id, reminder))
             prefs.edit().putString(KEY_ITEMS, arr.toString()).commit()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist reminder id=$id", e)

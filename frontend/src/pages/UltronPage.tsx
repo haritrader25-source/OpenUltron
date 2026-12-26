@@ -1269,7 +1269,6 @@ export function UltronPage() {
           local.intent?.startsWith('tool_memory') ||
           local.intent?.startsWith('tool_expense')
         ) {
-          if (local.log) say({ role: 'system', text: local.log });
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
         }

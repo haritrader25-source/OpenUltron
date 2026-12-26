@@ -39,6 +39,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_TASK = "task"
         const val EXTRA_SPEECH = "speech"
         const val EXTRA_MODE = "mode"
+        const val EXTRA_DAILY = "daily"
         const val MODE_REMINDER = "reminder"
         const val MODE_WAKEUP = "wakeup"
 
@@ -150,16 +151,21 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "റിമൈൻഡർ" }
         val speech = intent.getStringExtra(EXTRA_SPEECH).orEmpty().ifBlank { "$task സമയം ആയി." }
         val mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { MODE_REMINDER }
+        val daily = intent.getBooleanExtra(EXTRA_DAILY, false)
 
-        ReminderDebugLog.append(context, if (mode == MODE_WAKEUP) "wakeup:fired id=$id task=$task" else "reminder:fired id=$id task=$task")
-        LocalCommandRouter.removeReminder(context, id)
+        ReminderDebugLog.append(context, if (mode == MODE_WAKEUP) "wakeup:fired id=$id task=$task daily=$daily" else "reminder:fired id=$id task=$task daily=$daily")
+        if (daily) {
+            LocalCommandRouter.rescheduleDailyNextDay(context, id)
+        } else {
+            LocalCommandRouter.removeReminder(context, id)
+        }
 
         val firedTime = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
         LockedChatHistory.append(
             context,
-            id = "rem-$id",
+            id = "rem-$id-${System.currentTimeMillis() / 60_000L}",
             role = "ultron",
-            text = if (mode == MODE_WAKEUP) "⏰ വേക്കപ്പ് അലാം: $task ($firedTime)" else "⏰ റിമൈൻഡർ: $task ($firedTime)",
+            text = if (mode == MODE_WAKEUP) "⏰ വേക്കപ്പ് അലാം: $task ($firedTime)" else "⏰ റിമൈൻഡർ${if (daily) " (ദിവസവും)" else ""}: $task ($firedTime)",
         )
 
         // Wake-up Talk Mode behaves like a real alarm clock: bypasses silent/DND and launches full-screen UI.
