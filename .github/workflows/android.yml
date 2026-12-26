@@ -140,16 +140,14 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.14 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.15 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Switched offline alarm voice recognition to English on-device ONLY (en-IN primary, automatic fallback to en-US on error 12/13; ml-IN is not supported on-device on this phone). Never falls back to cloud or Vosk." \
-            "- STOP commands (fuzzy match, partial results accepted immediately): 'I am awake', 'I'm awake', 'awake', 'okay', 'morning', 'good morning', 'stop'." \
-            "- Short 'ok' guard: accepted only from final result or repeated/confirmed partial result to avoid false stops from alarm sound." \
-            "- SNOOZE commands (always exactly 5 minutes, Toast + screen text 'Snoozed 5 minute'): 'snooze', 'snooze 5 minutes', 'five minutes'." \
-            "- Alarm screen hint updated to: 'Parayu: I am awake / Ok / Morning / Stop  |  Snooze = 5 minute'." \
-            "- Every heard partial/final text is logged to ReminderDebugLog and shown directly in Settings > Alarms & Reminders alongside 'Offline alarm voice: Ready (English)'." \
-            "- Preserved continuous offline listen loop, alarm volume ducking, and backup Stop/Snooze buttons." \
+            "- Voice alarm fix: added Malayalam script normalization (അലാറം/അലാം, വയ്ക്കുക/വെക്കുക/സെറ്റ് ചെയ്യുക, രാവിലെ, നാളെ, വൈകുന്നേരം, രാത്രി) and space-separated time parsing ('7 15', '7 15ന്', '7.15', '7:15', 'ഏഴ് പതിനഞ്ച്') in the shared local router before any LLM call." \
+            "- DB verification before confirming: never says 'set ചെയ്തു' unless the alarm ID is verified in persistent storage; logs transcript, normalized text, intent, parsed time, and alarm ID to Activity." \
+            "- Follow-up confirmation: saying 'ആ ചെയ്' / 'set cheythu' after an alarm request now executes the pending alarm instead of chatting." \
+            "- Alarm volume fix: starts immediately at 50% STREAM_ALARM (full MediaPlayer gain, raises low system alarm volume to >=50%, restores original volume after stop/snooze), ramps smoothly 50% -> 100% over 30 seconds, bypasses silent/vibrate mode." \
+            "- Ducking fix: brief voice-listening duck automatically restores back to the current ramp volume instead of staying quiet." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

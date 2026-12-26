@@ -77,22 +77,26 @@ class WakeUpService : Service() {
         private const val MAX_DURATION_MS = 10L * 60L * 1000L
         private const val SNOOZE_MS = 5L * 60L * 1000L
         private const val GAP_LISTEN_MS = 7_500L
-        private const val TONE_LOUD_MS = 2_200L
+        private const val TONE_LOUD_MS = 2_500L
+        private const val DUCK_RESTORE_MS = 3_500L
+        private const val MIN_ALARM_VOL_PCT = 50
+        private const val RAMP_DURATION_MS = 30_000L
+        private const val RAMP_TICK_MS = 2_000L
         private const val FIRST_TTS_DELAY_MS = 2_500L
         private const val RECOVER_DELAY_MS = 350L
         private const val BUSY_DELAY_MS = 650L
         private const val HARDWARE_DELAY_MS = 1_500L
         private const val OK_CONFIRM_WINDOW_MS = 5_000L
-        private const val VOL_TONE_LOUD = 0.65f
-        private const val VOL_TONE_DUCKED = 0.12f
-        private const val VOL_TONE_SPEECH = 0.05f
+        private const val VOL_TONE_LOUD = 1.0f
+        private const val VOL_TONE_DUCKED = 0.22f
+        private const val VOL_TONE_SPEECH = 0.10f
 
         @Volatile var active: Boolean = false
         @Volatile var currentTask: String = ""
         @Volatile var currentLine: String = ""
         @Volatile var statusLabel: String = "Starting..."
         @Volatile var lastHeard: String = ""
-        @Volatile var volumePercent: Int = 30
+        @Volatile var volumePercent: Int = MIN_ALARM_VOL_PCT
         @Volatile var elapsedSeconds: Int = 0
         @Volatile var alarmDucked: Boolean = false
         @Volatile var listenLoopCount: Int = 0
@@ -487,12 +491,15 @@ class WakeUpService : Service() {
     private var okPartialConfirmCount = 0
     private var lastOkPartialAtMs = 0L
     private var lastLoggedPartial = ""
+    private var currentRampPct = MIN_ALARM_VOL_PCT
 
     private var loopRunnable: Runnable? = null
     private var elapsedRunnable: Runnable? = null
     private var safetyRunnable: Runnable? = null
     private var toneStopRunnable: Runnable? = null
     private var toneDuckRunnable: Runnable? = null
+    private var unduckRunnable: Runnable? = null
+    private var rampRunnable: Runnable? = null
     private var recRestartRunnable: Runnable? = null
     private var firstTtsRunnable: Runnable? = null
     private var ttsWatchdogRunnable: Runnable? = null
@@ -674,6 +681,12 @@ class WakeUpService : Service() {
         screenLock = null
     }
 
+    private fun currentRampTargetPct(): Int {
+        val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceIn(0L, RAMP_DURATION_MS)
+        return (MIN_ALARM_VOL_PCT + (elapsedMs * (100 - MIN_ALARM_VOL_PCT) / RAMP_DURATION_MS).toInt())
+            .coerceIn(MIN_ALARM_VOL_PCT, 100)
+    }
+
     private fun saveAndSetAlarmVolume(pct: Int) {
         val am = audioManager ?: return
         try {
@@ -681,15 +694,45 @@ class WakeUpService : Service() {
             if (originalAlarmVol < 0) {
                 originalAlarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
             }
-            val target = ((maxAlarmVol * pct) / 100f).toInt().coerceIn(1, maxAlarmVol)
+            val clampedPct = pct.coerceIn(MIN_ALARM_VOL_PCT, 100)
+            currentRampPct = clampedPct
+            val target = Math.ceil((maxAlarmVol * clampedPct) / 100.0).toInt().coerceIn(1, maxAlarmVol)
             am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-            volumePercent = ((target * 100f) / maxAlarmVol).toInt()
+            volumePercent = ((target * 100f) / maxAlarmVol).toInt().coerceIn(MIN_ALARM_VOL_PCT, 100)
         } catch (e: Exception) {
             Log.w(TAG, "Could not adjust STREAM_ALARM volume: ${e.message}")
         }
     }
 
+    private fun startVolumeRamp() {
+        stopVolumeRamp()
+        saveAndSetAlarmVolume(MIN_ALARM_VOL_PCT)
+        val r = object : Runnable {
+            override fun run() {
+                if (!active || finishing) return
+                val targetPct = currentRampTargetPct()
+                saveAndSetAlarmVolume(targetPct)
+                if (!alarmDucked) {
+                    try { alarmPlayer?.setVolume(VOL_TONE_LOUD, VOL_TONE_LOUD) } catch (_: Exception) {}
+                }
+                if (targetPct < 100) {
+                    mainHandler.postDelayed(this, RAMP_TICK_MS)
+                } else {
+                    rampRunnable = null
+                }
+            }
+        }
+        rampRunnable = r
+        mainHandler.postDelayed(r, RAMP_TICK_MS)
+    }
+
+    private fun stopVolumeRamp() {
+        rampRunnable?.let { mainHandler.removeCallbacks(it) }
+        rampRunnable = null
+    }
+
     private fun restoreAlarmVolume() {
+        stopVolumeRamp()
         val am = audioManager ?: return
         if (originalAlarmVol >= 0) {
             try {
@@ -740,6 +783,7 @@ class WakeUpService : Service() {
         okPartialConfirmCount = 0
         lastOkPartialAtMs = 0L
         lastLoggedPartial = ""
+        currentRampPct = MIN_ALARM_VOL_PCT
         startedAtMs = System.currentTimeMillis()
         statusLabel = "Starting offline alarm voice ($LANG_PRIMARY)..."
         currentLine = WAKE_LINES_ML.first()
@@ -757,12 +801,12 @@ class WakeUpService : Service() {
         }
 
         acquireLocks()
-        saveAndSetAlarmVolume(30)
+        startVolumeRamp()
         launchFullScreenActivity()
         vibratePulse()
 
-        ReminderDebugLog.append(this, "wakeup:started id=$id task=\"$task\" vol=${volumePercent}% mode=offline_only")
-        LocalActivityLog.append(this, "wakeup_start", "id=$id task=\"$task\" mode=offline_only")
+        ReminderDebugLog.append(this, "wakeup:started id=$id task=\"$task\" vol=${volumePercent}% origVol=$originalAlarmVol mode=offline_only")
+        LocalActivityLog.append(this, "wakeup_start", "id=$id task=\"$task\" vol=${volumePercent}% mode=offline_only")
 
         // Safety timer: max 10 minutes of talking/ringing -> auto-stop & log "no response".
         val safety = Runnable {
@@ -788,8 +832,7 @@ class WakeUpService : Service() {
         elapsedRunnable = ticker
         mainHandler.post(ticker)
 
-        // Start ducked alarm tone + strictly on-device ml-IN recognizer IMMEDIATELY
-        // (do not wait for TTS initialization).
+        // Start alarm tone (full current ramp level = 50% -> 100% over 30s) + strictly on-device English recognizer IMMEDIATELY.
         playAlarmToneBurst()
         startOfflineRecognizer()
 
@@ -938,9 +981,8 @@ class WakeUpService : Service() {
         stopOfflineRecognizer()
         stopAlarmTone()
 
-        // Gradually increase alarm volume: 30% -> 45% -> 60% -> 75% -> 90% -> 100%.
-        val targetPct = (30 + cycle * 15).coerceAtMost(100)
-        saveAndSetAlarmVolume(targetPct)
+        // Follow smooth 50% -> 100% 30-second ramp (never below 50%).
+        saveAndSetAlarmVolume(currentRampTargetPct())
 
         val line = buildNextLine()
         currentLine = line
@@ -1017,16 +1059,38 @@ class WakeUpService : Service() {
         mainHandler.postDelayed(next, GAP_LISTEN_MS)
     }
 
-    private fun duckAlarmTone(level: Float = VOL_TONE_SPEECH) {
+    private fun restoreDuckVolume() {
+        unduckRunnable?.let { mainHandler.removeCallbacks(it) }
+        unduckRunnable = null
+        alarmDucked = false
+        if (!finishing && active) {
+            saveAndSetAlarmVolume(currentRampTargetPct())
+            try {
+                alarmPlayer?.setVolume(VOL_TONE_LOUD, VOL_TONE_LOUD)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun duckAlarmTone(level: Float = VOL_TONE_SPEECH, autoRestoreMs: Long = DUCK_RESTORE_MS) {
         try {
             alarmPlayer?.setVolume(level, level)
             alarmDucked = true
         } catch (_: Exception) {}
+        unduckRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            unduckRunnable = null
+            if (!finishing && active && !userSpeakingNow) {
+                restoreDuckVolume()
+            }
+        }
+        unduckRunnable = r
+        mainHandler.postDelayed(r, autoRestoreMs)
     }
 
     private fun playAlarmToneBurst() {
         stopAlarmTone()
         alarmDucked = false
+        saveAndSetAlarmVolume(currentRampTargetPct())
         try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -1041,7 +1105,7 @@ class WakeUpService : Service() {
                 )
                 setDataSource(this@WakeUpService, uri)
                 isLooping = true
-                // Start loud briefly, then duck automatically so the mic can hear commands over the alarm.
+                // Start immediately at full gain of current STREAM_ALARM ramp level (50% -> 100%).
                 setVolume(VOL_TONE_LOUD, VOL_TONE_LOUD)
                 prepare()
                 start()
@@ -1050,7 +1114,7 @@ class WakeUpService : Service() {
             val duck = Runnable {
                 toneDuckRunnable = null
                 if (!finishing && active) {
-                    duckAlarmTone(VOL_TONE_DUCKED)
+                    duckAlarmTone(VOL_TONE_DUCKED, autoRestoreMs = DUCK_RESTORE_MS)
                 }
             }
             toneDuckRunnable = duck
@@ -1063,6 +1127,8 @@ class WakeUpService : Service() {
     private fun stopAlarmTone() {
         toneDuckRunnable?.let { mainHandler.removeCallbacks(it) }
         toneDuckRunnable = null
+        unduckRunnable?.let { mainHandler.removeCallbacks(it) }
+        unduckRunnable = null
         toneStopRunnable?.let { mainHandler.removeCallbacks(it) }
         toneStopRunnable = null
         alarmDucked = false
@@ -1154,10 +1220,12 @@ class WakeUpService : Service() {
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
                     userSpeakingNow = false
+                    restoreDuckVolume()
                 }
                 override fun onError(error: Int) {
                     userSpeakingNow = false
                     if (finishing || !active || ttsSpeaking) return
+                    restoreDuckVolume()
                     val errName = recognizerErrorName(error)
                     lastRecognizerError = "$errName [$langNow]"
                     Log.w(TAG, "Offline alarm recognizer error: $errName lang=$langNow (loop #$listenLoopCount)")
@@ -1205,7 +1273,8 @@ class WakeUpService : Service() {
                     val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                     val matched = handleHeard(list, isFinal = true)
                     if (!matched && !finishing && active && !ttsSpeaking) {
-                        // Keep listening continuously until a valid Stop or Snooze command is confirmed.
+                        // Return to current ramp volume and keep listening until Stop or Snooze matches.
+                        restoreDuckVolume()
                         scheduleRecognizerRestart(RECOVER_DELAY_MS)
                     }
                 }
@@ -1369,6 +1438,7 @@ class WakeUpService : Service() {
         finishing = true
         clearGapTimers()
         clearTtsWatchdog()
+        stopVolumeRamp()
         safetyRunnable?.let { mainHandler.removeCallbacks(it) }
         safetyRunnable = null
         elapsedRunnable?.let { mainHandler.removeCallbacks(it) }
