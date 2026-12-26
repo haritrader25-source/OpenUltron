@@ -17,7 +17,7 @@ object ReminderDebugLog {
     private const val TAG = "UltronReminder"
     private const val PREFS_NAME = "ultron_reminder_debug"
     private const val KEY_LINES = "lines"
-    private const val MAX_LINES = 14
+    private const val MAX_LINES = 30
     private val lock = Any()
 
     fun append(context: Context, line: String) {

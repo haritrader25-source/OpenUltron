@@ -111,7 +111,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           <div>
             Offline alarm voice:{' '}
             <b style={{ color: offlineStatus?.ready ? '#9ef0b0' : '#ffb8a0' }}>
-              {offlineChecking ? 'Checking...' : offlineStatus?.ready ? 'Ready' : 'Not ready'}
+              {offlineChecking ? 'Checking...' : offlineStatus?.ready ? 'Ready (English)' : 'Not ready'}
             </b>
           </div>
           <div>
@@ -126,14 +126,33 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           </div>
           {offlineStatus && (
             <div style={{ fontSize: 11, opacity: 0.78, marginTop: 4 }}>
-              SDK {offlineStatus.androidSdk || '?'} · On-device: {offlineStatus.onDeviceAvailable ? 'yes' : 'no'} · ml-IN installed:{' '}
-              {offlineStatus.hasMlInstalled ? 'yes' : 'no'}
+              SDK {offlineStatus.androidSdk || '?'} · On-device: {offlineStatus.onDeviceAvailable ? 'yes' : 'no'} · Lang:{' '}
+              {offlineStatus.activeLang || 'en-IN'} (en-IN: {offlineStatus.hasEnInInstalled ? 'yes' : 'no'}, en-US:{' '}
+              {offlineStatus.hasEnUsInstalled ? 'yes' : 'no'})
               {offlineStatus.installedLanguages.length > 0 && ` · [${offlineStatus.installedLanguages.join(', ')}]`}
               {offlineStatus.error && (
                 <div style={{ color: '#ffb8a0', marginTop: 2 }}>Debug: {offlineStatus.error}</div>
               )}
               {offlineStatus.lastRecognizerError && (
                 <div style={{ color: '#ffd180', marginTop: 2 }}>Last alarm err: {offlineStatus.lastRecognizerError}</div>
+              )}
+              {offlineStatus.recentLog && (
+                <pre
+                  style={{
+                    margin: '6px 0 0',
+                    padding: '6px 8px',
+                    borderRadius: 8,
+                    background: 'rgba(0,0,0,0.32)',
+                    fontSize: 10,
+                    lineHeight: 1.4,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    maxHeight: 140,
+                    overflowY: 'auto',
+                  }}
+                >
+                  {offlineStatus.recentLog}
+                </pre>
               )}
             </div>
           )}

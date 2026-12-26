@@ -32,6 +32,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -68,6 +69,10 @@ class WakeUpService : Service() {
         const val EXTRA_REASON = "reason"
 
         const val OFFLINE_UNAVAILABLE_MSG = "വോയ്‌സ് പ്രവർത്തിക്കില്ല, ബട്ടൺ അമർത്തണം."
+        const val LANG_PRIMARY = "en-IN"
+        const val LANG_FALLBACK = "en-US"
+        const val SNOOZED_MSG = "Snoozed 5 minute"
+        const val ALARM_HINT_TEXT = "Parayu: I am awake / Ok / Morning / Stop  |  Snooze = 5 minute"
 
         private const val MAX_DURATION_MS = 10L * 60L * 1000L
         private const val SNOOZE_MS = 5L * 60L * 1000L
@@ -77,6 +82,7 @@ class WakeUpService : Service() {
         private const val RECOVER_DELAY_MS = 350L
         private const val BUSY_DELAY_MS = 650L
         private const val HARDWARE_DELAY_MS = 1_500L
+        private const val OK_CONFIRM_WINDOW_MS = 5_000L
         private const val VOL_TONE_LOUD = 0.65f
         private const val VOL_TONE_DUCKED = 0.12f
         private const val VOL_TONE_SPEECH = 0.05f
@@ -90,6 +96,7 @@ class WakeUpService : Service() {
         @Volatile var elapsedSeconds: Int = 0
         @Volatile var alarmDucked: Boolean = false
         @Volatile var listenLoopCount: Int = 0
+        @Volatile var activeOfflineLang: String = LANG_PRIMARY
         @Volatile var offlineVoiceReady: Boolean = false
         @Volatile var offlineVoiceError: String = ""
         @Volatile var offlineVoiceDetail: String = ""
@@ -100,16 +107,23 @@ class WakeUpService : Service() {
 
         private val MALAYALAM_LOCALE = Locale("ml", "IN")
 
-        // Strict limited vocabulary ONLY (no wildcard / free-speech stop).
+        // English offline-only limited vocabulary with fuzzy ASR variants.
+        // SNOOZE: snooze, snooze 5 minutes, five minutes (always 5 minutes).
         private val SNOOZE_RE = Regex(
-            "\\b(?:snooze|snuz|kurach(?:u|h)?\\s*kazhinj\\w*|5\\s*(?:min|mins|minute|minutes)|five\\s*min\\w*|anju\\s*min\\w*|pinne|kurach(?:u|h)?(?:de|ude)|kurach(?:u|h)?\\s*(?:koode|koodi|kude))\\b|" +
-                "സ്നൂസ്|കുറച്ച്\\s*കഴിഞ്ഞ്|കുറച്ചു\\s*കഴിഞ്ഞ്|കുറച്ചുകഴിഞ്ഞ്|കുറച്ച്\\s*കൂടി|കുറച്ചു\\s*കൂടി|കുറച്ചു\\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ചുകൂടി|കുറച്ചൂടെ|5\\s*മിനി|അഞ്ച്\\s*മിനി|അഞ്ചു\\s*മിനി|പിന്നെ",
+            "\\b(?:snooz\\w*|snuz\\w*|snoos\\w*|snuse\\w*|snoz\\w*|snus\\w*|snews|5\\s*(?:min|mins|minute|minutes)|five\\s*(?:min|mins|minute|minutes))\\b",
             RegexOption.IGNORE_CASE
         )
 
-        private val STOP_WORD_RE = Regex(
-            "\\b(?:ezhunettu|ezhunett|ezhunnettu|ezhunnellu|eneettu|eneett|enettu|stop|nirthu|nirth|mathi|mathiyayi|off\\s*cheyy\\w*|off\\s*chey\\w*|off)\\b|" +
-                "എഴുന്നേറ്റു|എഴുന്നേറ്റ|എഴുന്നേറ്റ്|എണീറ്റു|എണീറ്റ്|നിർത്ത്|നിർത്തൂ|മതി|മതിയായി|ഓഫ്\\s*ചെയ്യൂ|ഓഫ്\\s*ചെയ്യ്|ഓഫ്|സ്റ്റോപ്പ്|ഉണർന്നു",
+        // STOP (fast — accepted immediately from partial OR final):
+        // "I am awake", "I'm awake", "awake", "okay", "morning", "good morning", "stop" (+ fuzzy ASR mishears).
+        private val STOP_FAST_RE = Regex(
+            "\\b(?:(?:i\\s+am|i'm|im|am)\\s+a?\\s*wak\\w*|awake|a\\s+wake|awaken|awek|awke|okay|okey|oke|good\\s+mornin\\w*|good\\s+mourning|mornin\\w*|mourning|moning|stop(?:ped|ping|s)?|stahp|stok|stob)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        // Short "ok" ONLY — must come from final result OR repeated/confirmed partial to prevent false alarm-tone triggers.
+        private val OK_SHORT_RE = Regex(
+            "\\b(?:ok|o\\s+k)\\b",
             RegexOption.IGNORE_CASE
         )
 
@@ -129,10 +143,18 @@ class WakeUpService : Service() {
             "ഒന്ന് സംസാരിക്കൂ! എഴുന്നേൽക്കൂ, ഞാൻ കാത്തിരിക്കുകയാണ്.",
         )
 
-        fun buildOfflineIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        fun normalizeCommandText(raw: String): String =
+            raw.lowercase(Locale.US)
+                .replace('\u2019', '\'')
+                .replace('\u2018', '\'')
+                .replace(Regex("[^a-z0-9'\\s]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+        fun buildOfflineIntent(lang: String = activeOfflineLang): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ml-IN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ml-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -158,9 +180,16 @@ class WakeUpService : Service() {
             else -> "ERROR_$code ($code)"
         }
 
-        private fun isMlTag(tag: String): Boolean {
-            val t = tag.trim().lowercase(Locale.US)
-            return t == "ml" || t.startsWith("ml-") || t.startsWith("ml_")
+        private fun matchesLangTag(tag: String, target: String): Boolean =
+            tag.trim().replace('_', '-').equals(target, ignoreCase = true)
+
+        private fun readRecentWakeupLog(context: Context): String {
+            val all = ReminderDebugLog.read(context)
+            if (all.isBlank()) return ""
+            return all.lines()
+                .filter { it.contains("wakeup:") || it.contains("offline_alarm:") }
+                .takeLast(14)
+                .joinToString("\n")
         }
 
         private fun findOfflineMalayalamVoice(t: TextToSpeech): Voice? {
@@ -184,8 +213,9 @@ class WakeUpService : Service() {
         }
 
         /**
-         * Verifies on-device ml-IN speech recognition (Android 13+ checkRecognitionSupport)
-         * and offline Malayalam TTS voice availability. Never touches cloud recognition.
+         * Verifies on-device English speech recognition (en-IN primary, en-US fallback)
+         * via Android 13+ checkRecognitionSupport, plus offline Malayalam TTS voice availability.
+         * Never touches cloud recognition or Vosk.
          */
         fun checkOfflineAlarmReadiness(
             context: Context,
@@ -206,7 +236,10 @@ class WakeUpService : Service() {
                 .put("androidSdk", sdk)
                 .put("micPermission", micGranted)
                 .put("onDeviceAvailable", onDeviceAvail)
-                .put("hasMlInstalled", false)
+                .put("activeLang", activeOfflineLang)
+                .put("hasEnInstalled", false)
+                .put("hasEnInInstalled", false)
+                .put("hasEnUsInstalled", false)
                 .put("installedLanguages", JSONArray())
                 .put("pendingLanguages", JSONArray())
                 .put("supportedLanguages", JSONArray())
@@ -215,6 +248,7 @@ class WakeUpService : Service() {
                 .put("ttsMlOfflineReady", offlineTtsReady)
                 .put("ttsMlVoiceName", offlineTtsVoice)
                 .put("lastRecognizerError", lastRecognizerError)
+                .put("recentLog", readRecentWakeupLog(appCtx))
 
             val sttDone = AtomicBoolean(false)
             val ttsDone = AtomicBoolean(false)
@@ -224,12 +258,14 @@ class WakeUpService : Service() {
                 if (sttDone.get() && ttsDone.get() && emitted.compareAndSet(false, true)) {
                     val ready = result.optBoolean("ready", false)
                     val err = result.optString("error", "")
+                    val lang = result.optString("activeLang", activeOfflineLang)
                     val ttsOk = result.optBoolean("ttsMlOfflineReady", false)
                     val ttsName = result.optString("ttsMlVoiceName", "")
                     ReminderDebugLog.append(
                         appCtx,
-                        "offline_alarm:check ready=$ready mlInstalled=${result.optBoolean("hasMlInstalled")} ttsOffline=$ttsOk${if (ttsName.isNotEmpty()) "($ttsName)" else ""}${if (err.isNotEmpty()) " err=$err" else ""}"
+                        "offline_alarm:check ready=$ready lang=$lang ttsOffline=$ttsOk${if (ttsName.isNotEmpty()) "($ttsName)" else ""}${if (err.isNotEmpty()) " err=$err" else ""}"
                     )
+                    result.put("recentLog", readRecentWakeupLog(appCtx))
                     onResult(result)
                 }
             }
@@ -324,7 +360,7 @@ class WakeUpService : Service() {
                     handler.postDelayed(timeout, 4_000L)
                     try {
                         probe?.checkRecognitionSupport(
-                            buildOfflineIntent(),
+                            buildOfflineIntent(LANG_PRIMARY),
                             ContextCompat.getMainExecutor(appCtx),
                             object : RecognitionSupportCallback {
                                 override fun onSupportResult(support: RecognitionSupport) {
@@ -332,19 +368,30 @@ class WakeUpService : Service() {
                                     val installed = support.installedOnDeviceLanguages.orEmpty()
                                     val pending = support.pendingOnDeviceLanguages.orEmpty()
                                     val supported = support.supportedOnDeviceLanguages.orEmpty()
-                                    val hasMl = installed.any { isMlTag(it) }
+                                    val hasEnIn = installed.any { matchesLangTag(it, LANG_PRIMARY) }
+                                    val hasEnUs = installed.any { matchesLangTag(it, LANG_FALLBACK) }
+                                    val chosen = when {
+                                        hasEnIn -> LANG_PRIMARY
+                                        hasEnUs -> LANG_FALLBACK
+                                        else -> ""
+                                    }
+                                    val hasEn = chosen.isNotEmpty()
+                                    if (hasEn) activeOfflineLang = chosen
                                     offlineInstalledLangs = installed.joinToString(", ")
                                     result.put("installedLanguages", JSONArray(installed))
                                         .put("pendingLanguages", JSONArray(pending))
                                         .put("supportedLanguages", JSONArray(supported))
-                                        .put("hasMlInstalled", hasMl)
-                                        .put("ready", hasMl && micGranted)
-                                    if (!hasMl) {
-                                        val pendingMl = pending.any { isMlTag(it) }
+                                        .put("hasEnInInstalled", hasEnIn)
+                                        .put("hasEnUsInstalled", hasEnUs)
+                                        .put("hasEnInstalled", hasEn)
+                                        .put("activeLang", if (hasEn) chosen else LANG_PRIMARY)
+                                        .put("ready", hasEn && micGranted)
+                                    if (!hasEn) {
+                                        val pendingEn = pending.any { matchesLangTag(it, LANG_PRIMARY) || matchesLangTag(it, LANG_FALLBACK) }
                                         result.put(
                                             "error",
-                                            if (pendingMl) "ml-IN download pending on device"
-                                            else "ml-IN not in installedOnDeviceLanguages (installed: ${installed.joinToString(", ").ifBlank { "none" }})"
+                                            if (pendingEn) "en-IN / en-US download pending on device"
+                                            else "en-IN / en-US not in installedOnDeviceLanguages (installed: ${installed.joinToString(", ").ifBlank { "none" }})"
                                         )
                                     }
                                     finishStt()
@@ -369,8 +416,9 @@ class WakeUpService : Service() {
                 } else {
                     // API 31-32: recognizer created cleanly, but checkRecognitionSupport requires API 33.
                     result.put("ready", true)
-                        .put("hasMlInstalled", true)
-                        .put("error", "API $sdk: cannot query installedOnDeviceLanguages; verify ml-IN pack in Google settings")
+                        .put("hasEnInstalled", true)
+                        .put("activeLang", LANG_PRIMARY)
+                        .put("error", "API $sdk: cannot query installedOnDeviceLanguages; verify en-IN/en-US pack in Google settings")
                     finishStt()
                 }
             }
@@ -435,6 +483,10 @@ class WakeUpService : Service() {
     private var userSpeakingNow = false
     private var offlineRecognizerFatal = false
     private var consecutiveRecErrors = 0
+    private var triedFallbackLang = false
+    private var okPartialConfirmCount = 0
+    private var lastOkPartialAtMs = 0L
+    private var lastLoggedPartial = ""
 
     private var loopRunnable: Runnable? = null
     private var elapsedRunnable: Runnable? = null
@@ -683,8 +735,13 @@ class WakeUpService : Service() {
         userSpeakingNow = false
         offlineRecognizerFatal = false
         consecutiveRecErrors = 0
+        activeOfflineLang = LANG_PRIMARY
+        triedFallbackLang = false
+        okPartialConfirmCount = 0
+        lastOkPartialAtMs = 0L
+        lastLoggedPartial = ""
         startedAtMs = System.currentTimeMillis()
-        statusLabel = "Starting offline alarm voice..."
+        statusLabel = "Starting offline alarm voice ($LANG_PRIMARY)..."
         currentLine = WAKE_LINES_ML.first()
 
         if (!startForegroundAlarm(task)) {
@@ -930,7 +987,7 @@ class WakeUpService : Service() {
         statusLabel = if (offlineVoiceError.isNotBlank()) {
             "Offline voice unavailable"
         } else {
-            "Listening offline (ml-IN)..."
+            "Listening offline ($activeOfflineLang)..."
         }
 
         // Play alarm tone loud briefly, then duck it so offline mic hears the user clearly.
@@ -1044,7 +1101,7 @@ class WakeUpService : Service() {
     }
 
     /**
-     * Strictly on-device speech recognition ONLY (Android 12+/13+ createOnDeviceSpeechRecognizer, ml-IN).
+     * Strictly on-device English speech recognition ONLY (en-IN primary, en-US fallback).
      * NEVER falls back to cloud createSpeechRecognizer() and never uses Vosk.
      */
     private fun startOfflineRecognizer() {
@@ -1069,6 +1126,7 @@ class WakeUpService : Service() {
         }
 
         stopOfflineRecognizer()
+        val langNow = activeOfflineLang
         try {
             val rec = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             recognizer = rec
@@ -1077,7 +1135,7 @@ class WakeUpService : Service() {
             rec.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (!finishing && active && !ttsSpeaking) {
-                        statusLabel = if (alarmDucked) "Listening offline · Ducked #$listenLoopCount" else "Listening offline #$listenLoopCount"
+                        statusLabel = if (alarmDucked) "Listening offline ($langNow) · Ducked #$listenLoopCount" else "Listening offline ($langNow) #$listenLoopCount"
                     }
                 }
                 override fun onBeginningOfSpeech() {
@@ -1086,7 +1144,7 @@ class WakeUpService : Service() {
                     speechHeardThisGap = true
                     // Duck alarm immediately so mic hears the command clearly (never stop alarm before match).
                     duckAlarmTone(VOL_TONE_SPEECH)
-                    statusLabel = "Ducked — hearing you..."
+                    statusLabel = "Ducked — hearing you ($langNow)..."
                 }
                 override fun onRmsChanged(rmsdB: Float) {
                     if (!finishing && active && !ttsSpeaking && rmsdB >= 7.0f && !alarmDucked) {
@@ -1101,12 +1159,21 @@ class WakeUpService : Service() {
                     userSpeakingNow = false
                     if (finishing || !active || ttsSpeaking) return
                     val errName = recognizerErrorName(error)
-                    lastRecognizerError = errName
-                    Log.w(TAG, "Offline alarm recognizer error: $errName (loop #$listenLoopCount)")
+                    lastRecognizerError = "$errName [$langNow]"
+                    Log.w(TAG, "Offline alarm recognizer error: $errName lang=$langNow (loop #$listenLoopCount)")
 
                     when (error) {
                         12, // ERROR_LANGUAGE_NOT_SUPPORTED
-                        13, // ERROR_LANGUAGE_UNAVAILABLE
+                        13 -> { // ERROR_LANGUAGE_UNAVAILABLE
+                            if (!triedFallbackLang && activeOfflineLang == LANG_PRIMARY) {
+                                triedFallbackLang = true
+                                activeOfflineLang = LANG_FALLBACK
+                                ReminderDebugLog.append(this@WakeUpService, "wakeup:lang_fallback en-IN->en-US err=$errName")
+                                scheduleRecognizerRestart(RECOVER_DELAY_MS)
+                            } else {
+                                markOfflineUnavailable("$errName [$langNow]")
+                            }
+                        }
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                             markOfflineUnavailable(errName)
                         }
@@ -1119,7 +1186,7 @@ class WakeUpService : Service() {
                         else -> {
                             consecutiveRecErrors += 1
                             if (consecutiveRecErrors <= 3 || consecutiveRecErrors % 5 == 0) {
-                                ReminderDebugLog.append(this@WakeUpService, "wakeup:rec_err=$errName retry=#$consecutiveRecErrors")
+                                ReminderDebugLog.append(this@WakeUpService, "wakeup:rec_err=$errName lang=$langNow retry=#$consecutiveRecErrors")
                             }
                             val backoff = when {
                                 consecutiveRecErrors >= 8 -> HARDWARE_DELAY_MS
@@ -1136,7 +1203,7 @@ class WakeUpService : Service() {
                     userSpeakingNow = false
                     consecutiveRecErrors = 0
                     val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                    val matched = handleHeard(list)
+                    val matched = handleHeard(list, isFinal = true)
                     if (!matched && !finishing && active && !ttsSpeaking) {
                         // Keep listening continuously until a valid Stop or Snooze command is confirmed.
                         scheduleRecognizerRestart(RECOVER_DELAY_MS)
@@ -1145,50 +1212,110 @@ class WakeUpService : Service() {
                 override fun onPartialResults(partialResults: Bundle?) {
                     val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                     if (list.isNotEmpty()) {
-                        handleHeard(list)
+                        handleHeard(list, isFinal = false)
                     }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-            rec.startListening(buildOfflineIntent())
+            rec.startListening(buildOfflineIntent(langNow))
         } catch (e: Exception) {
             markOfflineUnavailable("createOnDeviceSpeechRecognizer failed: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
     /**
-     * Strict limited vocabulary matching ONLY.
-     * Returns true if a Stop or Snooze command matched and shutdown/snooze started.
+     * English offline limited vocabulary matching with fuzzy ASR variants:
+     * - SNOOZE ("snooze", "snooze 5 minutes", "five minutes") -> always 5 minutes, partial or final.
+     * - STOP fast ("I am awake", "I'm awake", "awake", "okay", "morning", "good morning", "stop") -> partial or final.
+     * - Short "ok" / "o k" -> ONLY final result OR repeated/confirmed partial to avoid false stop from alarm tone.
+     * Every heard text is logged to ReminderDebugLog for Settings debug inspection.
      */
-    private fun handleHeard(candidates: List<String>): Boolean {
+    private fun handleHeard(candidates: List<String>, isFinal: Boolean): Boolean {
         if (finishing || !active) return false
         val cleaned = candidates.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return false
-        lastHeard = cleaned.first()
+        val primary = cleaned.first()
+        lastHeard = primary
 
-        for (text in cleaned) {
-            if (SNOOZE_RE.containsMatchIn(text)) {
-                ReminderDebugLog.append(this, "wakeup:voice_cmd=SNOOZE text=\"$text\"")
+        val joined = cleaned.joinToString(" | ")
+        if (isFinal) {
+            lastLoggedPartial = ""
+            ReminderDebugLog.append(this, "wakeup:heard [final] \"$joined\"")
+        } else if (joined != lastLoggedPartial) {
+            lastLoggedPartial = joined
+            ReminderDebugLog.append(this, "wakeup:heard [partial] \"$joined\"")
+        }
+
+        val normalizedList = cleaned.map { normalizeCommandText(it) }.filter { it.isNotEmpty() }
+
+        // 1. SNOOZE (immediate on partial or final, always 5 minutes).
+        for (i in normalizedList.indices) {
+            val norm = normalizedList[i]
+            if (SNOOZE_RE.containsMatchIn(norm)) {
+                val rawHit = cleaned[i]
+                ReminderDebugLog.append(this, "wakeup:voice_cmd=SNOOZE (${if (isFinal) "final" else "partial"}) text=\"$rawHit\"")
                 finishWakeUp(
-                    reason = "voice_snooze:\"$text\"",
+                    reason = "voice_snooze:\"$rawHit\"",
                     spokenWrap = "ശരി, 5 മിനിറ്റ് കഴിഞ്ഞ് വീണ്ടും വിളിക്കാം.",
                     snooze = true
                 )
                 return true
             }
         }
-        for (text in cleaned) {
-            if (STOP_WORD_RE.containsMatchIn(text)) {
-                ReminderDebugLog.append(this, "wakeup:voice_cmd=STOP text=\"$text\"")
+
+        // 2. FAST STOP words (immediate on partial or final).
+        for (i in normalizedList.indices) {
+            val norm = normalizedList[i]
+            if (STOP_FAST_RE.containsMatchIn(norm)) {
+                val rawHit = cleaned[i]
+                ReminderDebugLog.append(this, "wakeup:voice_cmd=STOP (${if (isFinal) "final" else "partial"}) text=\"$rawHit\"")
                 finishWakeUp(
-                    reason = "voice_stop:\"$text\"",
+                    reason = "voice_stop:\"$rawHit\"",
                     spokenWrap = "Good morning! നീ എഴുന്നേറ്റല്ലോ. അലാം നിർത്തി, ഒരു നല്ല ദിവസം ആശംസിക്കുന്നു!",
                     snooze = false
                 )
                 return true
             }
         }
-        Log.d(TAG, "Offline alarm ignored non-command: \"$lastHeard\"")
+
+        // 3. Short "ok" / "o k" — final result OR repeated/confirmed partial only.
+        val okHitIndex = normalizedList.indexOfFirst { OK_SHORT_RE.containsMatchIn(it) }
+        if (okHitIndex >= 0) {
+            val rawHit = cleaned[okHitIndex]
+            val nowMs = System.currentTimeMillis()
+            if (isFinal) {
+                ReminderDebugLog.append(this, "wakeup:voice_cmd=STOP_OK (final) text=\"$rawHit\"")
+                finishWakeUp(
+                    reason = "voice_stop_ok:\"$rawHit\"",
+                    spokenWrap = "Good morning! നീ എഴുന്നേറ്റല്ലോ. അലാം നിർത്തി, ഒരു നല്ല ദിവസം ആശംസിക്കുന്നു!",
+                    snooze = false
+                )
+                return true
+            } else {
+                if (nowMs - lastOkPartialAtMs > OK_CONFIRM_WINDOW_MS) {
+                    okPartialConfirmCount = 0
+                }
+                okPartialConfirmCount += 1
+                lastOkPartialAtMs = nowMs
+                if (okPartialConfirmCount >= 2) {
+                    ReminderDebugLog.append(this, "wakeup:voice_cmd=STOP_OK (partial_confirmed#$okPartialConfirmCount) text=\"$rawHit\"")
+                    finishWakeUp(
+                        reason = "voice_stop_ok_confirmed:\"$rawHit\"",
+                        spokenWrap = "Good morning! നീ എഴുന്നേറ്റല്ലോ. അലാം നിർത്തി, ഒരു നല്ല ദിവസം ആശംസിക്കുന്നു!",
+                        snooze = false
+                    )
+                    return true
+                }
+                ReminderDebugLog.append(this, "wakeup:ok_wait partial#$okPartialConfirmCount text=\"$rawHit\"")
+                statusLabel = "Heard \"ok\" — repeat or finish..."
+                return false
+            }
+        } else {
+            okPartialConfirmCount = 0
+            lastOkPartialAtMs = 0L
+        }
+
+        Log.d(TAG, "Offline alarm ignored non-command: \"$primary\"")
         return false
     }
 
@@ -1258,15 +1385,22 @@ class WakeUpService : Service() {
                     triggerAtMs = snoozeAt,
                     task = currentTask.ifBlank { "Wake-up Alarm" },
                     speechText = currentTask.ifBlank { "Wake-up Alarm" },
-                    confirmReply = "Snoozed until $clock",
+                    confirmReply = "$SNOOZED_MSG ($clock)",
                     isRelative = true,
                     mode = LocalCommandRouter.MODE_WAKEUP
                 )
             )
+            statusLabel = SNOOZED_MSG
+            currentLine = SNOOZED_MSG
+            mainHandler.post {
+                try {
+                    Toast.makeText(applicationContext, SNOOZED_MSG, Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {}
+            }
             val log = "wakeup:snooze id=$scheduledId until=$clock reason=$reason"
             ReminderDebugLog.append(this, log)
             LocalActivityLog.append(this, "wakeup_snooze", log)
-            LockedChatHistory.append(this, "wakeup-snooze-$alarmId-${System.currentTimeMillis()}", "ultron", "⏰ വേക്കപ്പ് അലാം $clock വരെ സ്നൂസ് ചെയ്തു.")
+            LockedChatHistory.append(this, "wakeup-snooze-$alarmId-${System.currentTimeMillis()}", "ultron", "⏰ $SNOOZED_MSG ($clock വരെ).")
         } else {
             val log = "wakeup:stopped id=$alarmId reason=$reason elapsed=${elapsedSeconds}s"
             ReminderDebugLog.append(this, log)
@@ -1278,8 +1412,8 @@ class WakeUpService : Service() {
 
         val t = tts
         if (spokenWrap.isNotBlank() && ttsReady && t != null) {
-            statusLabel = if (snooze) "Snoozing 5 min..." else "Good morning!"
-            currentLine = spokenWrap
+            statusLabel = if (snooze) SNOOZED_MSG else "Good morning!"
+            currentLine = if (snooze) SNOOZED_MSG else spokenWrap
             val isMl = ManglishDisplay.isMalayalamOrManglish(spokenWrap)
             val wrapSpeech = if (isMl) {
                 applyMalayalamLanguage(t)

@@ -140,15 +140,16 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.13 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.14 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Offline alarm voice fix (Android 12+/13+/15, no Vosk): alarm ringing now uses strictly on-device SpeechRecognizer (createOnDeviceSpeechRecognizer, ml-IN, EXTRA_PREFER_OFFLINE=true) with zero cloud fallback." \
-            "- Limited vocabulary matching only (English/Manglish + Malayalam script): Stop ('ezhunettu/eneettu/stop/nirthu/mathi/off cheyyu') and Snooze ('snooze/kurach kazhinju/5 minute/pinne/kurachude'); random speech no longer stops the alarm." \
-            "- Auto-starts offline listening immediately when alarm rings, loops continuously after no-match/recoverable errors, and ducks alarm tone volume in a cycle and on speech detection." \
-            "- Alarm screen shows clear Malayalam warning ('വോയ്‌സ് പ്രവർത്തിക്കില്ല, ബട്ടൺ അമർത്തണം.') if on-device ml-IN recognition is unavailable; STOP/Snooze buttons remain active." \
-            "- Settings > Alarms & Reminders now shows 'Offline alarm voice: Ready / Not ready' (verified via checkRecognitionSupport), installed on-device languages, offline Malayalam TTS voice status, and exact debug error." \
-            "- Morning briefing silently skips weather/news when offline while still speaking greeting, reminders, and local earnings/expenses." \
+            "- Switched offline alarm voice recognition to English on-device ONLY (en-IN primary, automatic fallback to en-US on error 12/13; ml-IN is not supported on-device on this phone). Never falls back to cloud or Vosk." \
+            "- STOP commands (fuzzy match, partial results accepted immediately): 'I am awake', 'I'm awake', 'awake', 'okay', 'morning', 'good morning', 'stop'." \
+            "- Short 'ok' guard: accepted only from final result or repeated/confirmed partial result to avoid false stops from alarm sound." \
+            "- SNOOZE commands (always exactly 5 minutes, Toast + screen text 'Snoozed 5 minute'): 'snooze', 'snooze 5 minutes', 'five minutes'." \
+            "- Alarm screen hint updated to: 'Parayu: I am awake / Ok / Morning / Stop  |  Snooze = 5 minute'." \
+            "- Every heard partial/final text is logged to ReminderDebugLog and shown directly in Settings > Alarms & Reminders alongside 'Offline alarm voice: Ready (English)'." \
+            "- Preserved continuous offline listen loop, alarm volume ducking, and backup Stop/Snooze buttons." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

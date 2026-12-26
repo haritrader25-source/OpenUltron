@@ -64,9 +64,9 @@ class WakeUpActivity : Activity() {
                 offlineWarnView.visibility = android.view.View.GONE
                 val heard = WakeUpService.lastHeard
                 heardView.text = if (heard.isNotBlank()) {
-                    "കേട്ടത്: \"$heard\"  ·  \"എഴുന്നേറ്റു\" / \"Stop\" അല്ലെങ്കിൽ \"സ്നൂസ്\" പറയൂ."
+                    "Heard: \"$heard\"\n${WakeUpService.ALARM_HINT_TEXT}"
                 } else {
-                    "\"എഴുന്നേറ്റു\" / \"Stop\" (നിർത്താൻ)  ·  \"സ്നൂസ്\" / \"5 മിനിറ്റ്\" (Snooze)"
+                    WakeUpService.ALARM_HINT_TEXT
                 }
             }
             uiHandler.postDelayed(this, 450L)
@@ -208,7 +208,7 @@ class WakeUpActivity : Activity() {
         card.addView(statusView)
 
         heardView = TextView(this).apply {
-            text = "\"എഴുന്നേറ്റു\" / \"Stop\" (നിർത്താൻ)  ·  \"സ്നൂസ്\" / \"5 മിനിറ്റ്\" (Snooze)"
+            text = WakeUpService.ALARM_HINT_TEXT
             setTextColor(Color.parseColor("#CCAFA8"))
             textSize = 13f
             gravity = Gravity.CENTER
@@ -256,7 +256,7 @@ class WakeUpActivity : Activity() {
         root.addView(stopBtn)
 
         val snoozeBtn = Button(this).apply {
-            text = "Snooze 5 minutes (5 മിനിറ്റ് കൂടി)"
+            text = "Snooze 5 minutes"
             isAllCaps = false
             textSize = 15f
             setTextColor(Color.parseColor("#FFE4DC"))
@@ -266,6 +266,7 @@ class WakeUpActivity : Activity() {
                 dp(52)
             )
             setOnClickListener {
+                android.widget.Toast.makeText(applicationContext, WakeUpService.SNOOZED_MSG, android.widget.Toast.LENGTH_LONG).show()
                 WakeUpService.sendSnooze(this@WakeUpActivity, "button_snooze")
                 finish()
             }

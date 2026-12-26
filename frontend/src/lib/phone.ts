@@ -797,13 +797,17 @@ export type OfflineAlarmStatus = {
   androidSdk: number;
   micPermission: boolean;
   onDeviceAvailable: boolean;
-  hasMlInstalled: boolean;
+  activeLang: string;
+  hasEnInstalled: boolean;
+  hasEnInInstalled: boolean;
+  hasEnUsInstalled: boolean;
   installedLanguages: string[];
   pendingLanguages: string[];
   supportedLanguages: string[];
   ttsMlOfflineReady: boolean;
   ttsMlVoiceName: string;
   lastRecognizerError: string;
+  recentLog: string;
 };
 
 export async function getOfflineAlarmStatus(): Promise<OfflineAlarmStatus> {
@@ -816,13 +820,17 @@ export async function getOfflineAlarmStatus(): Promise<OfflineAlarmStatus> {
       androidSdk: 0,
       micPermission: false,
       onDeviceAvailable: false,
-      hasMlInstalled: false,
+      activeLang: 'en-IN',
+      hasEnInstalled: false,
+      hasEnInInstalled: false,
+      hasEnUsInstalled: false,
       installedLanguages: [],
       pendingLanguages: [],
       supportedLanguages: [],
       ttsMlOfflineReady: false,
       ttsMlVoiceName: '',
       lastRecognizerError: '',
+      recentLog: '',
     };
   }
 }
