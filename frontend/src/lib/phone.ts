@@ -679,11 +679,33 @@ export type ExpenseSummary = {
   todayTotal: number;
   count: number;
   categories: Array<{ category: string; total: number }>;
+  dailyTotals?: Array<{ date: string; total: number }>;
   items: ExpenseItem[];
 };
 
 export async function listExpenses(month = ''): Promise<ExpenseSummary> {
   return invoke<ExpenseSummary>('plugin:ultronvoice|expenses_list', { month });
+}
+
+export async function getExpenseSpokenSummary(month = ''): Promise<string> {
+  try {
+    const r = await invoke<{ text?: string }>('plugin:ultronvoice|expense_spoken_summary', { month });
+    return r?.text ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export async function getOverlayStatus(): Promise<{ granted: boolean }> {
+  try {
+    return await invoke<{ granted: boolean }>('plugin:ultronvoice|overlay_status');
+  } catch {
+    return { granted: false };
+  }
+}
+
+export async function openAppInfoSettings(): Promise<void> {
+  await invoke('plugin:ultronvoice|open_app_info');
 }
 
 export async function addExpense(amount: number, category: string, note: string, date = ''): Promise<{ ok: boolean; id: string; category: string }> {

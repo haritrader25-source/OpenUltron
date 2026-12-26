@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   getBriefingConfig,
   getNotifReaderStatus,
+  getOverlayStatus,
+  openAppInfoSettings,
   openNotifReaderSettings,
   requestOverlayPermission,
   saveBriefingConfig,
@@ -25,6 +27,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     includeNews: true,
   });
   const [briefMsg, setBriefMsg] = useState('');
+  const [overlayGranted, setOverlayGranted] = useState(false);
   const [notif, setNotif] = useState<NotifReaderConfig>({
     permissionGranted: false,
     enabled: false,
@@ -34,9 +37,24 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     muteDuringCall: true,
   });
 
+  const refreshPerms = () => {
+    void getNotifReaderStatus().then(setNotif);
+    void getOverlayStatus().then((r) => setOverlayGranted(!!r.granted));
+  };
+
   useEffect(() => {
     void getBriefingConfig().then(setBrief);
-    void getNotifReaderStatus().then(setNotif);
+    refreshPerms();
+    const onFocus = () => refreshPerms();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshPerms();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   const saveBrief = async (next: BriefingConfig) => {
@@ -98,30 +116,59 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           Include traffic &amp; local news
         </label>
         {briefMsg && <p className="jv-hint" style={{ color: '#9ef0b0' }}>{briefMsg}</p>}
+        <p className="jv-hint">
+          Overlay permission: <b style={{ color: overlayGranted ? '#9ef0b0' : '#ffb8a0' }}>{overlayGranted ? 'GRANTED' : 'NOT GRANTED'}</b>
+        </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
           <button type="button" className="jv-reset" onClick={onRunBriefing}>Good morning briefing</button>
           <button type="button" className="jv-reset" onClick={onOpenExpenses}>Expenses summary</button>
-          <button type="button" className="jv-reset" onClick={() => void requestOverlayPermission()}>Allow overlay launch</button>
+          <button
+            type="button"
+            className="jv-reset"
+            onClick={() => {
+              void requestOverlayPermission().then((r) => setOverlayGranted(!!r.granted));
+            }}
+          >
+            Allow overlay launch
+          </button>
+          <button type="button" className="jv-reset" onClick={refreshPerms}>Refresh status</button>
         </div>
       </fieldset>
 
       <fieldset>
         <legend>Notification Reader</legend>
         <p className="jv-hint">
-          Notification access: <b>{notif.permissionGranted ? 'GRANTED' : 'NOT GRANTED'}</b>
+          Notification access: <b style={{ color: notif.permissionGranted ? '#9ef0b0' : '#ffb8a0' }}>{notif.permissionGranted ? 'GRANTED' : 'NOT GRANTED'}</b>
         </p>
         {!notif.permissionGranted && (
-          <button
-            type="button"
-            className="jv-reset"
-            onClick={() => {
-              void openNotifReaderSettings();
-            }}
-          >
-            Grant Notification Access
-          </button>
+          <>
+            <p className="jv-hint" style={{ color: '#ffd1b8', lineHeight: 1.5 }}>
+              Sideloaded app ആയതിനാൽ Android ഇത് &ldquo;Restricted setting&rdquo; ആയി ബ്ലോക്ക് ചെയ്തേക്കാം. ഈ ക്രമത്തിൽ ചെയ്യുക:<br />
+              <b>Settings &gt; Apps &gt; Ultron &gt; ⋮ (മുകളിലെ മൂന്ന് കുത്തുകൾ) &gt; Allow restricted settings &gt; തുടർന്ന് Notification access അനുവദിക്കുക.</b>
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+              <button
+                type="button"
+                className="jv-reset"
+                onClick={() => {
+                  void openAppInfoSettings();
+                }}
+              >
+                1. Open Ultron App Info (⋮ Allow restricted)
+              </button>
+              <button
+                type="button"
+                className="jv-reset"
+                onClick={() => {
+                  void openNotifReaderSettings();
+                }}
+              >
+                2. Grant Notification Access
+              </button>
+            </div>
+          </>
         )}
-        <button type="button" className="jv-reset" onClick={() => void getNotifReaderStatus().then(setNotif)}>
+        <button type="button" className="jv-reset" onClick={refreshPerms}>
           Refresh permission status
         </button>
         <label className="jv-check">
@@ -145,7 +192,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           Mute during active call
         </label>
         <p className="jv-hint">
-          Privacy: OTPs, verification codes, UPI, card, and banking notifications are always blocked and never read aloud.
+          Privacy: Notification text ഒരിക്കലും സെർവറിലേക്കോ LLM-ലേക്കോ അയക്കുന്നില്ല (local TTS മാത്രം). OTP, verification code, UPI, card, banking notifications കോഡിൽ തന്നെ ബ്ലോക്ക് ചെയ്താണ് പ്രവർത്തിക്കുന്നത്.
         </p>
       </fieldset>
     </>

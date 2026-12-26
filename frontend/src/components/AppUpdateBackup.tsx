@@ -185,10 +185,13 @@ export function AppUpdateBackup({ onRestored }: Props) {
         <input
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}
-          placeholder="https://openultron-update-proxy.<name>.workers.dev"
+          placeholder="https://my-worker.subdomain.workers.dev"
           spellCheck={false}
         />
       </label>
+      <p className="jv-hint" style={{ opacity: 0.78 }}>
+        Deploy ചെയ്ത നിന്റെ യഥാർത്ഥ Cloudflare Worker URL മാത്രം ഇവിടെ paste ചെയ്യുക (placeholder URL പ്രവർത്തിക്കില്ല).
+      </p>
       <label>
         Update Password {cfg.hasPassword ? '(saved)' : ''}
         <input
@@ -206,13 +209,13 @@ export function AppUpdateBackup({ onRestored }: Props) {
           {checking ? 'Checking…' : 'Check update'}
         </button>
       </div>
-      {cfgMsg && <p className="jv-hint" style={{ color: '#9ef0b0' }}>{cfgMsg}</p>}
+      {cfgMsg && <p className="jv-hint" style={{ color: cfgMsg.includes('saved') ? '#9ef0b0' : '#ff9b9b' }}>{cfgMsg}</p>}
 
       {update && (
         <div style={{ marginTop: 6 }}>
           {!update.ok ? (
             <p className="jv-hint" style={{ color: '#ff9b9b' }}>
-              {update.error || 'Update check failed.'}
+              {update.error || 'അപ്ഡേറ്റ് പരിശോധിക്കാനായില്ല.'}
             </p>
           ) : update.updateAvailable ? (
             <>

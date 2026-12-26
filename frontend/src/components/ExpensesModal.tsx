@@ -20,6 +20,7 @@ export function ExpensesModal({ onClose }: Props) {
   const [note, setNote] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [viewTab, setViewTab] = useState<'category' | 'daily' | 'monthly'>('category');
   const [msg, setMsg] = useState('');
 
   const load = async (m = month) => {
@@ -70,6 +71,8 @@ export function ExpensesModal({ onClose }: Props) {
   };
 
   const maxCat = Math.max(1, ...(summary?.categories.map((c) => c.total) ?? [1]));
+  const dailyTotals = summary?.dailyTotals ?? [];
+  const maxDay = Math.max(1, ...dailyTotals.map((d) => d.total));
 
   return (
     <div style={backdrop} role="dialog" aria-modal="true" aria-label="Expenses">
@@ -79,6 +82,17 @@ export function ExpensesModal({ onClose }: Props) {
           <button type="button" onClick={onClose} style={pillBtn}>Close</button>
         </div>
 
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={statCard}>
+            <div style={{ fontSize: 11, opacity: 0.72 }}>ഇന്ന് (TODAY)</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color: '#ffd1b8' }}>₹{summary?.todayTotal ?? 0}</div>
+          </div>
+          <div style={statCard}>
+            <div style={{ fontSize: 11, opacity: 0.72 }}>ഈ മാസം (THIS MONTH)</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color: '#ff9a80' }}>₹{summary?.total ?? 0}</div>
+          </div>
+        </div>
+
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <input
             type="month"
@@ -86,23 +100,47 @@ export function ExpensesModal({ onClose }: Props) {
             onChange={(e) => setMonth(e.target.value)}
             style={inputStyle}
           />
-          <div style={{ textAlign: 'right', fontSize: 12 }}>
-            <div>Total: <b>₹{summary?.total ?? 0}</b></div>
-            <div style={{ opacity: 0.72 }}>Today: ₹{summary?.todayTotal ?? 0} · {summary?.count ?? 0} items</div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {(['category', 'daily', 'monthly'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setViewTab(t)}
+                style={viewTab === t ? activeTabBtn : pillBtn}
+              >
+                {t === 'category' ? 'Category' : t === 'daily' ? 'Daily' : 'Monthly'}
+              </button>
+            ))}
           </div>
         </div>
 
-        {summary && summary.categories.length > 0 && (
+        {viewTab === 'category' && summary && summary.categories.length > 0 && (
           <div style={panel}>
             {summary.categories.map((c) => (
               <div key={c.category} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                <span style={{ width: 68, textTransform: 'capitalize' }}>{c.category}</span>
+                <span style={{ width: 72, textTransform: 'capitalize' }}>{c.category}</span>
                 <div style={{ flex: 1, height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
                   <div style={{ width: `${Math.round((c.total / maxCat) * 100)}%`, height: '100%', background: '#ff8a70' }} />
                 </div>
-                <span style={{ width: 58, textAlign: 'right' }}>₹{c.total}</span>
+                <span style={{ width: 64, textAlign: 'right' }}>₹{c.total}</span>
               </div>
             ))}
+          </div>
+        )}
+
+        {viewTab === 'daily' && (
+          <div style={{ ...panel, maxHeight: 160, overflowY: 'auto' }}>
+            {dailyTotals.length > 0 ? dailyTotals.map((d) => (
+              <div key={d.date} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                <span style={{ width: 84 }}>{d.date}</span>
+                <div style={{ flex: 1, height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.round((d.total / maxDay) * 100)}%`, height: '100%', background: '#ffbe8a' }} />
+                </div>
+                <span style={{ width: 64, textAlign: 'right' }}>₹{d.total}</span>
+              </div>
+            )) : (
+              <span style={{ fontSize: 12, opacity: 0.65 }}>No daily entries yet.</span>
+            )}
           </div>
         )}
 
@@ -143,7 +181,7 @@ export function ExpensesModal({ onClose }: Props) {
           {msg && <span style={{ fontSize: 11, color: '#9ef0b0' }}>{msg}</span>}
         </div>
 
-        <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ maxHeight: viewTab === 'monthly' ? 280 : 180, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(summary?.items ?? []).map((it) => (
             <div key={it.id} style={row}>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -242,4 +280,18 @@ const miniBtn: CSSProperties = {
   color: '#f5ecea',
   fontSize: 11,
   cursor: 'pointer',
+};
+const statCard: CSSProperties = {
+  borderRadius: 12,
+  border: '1px solid rgba(255,255,255,0.12)',
+  background: 'rgba(255,140,110,0.08)',
+  padding: '8px 10px',
+  textAlign: 'center',
+};
+const activeTabBtn: CSSProperties = {
+  ...pillBtn,
+  borderColor: 'rgba(255,138,112,0.75)',
+  background: 'rgba(255,138,112,0.22)',
+  color: '#fff',
+  fontWeight: 600,
 };

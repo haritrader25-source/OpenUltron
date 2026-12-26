@@ -87,24 +87,36 @@ object DailyBriefing {
         }
     }
 
-    private fun weatherCodeText(code: Int): String = when (code) {
-        0 -> "clear sky"
-        1, 2 -> "partly cloudy"
-        3 -> "cloudy"
-        45, 48 -> "foggy"
-        51, 53, 55 -> "light drizzle"
-        61, 63 -> "rain"
-        65 -> "heavy rain"
-        80, 81, 82 -> "rain showers"
-        95, 96, 99 -> "thunderstorm"
-        else -> "mixed weather"
+    private fun weatherCodeTextMl(code: Int): String = when (code) {
+        0 -> "തെളിഞ്ഞ ആകാശം"
+        1, 2 -> "ഭാഗികമായി മേഘാവൃതം"
+        3 -> "മേഘാവൃതം"
+        45, 48 -> "മൂടൽമഞ്ഞ്"
+        51, 53, 55 -> "ചെറിയ ചാറ്റൽ മഴ"
+        61, 63 -> "മഴ"
+        65 -> "കനത്ത മഴ"
+        80, 81, 82 -> "മഴത്തുള്ളികൾ"
+        95, 96, 99 -> "ഇടിമിന്നലോട് കൂടിയ മഴ"
+        else -> "മിക്സഡ് കാലാവസ്ഥ"
+    }
+
+    private fun dayNameMl(date: Date): String {
+        val cal = java.util.Calendar.getInstance().apply { time = date }
+        return when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+            java.util.Calendar.SUNDAY -> "ഞായറാഴ്ച"
+            java.util.Calendar.MONDAY -> "തിങ്കളാഴ്ച"
+            java.util.Calendar.TUESDAY -> "ചൊവ്വാഴ്ച"
+            java.util.Calendar.WEDNESDAY -> "ബുധനാഴ്ച"
+            java.util.Calendar.THURSDAY -> "വ്യാഴാഴ്ച"
+            java.util.Calendar.FRIDAY -> "വെള്ളിയാഴ്ച"
+            else -> "ശനിയാഴ്ച"
+        }
     }
 
     private fun fetchWeatherLine(city: String): String {
-        // Default Kochi coords to stay fast & reliable even if geocoding times out.
         var lat = 9.9312
         var lon = 76.2673
-        var label = city
+        var label = if (city.equals("Kochi", ignoreCase = true)) "കൊച്ചി" else city
         if (!city.equals("Kochi", ignoreCase = true)) {
             val geoRaw = fetchText("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=${Uri.encode(city)}")
             try {
@@ -118,63 +130,81 @@ object DailyBriefing {
         }
         val raw = fetchText(
             "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                "&current=temperature_2m,weather_code&daily=temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=1"
+                "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m" +
+                "&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max,weather_code&timezone=auto&forecast_days=1"
         )
         return try {
             val j = JSONObject(raw)
             val cur = j.getJSONObject("current")
             val daily = j.getJSONObject("daily")
             val temp = Math.round(cur.optDouble("temperature_2m", 0.0))
-            val sky = weatherCodeText(cur.optInt("weather_code", 0))
+            val feels = Math.round(cur.optDouble("apparent_temperature", temp.toDouble()))
+            val humidity = Math.round(cur.optDouble("relative_humidity_2m", 0.0))
+            val wind = Math.round(cur.optDouble("wind_speed_10m", 0.0))
+            val sky = weatherCodeTextMl(cur.optInt("weather_code", 0))
+            val minT = Math.round(daily.optJSONArray("temperature_2m_min")?.optDouble(0, temp.toDouble()) ?: temp.toDouble())
+            val maxT = Math.round(daily.optJSONArray("temperature_2m_max")?.optDouble(0, temp.toDouble()) ?: temp.toDouble())
             val rainPct = daily.optJSONArray("precipitation_probability_max")?.optInt(0, 0) ?: 0
-            "$label weather: $temp°C, $sky, rain chance $rainPct%."
+            val todaySky = weatherCodeTextMl(daily.optJSONArray("weather_code")?.optInt(0, 0) ?: 0)
+            "$label കാലാവസ്ഥ: ഇപ്പോൾ $temp ഡിഗ്രി സെൽഷ്യസ്, $sky, ഫീൽ ചെയ്യുന്നത് $feels ഡിഗ്രി, ഹ്യുമിഡിറ്റി $humidity ശതമാനം, കാറ്റ് മണിക്കൂറിൽ $wind കിലോമീറ്റർ, മഴ സാധ്യത $rainPct ശതമാനം. ഇന്നത്തെ പ്രവചനം: $minT മുതൽ $maxT ഡിഗ്രി വരെ, $todaySky."
         } catch (_: Exception) {
-            "$label weather unavailable right now."
+            "$label കാലാവസ്ഥ ഇപ്പോൾ ലഭ്യമല്ല."
         }
     }
 
     private fun fetchNewsLine(city: String): String {
-        val xml = fetchText(
-            "https://news.google.com/rss/search?q=${Uri.encode("$city traffic OR $city news")}&hl=en-IN&gl=IN&ceid=IN:en"
+        val cityLabel = if (city.equals("Kochi", ignoreCase = true)) "കൊച്ചി" else city
+        val mlXml = fetchText(
+            "https://news.google.com/rss/search?q=${Uri.encode("$city traffic OR $city news")}&hl=ml&gl=IN&ceid=IN:ml"
         )
-        if (xml.isEmpty()) return "$city traffic/news unavailable right now."
-        val titles = xml.split("<item>").drop(1).take(2).mapNotNull { part ->
+        val xml = if (mlXml.contains("<item>")) {
+            mlXml
+        } else {
+            fetchText("https://news.google.com/rss/search?q=${Uri.encode("$city traffic OR $city news")}&hl=en-IN&gl=IN&ceid=IN:en")
+        }
+        if (xml.isEmpty()) return "$cityLabel ട്രാഫിക് വാർത്തകൾ ഇപ്പോൾ ലഭ്യമല്ല."
+        val items = xml.split("<item>").drop(1).take(3).mapNotNull { part ->
             val raw = Regex("<title>([\\s\\S]*?)</title>").find(part)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
-            raw.replace(Regex("<!\\[CDATA\\[|\\]\\]>"), "")
+            val title = raw.replace(Regex("<!\\[CDATA\\[|\\]\\]>"), "")
                 .replace(Regex("<[^>]*>"), "")
                 .replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&")
                 .replace(Regex("\\s+-\\s+[^-]+$"), "")
                 .trim()
-                .takeIf { it.isNotEmpty() }
+            val src = Regex("<source[^>]*>([\\s\\S]*?)</source>").find(part)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            title.takeIf { it.isNotEmpty() }?.let { if (src.isNotEmpty()) "$it ($src)" else it }
         }
-        return if (titles.isEmpty()) "$city news: no top headlines right now."
-        else "$city traffic & news: ${titles.joinToString("; ")}."
+        return if (items.isEmpty()) "$cityLabel വാർത്തകൾ ഇപ്പോൾ ഒന്നുമില്ല."
+        else "$cityLabel ട്രാഫിക് വാർത്തകളും പ്രധാന വിശേഷങ്ങളും: ${items.joinToString(". ")}."
     }
 
     fun generate(context: Context): String {
         val cfg = getConfigJson(context)
         val city = cfg.optString("city", "Kochi").ifBlank { "Kochi" }
         val target = cfg.optInt("earningsTarget", 1500)
+        val now = Date()
         val parts = mutableListOf<String>()
 
-        val dayLabel = SimpleDateFormat("EEEE, MMM d", Locale.US).format(Date())
-        parts.add("Good morning! Today is $dayLabel.")
+        val dayLabel = "${dayNameMl(now)}, ${SimpleDateFormat("MMM d", Locale.US).format(now)}"
+        parts.add("സുപ്രഭാതം! ഇന്ന് $dayLabel.")
 
         if (cfg.optBoolean("includeWeather", true)) {
             parts.add(fetchWeatherLine(city))
         }
         if (cfg.optBoolean("includeReminders", true)) {
             val remLine = LocalCommandRouter.todayRemindersSummary(context)
-            parts.add(remLine)
+            parts.add(
+                if (remLine.startsWith("No reminders")) "ഇന്ന് റിമൈൻഡറുകൾ ഒന്നും സെറ്റ് ചെയ്തിട്ടില്ല."
+                else "ഇന്നത്തെ റിമൈൻഡറുകൾ: ${remLine.removePrefix("Today's reminders").trim()}"
+            )
         }
         if (cfg.optBoolean("includeEarnings", true)) {
             val todaySpent = ExpenseStore.totalForDate(context)
             val spentStr = ExpenseStore.formatAmount(todaySpent)
             if (target > 0) {
                 val goalWithExp = ExpenseStore.formatAmount(target + todaySpent)
-                parts.add("Daily earnings target: ₹$target (today's expenses ₹$spentStr; earn ₹$goalWithExp to stay ahead).")
+                parts.add("ഇന്നത്തെ വരുമാന ടാർഗെറ്റ് $target രൂപ. ഇന്നത്തെ ചിലവ് $spentStr രൂപ. ടാർഗെറ്റ് നേടാൻ ഇന്ന് $goalWithExp രൂപ സമ്പാദിക്കണം.")
             } else {
-                parts.add("Today's expenses so far: ₹$spentStr.")
+                parts.add("ഇന്നത്തെ ചിലവ് ഇതുവരെ $spentStr രൂപ.")
             }
         }
         if (cfg.optBoolean("includeNews", true)) {
@@ -182,8 +212,9 @@ object DailyBriefing {
         }
 
         val text = parts.joinToString(" ")
-        LocalActivityLog.append(context, "daily_briefing", "city=$city target=$target ok=true")
-        Log.i(TAG, "briefing generated len=${text.length}")
+        LocalActivityLog.append(context, "daily_briefing", "city=$city target=$target lang=ml ok=true")
+        ConversationContext.recordTurn(context, "good morning", text)
+        Log.i(TAG, "Malayalam briefing generated len=${text.length}")
         return text
     }
 }

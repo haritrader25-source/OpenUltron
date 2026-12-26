@@ -1425,6 +1425,25 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun overlayStatus(invoke: Invoke) {
+        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(activity)
+        invoke.resolve(JSObject().put("granted", granted))
+    }
+
+    @Command
+    fun openAppInfo(invoke: Invoke) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            invoke.resolve(JSObject().put("opened", true))
+        } catch (e: Exception) {
+            invoke.reject("Could not open app info: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    @Command
     fun dailyBriefingGet(invoke: Invoke) {
         Thread {
             val text = DailyBriefing.generate(activity)
@@ -1502,6 +1521,18 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         }
         val ok = ExpenseStore.delete(activity, args.id)
         invoke.resolve(JSObject().put("ok", ok))
+    }
+
+    @Command
+    fun expenseSpokenSummary(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExpenseListArgs::class.java)
+        } catch (_: Exception) {
+            ExpenseListArgs()
+        }
+        val month = args.month.ifBlank { ExpenseStore.currentMonthStr() }
+        val text = ExpenseStore.spokenMonthlySummary(activity, useMl = true, monthPrefix = month)
+        invoke.resolve(JSObject().put("text", text).put("month", month))
     }
 
     @Command

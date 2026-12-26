@@ -94,10 +94,22 @@ object UpdateManager {
             .put("canInstall", canInstallPackages(context))
     }
 
+    private fun isPlaceholderUrl(url: String): Boolean {
+        val low = url.lowercase()
+        return low.contains("<name>") ||
+            low.contains("ultron-updates.") ||
+            low.contains("your-worker") ||
+            low.contains("example.com") ||
+            low.contains("placeholder")
+    }
+
     fun saveConfig(context: Context, workerUrl: String, password: String): JSONObject {
         val cleanUrl = workerUrl.trim().trimEnd('/')
         if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
-            return JSONObject().put("ok", false).put("error", "Worker URL must start with https://")
+            return JSONObject().put("ok", false).put("error", "Worker URL https:// ഉപയോഗിച്ച് തുടങ്ങണം.")
+        }
+        if (cleanUrl.isNotEmpty() && isPlaceholderUrl(cleanUrl)) {
+            return JSONObject().put("ok", false).put("error", "ഇത് placeholder URL ആണ്. നിന്റെ യഥാർത്ഥ Cloudflare Worker URL നൽകുക (ഉദാ: https://my-worker.abc.workers.dev).")
         }
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_URL, cleanUrl)
@@ -150,19 +162,26 @@ object UpdateManager {
     fun checkLatest(context: Context): JSONObject {
         val current = try {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.5"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.7"
         } catch (_: Exception) {
-            "1.0.5"
+            "1.0.7"
         }
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val workerUrl = prefs.getString(KEY_URL, "")?.trim().orEmpty()
+        val workerUrl = prefs.getString(KEY_URL, "")?.trim()?.trimEnd('/').orEmpty()
         val password = decryptPassword(context)
         if (workerUrl.isEmpty() || password.isEmpty()) {
             return JSONObject()
                 .put("ok", false)
                 .put("notConfigured", true)
                 .put("currentVersion", current)
-                .put("error", "Enter Worker URL and Update Password in Settings first.")
+                .put("error", "ആദ്യം Settings-ൽ നിന്റെ യഥാർത്ഥ Cloudflare Worker URL-ഉം Update Password-ഉം നൽകി Save ചെയ്യുക.")
+        }
+        if (!workerUrl.startsWith("https://") || isPlaceholderUrl(workerUrl)) {
+            return JSONObject()
+                .put("ok", false)
+                .put("notConfigured", true)
+                .put("currentVersion", current)
+                .put("error", "Worker URL തെറ്റാണ് അല്ലെങ്കിൽ placeholder ആണ്. നിന്റെ Cloudflare Worker URL (https://...) ശരിയായി നൽകുക.")
         }
 
         var conn: HttpURLConnection? = null
@@ -177,10 +196,17 @@ object UpdateManager {
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code == 401) {
-                return JSONObject().put("ok", false).put("currentVersion", current).put("error", "Wrong update password (HTTP 401).")
+                return JSONObject().put("ok", false).put("currentVersion", current)
+                    .put("error", "Update password തെറ്റാണ് (HTTP 401). Worker secret UPDATE_PASSWORD-ഉം ആപ്പിലെ password-ഉം ഒന്നുതന്നെയാണോ എന്ന് പരിശോധിക്കുക.")
+            }
+            if (code == 404) {
+                return JSONObject().put("ok", false).put("currentVersion", current)
+                    .put("error", "Worker URL-ൽ /latest കണ്ടെത്താനായില്ല (HTTP 404). URL ശരിയാണോ എന്നും GitHub release-ൽ APK ഉണ്ടോ എന്നും പരിശോധിക്കുക.")
             }
             if (code !in 200..299) {
-                return JSONObject().put("ok", false).put("currentVersion", current).put("error", "Update server HTTP $code")
+                val serverErr = try { JSONObject(body).optString("error", "") } catch (_: Exception) { "" }
+                return JSONObject().put("ok", false).put("currentVersion", current)
+                    .put("error", "അപ്ഡേറ്റ് സെർവർ പിശക് (HTTP $code)${if (serverErr.isNotBlank()) ": $serverErr" else ""}. Worker secret GITHUB_TOKEN പരിശോധിക്കുക.")
             }
             val j = JSONObject(body)
             val latest = j.optString("version", j.optString("versionName", "")).removePrefix("v").trim()
@@ -195,11 +221,16 @@ object UpdateManager {
                 .put("size", j.optLong("size", 0L))
                 .put("assetId", j.optString("assetId", ""))
                 .put("publishedAt", j.optString("publishedAt", ""))
+        } catch (e: java.net.UnknownHostException) {
+            JSONObject()
+                .put("ok", false)
+                .put("currentVersion", current)
+                .put("error", "Worker URL കണ്ടെത്താനായില്ല. URL-ൽ അക്ഷരത്തെറ്റ് ഉണ്ടോ അല്ലെങ്കിൽ ഇന്റർനെറ്റ് ഓഫ് ആണോ എന്ന് പരിശോധിക്കുക (${e.message}).")
         } catch (e: Exception) {
             JSONObject()
                 .put("ok", false)
                 .put("currentVersion", current)
-                .put("error", e.message ?: e.javaClass.simpleName)
+                .put("error", "അപ്ഡേറ്റ് പരിശോധിക്കാനായില്ല: ${e.message ?: e.javaClass.simpleName}")
         } finally {
             conn?.disconnect()
         }

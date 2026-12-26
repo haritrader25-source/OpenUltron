@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefing, getLocalActivityLog, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefing, getExpenseSpokenSummary, getLocalActivityLog, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -25,7 +25,7 @@ import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRo
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { fly, pilotState } from '../lib/pilot';
-import { facts, memoryCommand, memoryNote } from '../lib/skills';
+import { facts, getLastLookup, memoryCommand, memoryNote } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -122,11 +122,15 @@ const TOPIC_KEY = 'ultron.currentTopic';
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
 const FOLLOW_UP_RE =
-  /^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\s,.!?-]*)*(?:kurach\w*\s*(?:kood\w*|kud\w*)?(?:\s*(?:para\w*|parayu\w*))?|kooduthal(?:\s*(?:para\w*|parayu\w*|vivar\w*))?|continue(?:\s+(?:please|pls|it|that|this|story))?|go\s+on|keep\s+going|tell\s+(?:me\s+)?more|more(?:\s+(?:details?|info|about\s+(?:it|that|this)))?|elaborate(?:\s+(?:more|on\s+(?:it|that)))?|explain\s+more|next|what\s+else|and\s+then|athu\s*entha\w*|athentha\w*|ath\s*entha\w*|athu\s*kurich\w*|pinne(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|ini(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|aduthath\w*|baaki(?:\s*(?:para\w*|parayu\w*))?|കുറച്ചു\s*കൂടെ(?:\s*പറ\S*)?|കുറച്ചുകൂടെ(?:\s*പറ\S*)?|കുറച്ച്\s*കൂടി(?:\s*പറ\S*)?|കൂടുതൽ\s*പറ\S*|തുടരൂ|തുടര്|പിന്നെ(?:\s*(?:പറ\S*|എന്താ\S*))?|അത്\s*എന്താ\S*|അതെന്താ\S*|ഇനി\s*പറ\S*|അടുത്തത്|ബാക്കി\s*പറ\S*|വിശദമായി\s*പറ\S*)[\s,.!?;:।]*$/i;
+  /^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\s,.!?-]*)*(?:venam|veno|വേണം|kurach\w*\s*(?:kood\w*|kud\w*)?(?:\s*(?:para\w*|parayu\w*))?|kooduthal(?:\s*(?:para\w*|parayu\w*|vivar\w*|venam))?|continue(?:\s+(?:please|pls|it|that|this|story))?|go\s+on|keep\s+going|tell\s+(?:me\s+)?more|more(?:\s+(?:details?|info|about\s+(?:it|that|this)))?|elaborate(?:\s+(?:more|on\s+(?:it|that)))?|explain\s+more|next|what\s+else|and\s+then|athu\s*entha\w*|athentha\w*|ath\s*entha\w*|athu\s*kurich\w*|pinne(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|ini(?:\s+(?:entha\w*|para\w*|parayu\w*|enthokke\w*))?|aduthath\w*|baaki(?:\s*(?:para\w*|parayu\w*))?|കുറച്ചു\s*കൂടെ(?:\s*പറ\S*)?|കുറച്ചുകൂടെ(?:\s*പറ\S*)?|കുറച്ച്\s*കൂടി(?:\s*പറ\S*)?|കൂടുതൽ(?:\s*(?:പറ\S*|വേണം))?|തുടരൂ|തുടര്|പിന്നെ(?:\s*(?:പറ\S*|എന്താ\S*))?|അത്\s*എന്താ\S*|അതെന്താ\S*|ഇനി\s*പറ\S*|അടുത്തത്|ബാക്കി\s*പറ\S*|വിശദമായി\s*പറ\S*)[\s,.!?;:।]*$/i;
 const DETAILED_REQUEST_RE =
-  /\b(?:explain|kurach\w*\s*k(?:oo|u)d\w*|details?\s*(?:para\w*|parayu\w*|please|pls)?|in\s+detail|kooduthal\s*(?:para\w*|parayu\w*|vivar\w*)|visadh\w*|elaborate|continue|tell\s+(?:me\s+)?more|more\s+details?|go\s+on|pinne|baaki\s*para\w*)\b|കുറച്ചു\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ച്\s*കൂടി|വിശദമായി|കൂടുതൽ\s*പറ|തുടരൂ|ബാക്കി\s*പറ/i;
+  /\b(?:explain|venam|kurach\w*\s*k(?:oo|u)d\w*|details?\s*(?:para\w*|parayu\w*|please|pls)?|in\s+detail|kooduthal(?:\s*(?:para\w*|parayu\w*|vivar\w*))?|visadh\w*|elaborate|continue|tell\s+(?:me\s+)?more|more\s+details?|go\s+on|pinne|baaki\s*para\w*)\b|വേണം|കുറച്ചു\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ച്\s*കൂടി|വിശദമായി|കൂടുതൽ|തുടരൂ|ബാക്കി\s*പറ/i;
 const LATEST_QUERY_RE =
-  /\b(?:trailer|teaser|latest|puthiya|new\s+movie|new\s+film|upcoming|padathinte|release\s*date|release|news|vartha|currently|today'?s|who\s+won|live\s+score)\b|ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|റിലീസ്|ഏത്\s*പട|ഏതാ\s*പട/iu;
+  /\b(?:trailer|teaser|latest|puthiya|new\s+movie|new\s+film|upcoming|padathinte|release\s*date|release|news|vartha|varthakal|currently|today'?s|who\s+won|live\s+score)\b|ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|വാർത്തകൾ|റിലീസ്|ഏത്\s*പട|ഏതാ\s*പട/iu;
+const WEATHER_QUERY_RE =
+  /\b(?:weather|forecast|temperature|humidity|rain|mazha|kalavastha|kalam)\b|കാലാവസ്ഥ|മഴ|താപനില|കാറ്റ്/iu;
+const NEWS_QUERY_RE =
+  /\b(?:news|headlines|vartha|varthakal|kerala\s+news|latest\s+news|briefing|good\s+morning|suprabhatham)\b|വാർത്ത|വാർത്തകൾ|ബ്രീഫിംഗ്|സുപ്രഭാതം/iu;
 const SHORT_COMMAND_RE =
   /\b(?:time|samayam|mani|alarm|reminder|ormippik\w*|call|dial|phone|battery|charge|date|theeyathi|volume|brightness|torch|flashlight)\b|സമയം|മണി|അലാം|റിമൈൻഡ|ഓർമ്മിപ്പ|ബാറ്ററി|തീയതി/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
@@ -146,6 +150,14 @@ function isDetailedRequestText(text: string): boolean {
 
 function isLatestNewsOrTrailerText(text: string): boolean {
   return LATEST_QUERY_RE.test(text.trim());
+}
+
+function isWeatherQueryText(text: string): boolean {
+  return WEATHER_QUERY_RE.test(text.trim());
+}
+
+function isNewsQueryText(text: string): boolean {
+  return NEWS_QUERY_RE.test(text.trim());
 }
 
 function isShortCommandText(text: string): boolean {
@@ -210,17 +222,37 @@ function loadSettings(): Settings {
 }
 
 /** brief: for Gemma on the phone, which reads its rules slowly and has no PC setup to explain. */
-function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = false, wantsDetailed = false, isLatestQuery = false): string {
-  const length = shortCmd
-    ? 'This is a quick command, so reply briefly in 1 to 2 short spoken sentences.'
-    : wantsDetailed
-      ? 'The user explicitly asked for details/explanation, so give a detailed, engaging spoken answer in 6 to 10 sentences covering story, key facts, and examples.'
-      : 'Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics.';
-  const latestRule = isLatestQuery
+function systemPrompt(
+  s: Settings,
+  brief = false,
+  topicNote = '',
+  shortCmd = false,
+  wantsDetailed = false,
+  isLatestQuery = false,
+  isLongUpdate = false,
+  isWeatherQuery = false,
+  isNewsQuery = false,
+): string {
+  const length = isLongUpdate || isNewsQuery || isWeatherQuery
+    ? 'Give a FULL, complete update in one turn with NO 2-3 line limit (override any short/detailed reply setting). Never ask "kooduthal veno?", "humidity venamo?", or stop early to ask permission.'
+    : shortCmd
+      ? 'This is a quick command, so reply briefly in 1 to 2 short spoken sentences.'
+      : wantsDetailed
+        ? 'The user explicitly asked for details/explanation, so give a detailed, engaging spoken answer in 6 to 10 sentences covering story, key facts, and examples.'
+        : 'Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics.';
+  const newsRule = isNewsQuery
+    ? ' NEWS FORMAT: Give 5 to 7 latest news items from the search results below. For each item include headline, 2 to 3 sentence detail, source name, and time/date. If asked in Malayalam or for Malayalam news, write every item naturally in Malayalam script (ml-IN). NEVER end with "kooduthal veno?".'
+    : '';
+  const weatherRule = isWeatherQuery
+    ? ' WEATHER FORMAT: Include temperature, feels-like, humidity, rain chance, wind speed, and today forecast together in one reply. NEVER ask "humidity venamo?".'
+    : '';
+  const latestRule = isLatestQuery && !isNewsQuery
     ? ' For latest news/trailers/releases: answer ONLY from the web search results provided below with the exact movie/item name and date. If not found in those results, say it was not found; NEVER invent details or talk about old movies.'
     : '';
   const styleRules =
-    'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ' +
+    (isLongUpdate || isNewsQuery || isWeatherQuery
+      ? 'Finish cleanly after giving the full update; do NOT end with "kooduthal veno?" or generic questions. '
+      : 'When useful, end with one short practical suggestion (for example, "ട്രെയിലർ പ്ലേ ചെയ്യണോ?" or "Trailer play cheyyano?"), otherwise finish cleanly without generic questions. ') +
     'Never say "nokkam" or "pattum" or claim you already opened, played, or loaded a YouTube/Spotify video (like "play cheythu" or "video load aayi") — only the native launcher executes and verifies apps. ' +
     'Never use markdown, lists, code blocks, JSON or emoji. ';
   if (s.lang === 'ml-IN' || s.lang === 'auto') {
@@ -230,7 +262,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
       '(keep short English nouns, movie titles, and tech terms natural when people use them). ' +
       'Always address the user casually like a friend using "നീ" (nee) — NEVER use formal "താങ്കൾ" (thangal) or "നിങ്ങൾ" (ningal). ' +
       'If the user speaks English, reply in natural conversational English. ' +
-      `${length} ${styleRules}${latestRule}` +
+      `${length} ${styleRules}${newsRule}${weatherRule}${latestRule}` +
       (brief ? 'Keep the phrasing direct and easy to read aloud. ' : '') +
       topicNote +
       ` The current time is ${new Date().toLocaleString()}.`
@@ -248,7 +280,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
       'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} ${styleRules}${latestRule}` +
+      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} ${styleRules}${newsRule}${weatherRule}${latestRule}` +
       topicNote +
       ` It is ${new Date().toLocaleString()}.`
     );
@@ -260,7 +292,7 @@ function systemPrompt(s: Settings, brief = false, topicNote = '', shortCmd = fal
     'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
-    `${language} ${length} ${styleRules}${latestRule}` +
+    `${language} ${length} ${styleRules}${newsRule}${weatherRule}${latestRule}` +
     (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
     topicNote +
     ` The current time is ${new Date().toLocaleString()}.`
@@ -1335,7 +1367,15 @@ export function UltronPage() {
       const shortCmd = isShortCommandText(text);
       const wantsDetailed = isDetailedRequestText(text);
       const isLatestQuery = isLatestNewsOrTrailerText(text);
-      if (!isFollowUpText(text) && !shortCmd) {
+      const isWeatherQuery = isWeatherQueryText(text);
+      const isNewsQuery = isNewsQueryText(text);
+      const isFollowUp = isFollowUpText(text);
+      const savedLookup = isFollowUp ? getLastLookup() : { topic: '', results: '' };
+      if (isFollowUp && !currentTopicRef.current && savedLookup.topic) {
+        currentTopicRef.current = savedLookup.topic;
+      }
+      const isLongUpdate = isNewsQuery || isWeatherQuery || (isFollowUp && !!savedLookup.results);
+      if (!isFollowUp && !shortCmd) {
         const extracted = extractTopicText(text);
         if (extracted) {
           currentTopicRef.current = extracted;
@@ -1363,15 +1403,29 @@ export function UltronPage() {
       // Inject persistent long-term memory every turn on phone (both standalone and synced).
       const longTermMem = onPhone() ? await getLongTermMemoryPrompt() : null;
       if (runId !== runIdRef.current) return;
-      // Away from the PC the phone looks up web facts itself; for latest news/trailer queries on phone, always search web first.
-      const needWebFacts = onPhone() && (!isSynced() || isLatestQuery);
+      // Away from the PC the phone looks up web facts itself; for latest news/trailer/weather queries on phone, always search web first.
+      const needWebFacts = onPhone() && (!isSynced() || isLatestQuery || isNewsQuery || isWeatherQuery);
+      const savedFollowUpNote =
+        isFollowUp && savedLookup.results
+          ? ` Previously fetched results for "${savedLookup.topic || currentTopicRef.current}":\n${savedLookup.results}\nExpand and continue on this EXACT same topic without dropping it or asking "kooduthal veno?".`
+          : '';
       const known =
         (longTermMem?.prompt ? ` ${longTermMem.prompt}` : '') +
         (onPhone() && !isSynced() ? memoryNote() : '') +
-        (needWebFacts ? await facts(text, abort.signal) : '');
+        (needWebFacts && !isFollowUp ? await facts(text, abort.signal) : '') +
+        savedFollowUpNote;
       if (runId !== runIdRef.current) return;
       const recentMessages = historyRef.current.slice(-HISTORY_LIMIT);
-      const messages = [{ role: 'system', content: systemPrompt(s, false, topicNote, shortCmd, wantsDetailed, isLatestQuery) + known }, ...persona, ...recentMessages];
+      const messages = [
+        {
+          role: 'system',
+          content:
+            systemPrompt(s, false, topicNote, shortCmd, wantsDetailed, isLatestQuery, isLongUpdate, isWeatherQuery, isNewsQuery) +
+            known,
+        },
+        ...persona,
+        ...recentMessages,
+      ];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1404,7 +1458,12 @@ export function UltronPage() {
         if (runId !== runIdRef.current) return;
         image = visionFrame.grab();
       }
-      const body = { model: s.model, messages, temperature: 0.6, max_tokens: shortCmd ? 300 : wantsDetailed ? 1400 : 600 };
+      const body = {
+        model: s.model,
+        messages,
+        temperature: 0.6,
+        max_tokens: isLongUpdate ? 2048 : shortCmd ? 300 : wantsDetailed ? 1400 : 600,
+      };
       const routes: Array<[string, object, HeadersInit]> = !isSynced()
         ? [] // the phone's own brains answer below
         : onPhone()
@@ -1515,7 +1574,9 @@ export function UltronPage() {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
-          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true, topicNote, shortCmd, wantsDetailed, isLatestQuery) + known }, ...recentMessages] : messages;
+          const asked = route.name === 'Gemma'
+            ? [{ role: 'system', content: systemPrompt(s, true, topicNote, shortCmd, wantsDetailed, isLatestQuery, isLongUpdate, isWeatherQuery, isNewsQuery) + known }, ...recentMessages]
+            : messages;
           for await (const delta of answer(route, asked, image, abort.signal)) {
             if (runId !== runIdRef.current) return;
             feed(delta);
@@ -1860,6 +1921,18 @@ export function UltronPage() {
     interrupt();
     void stopRecorder();
     void respond(t);
+  };
+  const openExpensesWithSpeech = () => {
+    setShowExpenses(true);
+    if (!onPhone()) return;
+    void getExpenseSpokenSummary().then((summaryText) => {
+      if (!summaryText) return;
+      say({ role: 'ultron', text: summaryText });
+      go('speaking');
+      void speakNative(summaryText, 'ml-IN')
+        .catch(() => undefined)
+        .finally(() => finishTurn('tts_done'));
+    });
   };
   const sendTyped = (e: React.FormEvent) => {
     e.preventDefault();
@@ -2441,6 +2514,8 @@ export function UltronPage() {
           onCore={onCore}
           onDraft={setDraft}
           onAsk={ask}
+          onBriefing={() => ask('good morning')}
+          onExpenses={openExpensesWithSpeech}
           orb={<canvas key={settings.orb} ref={canvasRef} className="jv-canvas" />}
           activity={
             <div>
@@ -2451,7 +2526,7 @@ export function UltronPage() {
                 <button type="button" className="jv-reset" onClick={() => void getLocalActivityLog().then(setLocalActivity)}>Refresh</button>
                 <button type="button" className="jv-reset" onClick={() => void clearLocalActivityLog().then(() => setLocalActivity([]))}>Clear</button>
                 <button type="button" className="jv-reset" onClick={() => (setSheet(null), ask('good morning'))}>Good morning</button>
-                <button type="button" className="jv-reset" onClick={() => (setSheet(null), setShowExpenses(true))}>Expenses</button>
+                <button type="button" className="jv-reset" onClick={() => (setSheet(null), openExpensesWithSpeech())}>Expenses</button>
                 <button type="button" className="jv-reset" onClick={() => void requestOverlayPermission()}>Overlay perm</button>
               </div>
               {(localActivity.length > 0 || (stats?.actions?.length ?? 0) > 0) ? (
@@ -3120,7 +3195,7 @@ export function UltronPage() {
                   }}
                   onOpenExpenses={() => {
                     setShowSettings(false);
-                    setShowExpenses(true);
+                    openExpensesWithSpeech();
                   }}
                 />
                 <AppUpdateBackup

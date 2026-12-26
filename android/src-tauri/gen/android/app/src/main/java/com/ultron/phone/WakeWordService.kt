@@ -2180,8 +2180,19 @@ class WakeWordService : Service() {
             val shortCmd = ConversationContext.isShortCommand(commandText)
             val wantsDetailed = ConversationContext.isDetailedRequest(commandText)
             val isLatestQuery = ConversationContext.isLatestNewsOrTrailerQuery(commandText)
-            val webContext = if (isLatestQuery) {
-                " " + MediaPlayerHelper.fetchLatestWebContext(commandText)
+            val isWeatherQuery = ConversationContext.isWeatherQuery(commandText)
+            val isNewsQuery = ConversationContext.isNewsQuery(commandText)
+            val isLongUpdate = ConversationContext.isLongUpdateQuery(commandText) ||
+                (ConversationContext.isFollowUp(commandText) && ConversationContext.getLastResults(this).isNotBlank())
+            val webContext = if (isLatestQuery || isNewsQuery) {
+                val fetched = MediaPlayerHelper.fetchLatestWebContext(commandText)
+                if (fetched.isNotBlank()) {
+                    ConversationContext.setLastResults(this, fetched)
+                }
+                " " + fetched
+            } else if (ConversationContext.isFollowUp(commandText)) {
+                val saved = ConversationContext.getLastResults(this)
+                if (saved.isNotBlank()) " Previously fetched results for the same topic \"$topic\": $saved" else ""
             } else {
                 ""
             }
@@ -2191,6 +2202,9 @@ class WakeWordService : Service() {
                 shortCmd = shortCmd,
                 wantsDetailed = wantsDetailed,
                 isLatestQuery = isLatestQuery,
+                isLongUpdate = isLongUpdate,
+                isWeatherQuery = isWeatherQuery,
+                isNewsQuery = isNewsQuery,
             ) + webContext
             val prior = ConversationContext.readHistory(this)
             val messages = JSONArray().apply {
@@ -2202,7 +2216,7 @@ class WakeWordService : Service() {
                 }
                 put(JSONObject().put("role", "user").put("content", commandText))
             }
-            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" detailed=$wantsDetailed latest=$isLatestQuery short=$shortCmd")
+            Log.i(TAG, "Headless LLM request msgs=${messages.length() - 1} topic=\"$topic\" detailed=$wantsDetailed long=$isLongUpdate weather=$isWeatherQuery news=$isNewsQuery latest=$isLatestQuery short=$shortCmd")
             for (route in routes) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -2211,10 +2225,10 @@ class WakeWordService : Service() {
                         put("messages", messages)
                         if (route.provider == "google") {
                             put("reasoning_effort", "low")
-                            put("max_tokens", if (shortCmd) 300 else if (wantsDetailed) 1400 else 600)
+                            put("max_tokens", if (isLongUpdate) 2048 else if (shortCmd) 300 else if (wantsDetailed) 1400 else 600)
                         } else {
                             put("reasoning_effort", "none")
-                            put("max_tokens", if (shortCmd) 300 else if (wantsDetailed) 900 else 450)
+                            put("max_tokens", if (isLongUpdate) 1600 else if (shortCmd) 300 else if (wantsDetailed) 900 else 450)
                         }
                     }
                     conn = (URL(route.url).openConnection() as HttpURLConnection).apply {

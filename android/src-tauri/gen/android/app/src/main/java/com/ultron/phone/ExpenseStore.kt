@@ -176,12 +176,18 @@ object ExpenseStore {
             val filtered = all.filter { it.date.startsWith(monthPrefix) }
             val total = filtered.sumOf { it.amount }
             val byCat = linkedMapOf<String, Double>()
+            val byDay = linkedMapOf<String, Double>()
             for (it in filtered) {
                 byCat[it.category] = (byCat[it.category] ?: 0.0) + it.amount
+                byDay[it.date] = (byDay[it.date] ?: 0.0) + it.amount
             }
             val catsArr = JSONArray()
             byCat.entries.sortedByDescending { it.value }.forEach { (k, v) ->
                 catsArr.put(JSONObject().put("category", k).put("total", Math.round(v * 100.0) / 100.0))
+            }
+            val dailyArr = JSONArray()
+            byDay.entries.sortedByDescending { it.key }.forEach { (d, v) ->
+                dailyArr.put(JSONObject().put("date", d).put("total", Math.round(v * 100.0) / 100.0))
             }
             val itemsArr = JSONArray()
             for (it in filtered.sortedByDescending { it.ts }) {
@@ -195,12 +201,14 @@ object ExpenseStore {
                         .put("ts", it.ts)
                 )
             }
+            val todayTotal = Math.round(all.filter { it.date == todayStr() }.sumOf { it.amount } * 100.0) / 100.0
             return JSONObject()
                 .put("month", monthPrefix)
                 .put("total", Math.round(total * 100.0) / 100.0)
-                .put("todayTotal", Math.round(all.filter { it.date == todayStr() }.sumOf { it.amount } * 100.0) / 100.0)
+                .put("todayTotal", todayTotal)
                 .put("count", filtered.size)
                 .put("categories", catsArr)
+                .put("dailyTotals", dailyArr)
                 .put("items", itemsArr)
         }
     }
@@ -220,25 +228,41 @@ object ExpenseStore {
             (lower.contains("ethra") || lower.contains("total") || lower.contains("summary") || lower.contains("list") || lower.contains("maasam") || lower.contains("month") || text.contains("എത്ര") || text.contains("മാസം"))
     }
 
+    private fun categoryMl(cat: String): String = when (cat.lowercase(Locale.ROOT)) {
+        "fuel" -> "പെട്രോൾ/ഇന്ധനം"
+        "food" -> "ഭക്ഷണം/ചായ"
+        "travel" -> "യാത്ര"
+        "bills" -> "ബില്ലുകൾ"
+        "shopping" -> "ഷോപ്പിംഗ്"
+        else -> "മറ്റുള്ളവ"
+    }
+
     fun spokenMonthlySummary(context: Context, useMl: Boolean, monthPrefix: String = currentMonthStr()): String {
         val sum = monthlySummaryJson(context, monthPrefix)
         val total = sum.optDouble("total", 0.0)
+        val todayTotal = sum.optDouble("todayTotal", 0.0)
         val count = sum.optInt("count", 0)
+        val todayStr = formatAmount(todayTotal)
         if (count == 0 || total <= 0.0) {
-            return if (useMl) "ഈ മാസം ഇതുവരെ ചിലവുകൾ ഒന്നും സേവ് ചെയ്തിട്ടില്ല." else "No expenses recorded for this month yet."
+            return if (useMl) {
+                "ഇന്ന് $todayStr രൂപയും ഈ മാസം ഇതുവരെ 0 രൂപയുമാണ് ചിലവ്. എക്സ്പെൻസുകൾ ചേർത്തിട്ടില്ല."
+            } else {
+                "Today's expense is ₹$todayStr. No expenses recorded for this month yet."
+            }
         }
         val cats = sum.optJSONArray("categories") ?: JSONArray()
         val parts = mutableListOf<String>()
         for (i in 0 until cats.length()) {
             val c = cats.optJSONObject(i) ?: continue
-            parts.add("${c.optString("category")} ${formatAmount(c.optDouble("total", 0.0))}")
+            val name = if (useMl) categoryMl(c.optString("category")) else c.optString("category")
+            parts.add("$name ₹${formatAmount(c.optDouble("total", 0.0))}")
         }
         val totalStr = formatAmount(total)
         val catStr = parts.joinToString(", ")
         return if (useMl) {
-            "ഈ മാസം ആകെ $totalStr രൂപ ചിലവായി ($count എൻട്രി). വിഭാഗങ്ങൾ: $catStr."
+            "ഇന്നത്തെ ചിലവ് $todayStr രൂപ. ഈ മാസം ആകെ $totalStr രൂപ ചിലവായി, ആകെ $count എൻട്രി. വിഭാഗങ്ങൾ: $catStr."
         } else {
-            "This month's total expense is ₹$totalStr across $count entries: $catStr."
+            "Today's expense is ₹$todayStr. This month's total is ₹$totalStr across $count entries: $catStr."
         }
     }
 

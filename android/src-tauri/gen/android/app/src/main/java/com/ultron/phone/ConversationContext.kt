@@ -23,6 +23,7 @@ object ConversationContext {
     private const val KEY_PENDING_MEDIA = "pending_media_offer"
     private const val KEY_PENDING_ACTION = "pending_action"
     private const val KEY_LAST_USER = "last_user_text"
+    private const val KEY_LAST_RESULTS = "last_results"
     const val HISTORY_LIMIT = 10
     private val lock = Any()
 
@@ -64,8 +65,9 @@ object ConversationContext {
 
     private val FOLLOW_UP_RE = Regex(
         "^(?:(?:hey|ok|okay|ultron|friday|vision|jarvis)[\\s,.!?-]*)*" +
-            "(?:kurach\\w*\\s*(?:kood\\w*|kud\\w*)?(?:\\s*(?:para\\w*|parayu\\w*))?|" +
-            "kooduthal(?:\\s*(?:para\\w*|parayu\\w*|vivar\\w*))?|" +
+            "(?:venam|veno|വേണം|മതി\\s*കൂടുതൽ|" +
+            "kurach\\w*\\s*(?:kood\\w*|kud\\w*)?(?:\\s*(?:para\\w*|parayu\\w*))?|" +
+            "kooduthal(?:\\s*(?:para\\w*|parayu\\w*|vivar\\w*|venam))?|" +
             "continue(?:\\s+(?:please|pls|it|that|this|story))?|" +
             "go\\s+on|keep\\s+going|tell\\s+(?:me\\s+)?more|more(?:\\s+(?:details?|info|about\\s+(?:it|that|this)))?|" +
             "elaborate(?:\\s+(?:more|on\\s+(?:it|that)))?|explain\\s+more|next|what\\s+else|and\\s+then|" +
@@ -74,21 +76,31 @@ object ConversationContext {
             "ini(?:\\s+(?:entha\\w*|para\\w*|parayu\\w*|enthokke\\w*))?|" +
             "aduthath\\w*|baaki(?:\\s*(?:para\\w*|parayu\\w*))?|" +
             "കുറച്ചു\\s*കൂടെ(?:\\s*പറ\\S*)?|കുറച്ചുകൂടെ(?:\\s*പറ\\S*)?|കുറച്ച്\\s*കൂടി(?:\\s*പറ\\S*)?|" +
-            "കൂടുതൽ\\s*പറ\\S*|തുടരൂ|തുടര്|പിന്നെ(?:\\s*(?:പറ\\S*|എന്താ\\S*))?|" +
+            "കൂടുതൽ(?:\\s*(?:പറ\\S*|വേണം))?|തുടരൂ|തുടര്|പിന്നെ(?:\\s*(?:പറ\\S*|എന്താ\\S*))?|" +
             "അത്\\s*എന്താ\\S*|അതെന്താ\\S*|ഇനി\\s*പറ\\S*|അടുത്തത്|ബാക്കി\\s*പറ\\S*|വിശദമായി\\s*പറ\\S*)" +
             "[\\s,.!?;:।]*$",
         RegexOption.IGNORE_CASE
     )
 
     private val DETAILED_REQUEST_RE = Regex(
-        "\\b(?:explain|kurach\\w*\\s*k(?:oo|u)d\\w*|details?\\s*(?:para\\w*|parayu\\w*|please|pls)?|in\\s+detail|kooduthal\\s*(?:para\\w*|parayu\\w*|vivar\\w*)|visadh\\w*|elaborate|continue|tell\\s+(?:me\\s+)?more|more\\s+details?|go\\s+on|pinne|baaki\\s*para\\w*)\\b|" +
-            "കുറച്ചു\\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ച്\\s*കൂടി|വിശദമായി|കൂടുതൽ\\s*പറ|തുടരൂ|ബാക്കി\\s*പറ",
+        "\\b(?:explain|venam|kurach\\w*\\s*k(?:oo|u)d\\w*|details?\\s*(?:para\\w*|parayu\\w*|please|pls)?|in\\s+detail|kooduthal(?:\\s*(?:para\\w*|parayu\\w*|vivar\\w*))?|visadh\\w*|elaborate|continue|tell\\s+(?:me\\s+)?more|more\\s+details?|go\\s+on|pinne|baaki\\s*para\\w*)\\b|" +
+            "വേണം|കുറച്ചു\\s*കൂടെ|കുറച്ചുകൂടെ|കുറച്ച്\\s*കൂടി|വിശദമായി|കൂടുതൽ|തുടരൂ|ബാക്കി\\s*പറ",
         RegexOption.IGNORE_CASE
     )
 
     private val LATEST_QUERY_RE = Regex(
         "\\b(?:trailer|teaser|latest|puthiya|new\\s+movie|new\\s+film|upcoming|padathinte|release\\s*date|release|news|vartha|currently|today'?s|who\\s+won|live\\s+score)\\b|" +
-            "ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|റിലീസ്|ഏത്\\s*പട|ഏതാ\\s*പട",
+            "ട്രെയിലർ|ടീസർ|പുതിയ|വാർത്ത|വാർത്തകൾ|റിലീസ്|ഏത്\\s*പട|ഏതാ\\s*പട",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val WEATHER_QUERY_RE = Regex(
+        "\\b(?:weather|forecast|temperature|humidity|rain|mazha|kalavastha|kalam)\\b|കാലാവസ്ഥ|മഴ|താപനില|കാറ്റ്",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NEWS_QUERY_RE = Regex(
+        "\\b(?:news|headlines|vartha|varthakal|kerala\\s+news|latest\\s+news|briefing|good\\s+morning|suprabhatham)\\b|വാർത്ത|വാർത്തകൾ|ബ്രീഫിംഗ്|സുപ്രഭാതം",
         RegexOption.IGNORE_CASE
     )
 
@@ -129,6 +141,18 @@ object ConversationContext {
         val clean = rawText.trim()
         if (clean.isEmpty()) return false
         return LATEST_QUERY_RE.containsMatchIn(clean)
+    }
+
+    fun isWeatherQuery(rawText: String): Boolean =
+        WEATHER_QUERY_RE.containsMatchIn(rawText.trim())
+
+    fun isNewsQuery(rawText: String): Boolean =
+        NEWS_QUERY_RE.containsMatchIn(rawText.trim())
+
+    fun isLongUpdateQuery(rawText: String): Boolean {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) return false
+        return isNewsQuery(clean) || isWeatherQuery(clean)
     }
 
     fun isShortCommand(rawText: String): Boolean =
@@ -427,6 +451,24 @@ object ConversationContext {
         return base
     }
 
+    fun setLastResults(context: Context, results: String) {
+        val clean = results.trim().take(4000)
+        synchronized(lock) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_RESULTS, clean)
+                .commit()
+        }
+        Log.i(TAG, "last_results saved len=${clean.length}")
+    }
+
+    fun getLastResults(context: Context): String {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getString(KEY_LAST_RESULTS, "")?.trim().orEmpty()
+        }
+    }
+
     fun clear(context: Context) {
         synchronized(lock) {
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -437,9 +479,10 @@ object ConversationContext {
                 .remove(KEY_PENDING_MEDIA)
                 .remove(KEY_PENDING_ACTION)
                 .remove(KEY_LAST_USER)
+                .remove(KEY_LAST_RESULTS)
                 .commit()
         }
-        Log.i(TAG, "Cleared conversation context (history + current_topic + media state + pending_action)")
+        Log.i(TAG, "Cleared conversation context (history + current_topic + media state + pending_action + last_results)")
     }
 
     fun buildSystemPrompt(
@@ -448,26 +491,48 @@ object ConversationContext {
         shortCmd: Boolean,
         wantsDetailed: Boolean = false,
         isLatestQuery: Boolean = false,
+        isLongUpdate: Boolean = false,
+        isWeatherQuery: Boolean = false,
+        isNewsQuery: Boolean = false,
     ): String {
         val lengthRule = when {
+            isLongUpdate || isNewsQuery || isWeatherQuery ->
+                "Give a FULL, complete update in one turn with NO 2-3 line limit (override any short/detailed limit). Never ask \"kooduthal veno?\", \"humidity venamo?\", or stop early to ask permission."
             shortCmd -> "This is a quick command, so reply briefly in 1 to 2 short spoken sentences."
             wantsDetailed -> "The user explicitly asked for details/explanation, so give a detailed spoken answer in 6 to 10 sentences covering story, key facts, and examples."
             else -> "Give the direct main answer FIRST in 2 to 3 short lines only. No background, no old history, and no extra topics."
         }
-        val latestRule = if (isLatestQuery) {
+        val newsRule = if (isNewsQuery) {
+            " NEWS FORMAT: Cover 5 to 7 latest news items from the search results below. For each item include the headline, a 2 to 3 sentence detail explaining what happened, the source name, and the time/date. If the user asked in Malayalam or asked for Malayalam news, write every item naturally in Malayalam script (ml-IN). NEVER end with \"kooduthal veno?\"."
+        } else {
+            ""
+        }
+        val weatherRule = if (isWeatherQuery) {
+            " WEATHER FORMAT: Always include temperature, feels-like temperature, humidity, rain chance, wind speed, and today's full forecast (min/max and sky) together in one reply. NEVER ask \"humidity venamo?\" or omit any metric."
+        } else {
+            ""
+        }
+        val latestRule = if (isLatestQuery && !isNewsQuery) {
             " For latest news/trailers/releases: answer ONLY from the web search results provided below with the exact movie/item name and date. If it is not found in the results, clearly say it was not found; NEVER invent details or talk about old movies."
         } else {
             ""
+        }
+        val endingRule = if (isLongUpdate || isNewsQuery || isWeatherQuery) {
+            "Finish cleanly after giving the full update; do NOT end with \"kooduthal veno?\" or \"want more details?\"."
+        } else {
+            "When useful, end with one short practical suggestion (for example, \"ട്രെയിലർ പ്ലേ ചെയ്യണോ?\" or \"Trailer play cheyyano?\"), otherwise finish cleanly without generic questions."
         }
         return "You are Ultron, a friendly, smart personal AI voice assistant speaking out loud. " +
             "If the user speaks Malayalam (in Malayalam script or Manglish), reply in natural, casual, everyday spoken Malayalam (Manglish style) written in Malayalam script (ml-IN), NOT formal bookish Malayalam. Keep simple English nouns/movie/tech names natural when people use them. " +
             "Always talk to the user casually like a friend using \"നീ\" (nee) — NEVER use formal \"താങ്കൾ\" (thangal) or \"നിങ്ങൾ\" (ningal). " +
             "If the user speaks English, reply in natural conversational English. " +
             "$lengthRule " +
-            "When useful, end with one short practical suggestion (for example, \"ട്രെയിലർ പ്ലേ ചെയ്യണോ?\" or \"Trailer play cheyyano?\"), otherwise finish cleanly without generic questions. " +
+            "$endingRule " +
             "Never use markdown, bullet lists, code blocks, JSON, or emoji. " +
             "Never claim to set or confirm a reminder, alarm, or timer. " +
             "Never say \"nokkam\" or \"pattum\" or claim you already opened, played, or loaded a YouTube/Spotify video (like \"play cheythu\" or \"video load aayi\") — only the native launcher executes and verifies apps." +
+            newsRule +
+            weatherRule +
             latestRule +
             topicNote +
             (if (memoryBlock.isNotBlank()) " $memoryBlock" else "")

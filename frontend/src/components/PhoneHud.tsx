@@ -67,6 +67,8 @@ export function PhoneHud(p: {
   onCore: () => void;
   onDraft: (s: string) => void;
   onAsk: (s: string) => void;
+  onBriefing?: () => void;
+  onExpenses?: () => void;
 }) {
   const { phase, log, wakeStatus } = p;
   const showDebug = !!p.debugLogs;
@@ -324,6 +326,21 @@ export function PhoneHud(p: {
         </section>
       )}
 
+      {!p.vision && (p.onBriefing || p.onExpenses) && (
+        <div className="ph-home-actions">
+          {p.onBriefing && (
+            <button type="button" onClick={p.onBriefing}>
+              Good Morning Briefing
+            </button>
+          )}
+          {p.onExpenses && (
+            <button type="button" onClick={p.onExpenses}>
+              Expense Tracker
+            </button>
+          )}
+        </div>
+      )}
+
       {!talked && !p.vision && (
         <div className="ph-ideas">
           <button onClick={p.onVision}><Camera size={16} aria-hidden /> Ask about what you see</button>
@@ -471,6 +488,8 @@ const CSS = `
 @keyframes ph-shine{from{background-position:130% 0}to{background-position:-30% 0}}
 @keyframes ph-up{from{opacity:0;transform:translateY(14px)}}
 .ph-note{margin:14px 0 0;padding:10px 16px;border-radius:16px;background:var(--glass);font-size:14px;line-height:1.45;color:var(--text)}
+.ph-home-actions{flex:none;display:flex;gap:8px;justify-content:center;padding:0 16px 10px}
+.ph-home-actions button{flex:1;max-width:210px;height:42px;padding:0 14px;border:1px solid color-mix(in srgb,var(--acc) 38%,var(--edge));border-radius:21px;background:color-mix(in srgb,var(--glass) 88%,var(--acc) 12%);color:var(--text);font:500 13px "Geist Variable",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ph-ideas{flex:none;display:flex;gap:8px;overflow-x:auto;padding:0 16px 14px;scrollbar-width:none;scroll-snap-type:x proximity;scroll-padding:16px}
 .ph-ideas button,.pv-asks button{flex:none;display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 18px;border:1px solid var(--edge);border-radius:24px;background:var(--glass);color:var(--text);font:400 15px "Geist Variable",sans-serif;scroll-snap-align:start}
 .ph-dock{flex:none;display:flex;align-items:center;gap:4px;margin:0 14px 6px;padding:7px;border-radius:36px;background:var(--glass);backdrop-filter:blur(22px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px var(--edge),0 12px 40px rgba(0,0,0,.5)}

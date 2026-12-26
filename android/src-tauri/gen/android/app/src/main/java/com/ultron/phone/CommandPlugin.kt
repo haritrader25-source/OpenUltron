@@ -44,6 +44,7 @@ class CommandArgs {
 class LookupArgs {
     var kind: String = ""
     var query: String = ""
+    var lang: String = ""
 }
 
 /**
@@ -73,7 +74,13 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
         val a = invoke.parseArgs(LookupArgs::class.java)
         val base = LOOKUPS[a.kind] ?: return invoke.reject("Unknown lookup")
         val india = Locale.getDefault().country == "IN"
-        val where = if (a.kind == "news") (if (india) "&hl=en-IN&gl=IN&ceid=IN:en" else "&hl=en-US&gl=US&ceid=US:en") else ""
+        val where = if (a.kind == "news") {
+            when {
+                a.lang == "ml" -> "&hl=ml&gl=IN&ceid=IN:ml"
+                india -> "&hl=en-IN&gl=IN&ceid=IN:en"
+                else -> "&hl=en-US&gl=US&ceid=US:en"
+            }
+        } else ""
         val url = if (a.kind == "news" && a.query.isBlank()) "https://news.google.com/rss?${where.drop(1)}" else base + Uri.encode(a.query.take(200)) + where
         work.execute {
             var c: HttpURLConnection? = null
