@@ -95,16 +95,7 @@
             android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
 
-        <!-- Smart Reminder screen + foreground service (voice reply Done / Snooze 10m). -->
-        <activity
-            android:name=".SmartReminderActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:excludeFromRecents="true"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:screenOrientation="portrait"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <!-- Voice-only Smart Reminder foreground service (small silent notification + voice reply, NO full-screen UI). -->
         <service
             android:name=".SmartReminderService"
             android:exported="false"

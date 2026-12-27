@@ -203,16 +203,16 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // Silent backup notification in shade (no sound, no ringtone).
-        postSilentNotification(context, id, task, speech)
-
-        // Prefer SmartReminderService (wakes screen, speaks "ഓർമ്മിപ്പിക്കൽ: <task>", repeats once after 10s, listens for Done/Snooze 10m).
+        // Voice-only Smart Reminder: SmartReminderService posts one small silent notification,
+        // speaks "ഓർമ്മിപ്പിക്കൽ: <task>", repeats once after 10s, and listens for voice Done/Snooze 10m.
+        // NEVER launches a full-screen Activity, alarm UI, snooze buttons, or alarm sound.
         if (SmartReminderService.start(context, id, task, daily)) {
-            Log.i(TAG, "Reminder id=$id handed to SmartReminderService")
+            Log.i(TAG, "Reminder id=$id handed to voice-only SmartReminderService")
             return
         }
 
-        // Fallback: WakeWordService TTS -> temp TTS.
+        // Fallback if SmartReminderService could not start.
+        postSilentNotification(context, id, task, speech)
         if (WakeWordService.speakReminderFromReceiver(context, id, task, speech)) {
             Log.i(TAG, "Reminder id=$id handed to running WakeWordService TTS")
             return

@@ -1274,9 +1274,17 @@ export function UltronPage() {
         abortRef.current = null;
         return go('idle');
       }
+      const source: 'mic' | 'typed' = spoken ? 'mic' : 'typed';
       const prevUserText = [...historyRef.current].reverse().find((m) => m.role === 'user')?.content || '';
-      const local = onPhone() ? await routeLocalCommand(text, prevUserText) : null;
+      const local = onPhone() ? await routeLocalCommand(text, prevUserText, source) : null;
       if (runId !== runIdRef.current) return;
+      if (local?.log) {
+        console.info(local.log);
+        setTapDebug(local.log);
+      }
+      if (onPhone() && source === 'mic') {
+        void getLocalActivityLog().then(setLocalActivity);
+      }
       if (local?.handled && local.intent === 'tool_briefing') {
         const briefing = await getDailyBriefingDual();
         if (runId !== runIdRef.current) return;
@@ -1289,10 +1297,6 @@ export function UltronPage() {
         return finishTurn('tts_done');
       }
       if (local?.handled && local.reply) {
-        if (local.log) {
-          console.info(local.log);
-          setTapDebug(local.log);
-        }
         if (
           local.intent?.startsWith('tool_reminder') ||
           local.intent?.startsWith('tool_wakeup') ||

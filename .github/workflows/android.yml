@@ -140,14 +140,13 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.16 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.17 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Smart Reminder: Malayalam script & Manglish parser ('7 manikku petrol adikkanam ennu ormmippikku', 'നാളെ രാവിലെ 8 മണിക്ക് ബാങ്കിൽ പോകണം എന്ന് ഓർമ്മിപ്പിക്കൂ', '10 minute kazhinju vilikku'), DB-verified short Malayalam confirmation, wakes screen and speaks 'ഓർമ്മിപ്പിക്കൽ: <task>', repeats once after 10s, listens for 'ok/done/cheythu' (Done) or 'snooze/10 minute' (10 min snooze)." \
-            "- Reminders UI: Today tag + swipe-left / Delete button, plus voice query 'innathe reminders parayu'." \
-            "- Expense Tracker: Malayalam/Manglish parser ('chai 20 roopa', 'ചായ 20 രൂപ', 'petrolinu 200', 'food 120 roopa chilavaayi'), DB-verified short confirmation with today total, voice queries ('innathe chilavu ethra', 'ee aazhcha chilavu ethra', 'innathe list parayu'), 'last chilavu delete cheyyu', and simple day-grouped list with daily totals (no charts)." \
-            "- Countdown Timer: '10 minute timer vekku', '5 മിനിറ്റ് ടൈമർ', '30 second timer', live home screen countdown, 'timer ethra baakki', 'timer nirthu / cancel', single timer with replace confirmation, lock-screen alert at >=50% STREAM_ALARM speaking 'ടൈമർ കഴിഞ്ഞു' twice." \
-            "- Existing alarm, offline English alarm voice, wake word, and morning briefing preserved." \
+            "- Voice-only Smart Reminders: separated completely from full-screen wake-up alarms. No full-screen activity, no alarm UI, no snooze/done buttons, no alarm stream/sound. Uses a silent low-importance notification + CPU-only partial wake lock, speaks 'ഓർമ്മിപ്പിക്കൽ: <task>' over media/speech stream, repeats once after 10s if unanswered, and handles Done/Snooze 10m by voice reply only. Wake-up alarms stay full-screen." \
+            "- Shared Mic & Typed Command Routing: mic transcripts and typed messages both pass through the same local parser BEFORE LLM with explicit source=mic/typed tracking. Added Malayalam STT normalization variants (ഓർമ്മപ്പെടുത്തൂ, മിനുറ്റ് കഴിഞ്ഞ്, മണിക്ക്, ശേഷം) so spoken reminders parse reliably." \
+            "- Mandatory Command Debug Log: logs source, transcript, normalized, intent (reminder/alarm/none), task, time, db_id, and scheduled=true/false to Activity/debug even when intent=none or bridge fails." \
+            "- Existing wake-up alarm, offline English alarm voice, wake word, morning briefing, expense tracker, and countdown timer preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

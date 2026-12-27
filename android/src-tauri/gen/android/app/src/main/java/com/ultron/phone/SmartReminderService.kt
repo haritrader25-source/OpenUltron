@@ -24,7 +24,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
@@ -32,22 +31,22 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Smart Reminder foreground service (separate from WakeUpService alarms):
- * - Wakes screen & launches SmartReminderActivity.
- * - Speaks in Malayalam: "ഓർമ്മിപ്പിക്കൽ: <task>".
- * - Listens for voice reply via on-device English recognizer (en-IN -> en-US, no cloud fallback, no Vosk):
+ * Voice-only Smart Reminder foreground service (completely separate from WakeUpService alarms):
+ * - NEVER launches any full-screen Activity or alarm UI.
+ * - NEVER wakes or unlocks the screen (uses PARTIAL_WAKE_LOCK for CPU only).
+ * - Small silent notification ONLY (no buttons, no ringtone, no vibration, no full-screen intent).
+ * - Speaks in Malayalam script: "ഓർമ്മിപ്പിക്കൽ: <task>".
+ * - Repeats ONCE after 10 seconds only if no voice reply.
+ * - Listens offline (en-IN -> en-US, no cloud fallback, no Vosk) for voice reply:
  *     - "ok" / "done" / "cheythu" -> mark done, stop.
- *     - "snooze" / "10 minute kazhinju" -> remind again in exactly 10 minutes.
- * - Repeats spoken prompt ONCE after 10 seconds if no response, then closes cleanly.
+ *     - "snooze" / "10 minute kazhinju" -> reschedule in exactly 10 minutes (voice-only).
  */
 class SmartReminderService : Service() {
     companion object {
         private const val TAG = "SmartReminderService"
-        private const val CHANNEL_ID = "ultron_smart_reminder_channel"
+        private const val CHANNEL_ID = "ultron_voice_reminder_channel"
         private const val NOTIFICATION_ID = 8801
         const val ACTION_START = "com.ultron.phone.SMART_REM_START"
-        const val ACTION_DONE = "com.ultron.phone.SMART_REM_DONE"
-        const val ACTION_SNOOZE = "com.ultron.phone.SMART_REM_SNOOZE"
         const val EXTRA_ID = "id"
         const val EXTRA_TASK = "task"
         const val EXTRA_DAILY = "daily"
@@ -90,31 +89,10 @@ class SmartReminderService : Service() {
                 false
             }
         }
-
-        fun sendDone(context: Context, reason: String = "button_done") {
-            if (!active) return
-            try {
-                context.startService(Intent(context, SmartReminderService::class.java).apply {
-                    action = ACTION_DONE
-                    putExtra("reason", reason)
-                })
-            } catch (_: Exception) {}
-        }
-
-        fun sendSnooze(context: Context, reason: String = "button_snooze") {
-            if (!active) return
-            try {
-                context.startService(Intent(context, SmartReminderService::class.java).apply {
-                    action = ACTION_SNOOZE
-                    putExtra("reason", reason)
-                })
-            } catch (_: Exception) {}
-        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
-    private var screenLock: PowerManager.WakeLock? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var recognizer: SpeechRecognizer? = null
@@ -138,65 +116,65 @@ class SmartReminderService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_DONE -> {
-                finishReminder(snooze = false, reason = intent.getStringExtra("reason") ?: "button_done")
-                return START_NOT_STICKY
-            }
-            ACTION_SNOOZE -> {
-                finishReminder(snooze = true, reason = intent.getStringExtra("reason") ?: "button_snooze")
-                return START_NOT_STICKY
-            }
-            else -> {
-                reminderId = intent?.getIntExtra(EXTRA_ID, 1) ?: 1
-                currentTask = intent?.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "ഓർമ്മിപ്പിക്കൽ" }
-                if (active) {
-                    launchActivity()
-                    return START_NOT_STICKY
-                }
-                begin()
-                return START_NOT_STICKY
-            }
+        reminderId = intent?.getIntExtra(EXTRA_ID, 1) ?: 1
+        currentTask = intent?.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "ഓർമ്മിപ്പിക്കൽ" }
+        if (active) {
+            return START_NOT_STICKY
         }
+        begin()
+        return START_NOT_STICKY
     }
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        val ch = NotificationChannel(CHANNEL_ID, "Ultron Smart Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Voice reminders with Done / Snooze 10m"
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        val ch = NotificationChannel(
+            CHANNEL_ID,
+            "Ultron Voice Reminders",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Small silent notification while Ultron speaks a voice-only reminder"
             setSound(null, null)
-            enableVibration(true)
+            enableVibration(false)
+            setShowBadge(true)
         }
         nm.createNotificationChannel(ch)
     }
 
     private fun startFg() {
-        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE else PendingIntent.FLAG_UPDATE_CURRENT
-        val fullPi = PendingIntent.getActivity(this, 8802, Intent(this, SmartReminderActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }, piFlags)
-        val donePi = PendingIntent.getService(this, 8803, Intent(this, SmartReminderService::class.java).apply { action = ACTION_DONE }, piFlags)
-        val snzPi = PendingIntent.getService(this, 8804, Intent(this, SmartReminderService::class.java).apply { action = ACTION_SNOOZE }, piFlags)
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val openAppPi = PendingIntent.getActivity(
+            this,
+            8802,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            piFlags
+        )
+        // Small silent notification ONLY — NO full-screen intent, NO action buttons, NO alarm sound.
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("ഓർമ്മിപ്പിക്കൽ")
             .setContentText(currentTask)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setContentIntent(fullPi)
-            .setFullScreenIntent(fullPi, true)
-            .addAction(0, "Done", donePi)
-            .addAction(0, "Snooze 10m", snzPi)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPi)
             .build()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 if (hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     try {
-                        startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notif,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        )
                     } catch (_: SecurityException) {
                         startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
                     }
@@ -211,30 +189,13 @@ class SmartReminderService : Service() {
         }
     }
 
-    private fun launchActivity() {
-        try {
-            startActivity(Intent(this, SmartReminderActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            })
-        } catch (_: Exception) {}
-    }
-
-    private fun acquireLocks() {
+    private fun acquireCpuOnlyLock() {
+        // CPU-only PARTIAL_WAKE_LOCK: NEVER wakes or unlocks the screen!
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         try {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ultron:RemCpu").apply {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ultron:VoiceRemCpu").apply {
                 setReferenceCounted(false)
                 acquire(60_000L)
-            }
-        } catch (_: Exception) {}
-        try {
-            @Suppress("DEPRECATION")
-            screenLock = pm.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-                "Ultron:RemScreen"
-            ).apply {
-                setReferenceCounted(false)
-                acquire(40_000L)
             }
         } catch (_: Exception) {}
     }
@@ -251,9 +212,9 @@ class SmartReminderService : Service() {
         startFg()
         wakeWasRunning = WakeWordService.running && WakeWordService.enabled
         if (wakeWasRunning) WakeWordService.pause(this)
-        acquireLocks()
-        launchActivity()
-        ReminderDebugLog.append(this, "reminder:smart_start id=$reminderId task=\"$currentTask\"")
+        acquireCpuOnlyLock()
+        ReminderDebugLog.append(this, "reminder:voice_only_start id=$reminderId task=\"$currentTask\"")
+        LocalActivityLog.append(this, "reminder_voice_start", "id=$reminderId mode=voice_only task=\"$currentTask\"")
         initTts()
     }
 
@@ -273,9 +234,10 @@ class SmartReminderService : Service() {
                     if (finishing) return@post
                     val t = tts
                     if (status == TextToSpeech.SUCCESS && t != null) {
+                        // Use normal speech/media stream — never alarm stream!
                         t.setAudioAttributes(
                             AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build()
                         )
@@ -284,7 +246,9 @@ class SmartReminderService : Service() {
                             findMlVoice(t)?.let { t.setVoice(it) }
                         }
                         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {}
+                            override fun onStart(utteranceId: String?) {
+                                ReminderDebugLog.append(this@SmartReminderService, "reminder:tts_start id=$reminderId mode=voice_only repeat=$repeatCount")
+                            }
                             override fun onDone(utteranceId: String?) {
                                 handler.post {
                                     ttsWatchdog?.let { handler.removeCallbacks(it) }
@@ -314,11 +278,13 @@ class SmartReminderService : Service() {
                         ttsReady = true
                         speakPrompt()
                     } else {
+                        ReminderDebugLog.append(this, "reminder:tts_failed id=$reminderId reason=init_$status")
                         startListenWindow()
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ReminderDebugLog.append(this, "reminder:tts_failed id=$reminderId reason=${e.javaClass.simpleName}")
             startListenWindow()
         }
     }
@@ -354,7 +320,7 @@ class SmartReminderService : Service() {
 
     private fun startListenWindow() {
         if (finishing || !active) return
-        statusLabel = "കേൾക്കുന്നു... (Ok / Done / Snooze)"
+        statusLabel = "കേൾക്കുന്നു... (ok / done / 10 minute kazhinju)"
         startRecognizer()
         windowRunnable?.let { handler.removeCallbacks(it) }
         val waitMs = if (repeatCount < 2) LISTEN_WINDOW_MS else FINAL_LISTEN_MS
@@ -362,7 +328,7 @@ class SmartReminderService : Service() {
             windowRunnable = null
             if (finishing || !active) return@Runnable
             if (repeatCount < 2) {
-                // Repeat ONCE after 10 seconds if no response.
+                // Repeat ONCE after 10 seconds if no voice reply.
                 speakPrompt()
             } else {
                 ReminderDebugLog.append(this, "reminder:no_response id=$reminderId")
@@ -440,6 +406,7 @@ class SmartReminderService : Service() {
         val cleaned = candidates.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return false
         lastHeard = cleaned.first()
+        ReminderDebugLog.append(this, "reminder:heard [${if (isFinal) "final" else "partial"}] \"$lastHeard\"")
         for (txt in cleaned) {
             val norm = WakeUpService.normalizeCommandText(txt)
             if (SNOOZE_RE.containsMatchIn(norm) || SNOOZE_RE.containsMatchIn(txt)) {
@@ -491,15 +458,11 @@ class SmartReminderService : Service() {
             )
             ReminderDebugLog.append(this, "reminder:snoozed_10m id=$newId until=$clock reason=$reason")
             LocalActivityLog.append(this, "reminder_snooze", "id=$newId task=\"$currentTask\" until=$clock reason=$reason")
-            handler.post {
-                try { Toast.makeText(applicationContext, "10 മിനിറ്റ് കഴിഞ്ഞ് വീണ്ടും ഓർമ്മിപ്പിക്കാം", Toast.LENGTH_LONG).show() } catch (_: Exception) {}
-            }
+            LockedChatHistory.append(this, "rem-snz-$reminderId-${System.currentTimeMillis()}", "ultron", "🔔 10 മിനിറ്റ് കഴിഞ്ഞ് വീണ്ടും ഓർമ്മിപ്പിക്കാം: $currentTask")
         } else {
             ReminderDebugLog.append(this, "reminder:done id=$reminderId reason=$reason")
             LocalActivityLog.append(this, "reminder_done", "id=$reminderId task=\"$currentTask\" reason=$reason")
-            handler.post {
-                try { Toast.makeText(applicationContext, "ചെയ്തു എന്ന് മാർക്ക് ചെയ്തു", Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
-            }
+            LockedChatHistory.append(this, "rem-done-$reminderId-${System.currentTimeMillis()}", "ultron", "✓ ഓർമ്മിപ്പിക്കൽ ചെയ്തു: $currentTask")
         }
         shutdownAll()
     }
@@ -512,9 +475,7 @@ class SmartReminderService : Service() {
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         tts = null
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
-        try { if (screenLock?.isHeld == true) screenLock?.release() } catch (_: Exception) {}
         wakeLock = null
-        screenLock = null
         if (wakeWasRunning) {
             wakeWasRunning = false
             WakeWordService.resume(this)

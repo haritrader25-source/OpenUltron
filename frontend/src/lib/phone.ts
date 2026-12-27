@@ -314,11 +314,20 @@ export type LocalRouteResult = {
 };
 
 /** Shared deterministic offline router (memory, reminders, time, date/day, battery) — same code path as WakeWordService. */
-export async function routeLocalCommand(text: string, prevUserText = ''): Promise<LocalRouteResult> {
+export async function routeLocalCommand(
+  text: string,
+  prevUserText = '',
+  source: 'mic' | 'typed' = 'typed',
+): Promise<LocalRouteResult> {
   try {
-    return await invoke<LocalRouteResult>('plugin:ultronvoice|route_local', { text, prevUserText });
-  } catch {
-    return { handled: false };
+    return await invoke<LocalRouteResult>('plugin:ultronvoice|route_local', { text, prevUserText, source });
+  } catch (e) {
+    const err = e instanceof Error ? e.message : String(e);
+    return {
+      handled: false,
+      intent: 'none',
+      log: `source=${source}, transcript="${text}", normalized="", intent=none, task="", time="", db_id=, scheduled=false, err="${err}"`,
+    };
   }
 }
 

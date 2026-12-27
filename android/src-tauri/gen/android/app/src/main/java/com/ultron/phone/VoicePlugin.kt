@@ -82,6 +82,7 @@ class QrArgs {
 class RouteLocalArgs {
     var text: String = ""
     var prevUserText: String = ""
+    var source: String = "typed"
 }
 
 @InvokeArg
@@ -1150,15 +1151,29 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun routeLocal(invoke: Invoke) {
         val args = invoke.parseArgs(RouteLocalArgs::class.java)
+        val src = args.source.ifBlank { "typed" }
         val result = LocalCommandRouter.route(
             activity,
             args.text,
-            source = "foreground",
+            source = src,
             prevUserText = args.prevUserText.ifBlank { null }
         )
         val out = JSObject()
         if (result == null) {
+            val debugLog = LocalCommandRouter.buildCommandDebugLog(
+                source = src,
+                rawText = args.text,
+                intent = "none",
+                scheduled = false
+            )
+            Log.i(TAG, debugLog)
+            if (src == "mic") {
+                ReminderDebugLog.append(activity, debugLog)
+                LocalActivityLog.append(activity, "cmd_none", debugLog)
+            }
             out.put("handled", false)
+            out.put("intent", "none")
+            out.put("log", debugLog)
         } else {
             out.put("handled", true)
             out.put("intent", result.intent)

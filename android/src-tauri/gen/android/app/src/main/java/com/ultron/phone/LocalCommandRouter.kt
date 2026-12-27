@@ -41,14 +41,14 @@ object LocalCommandRouter {
 
     // Broad reminder/alarm intent/verb detector including Malayalam/Manglish wake-up words and STT mishears.
     private const val REMINDER_VERB_PATTERN =
-        "(?:ormm?ippik\\w*|ormm?ipik\\w*|ormm?ikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|ezhunel\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|vilikku|vilikk\\b|parayanam|parayane|paranjaal\\s*mathi|paranjal\\s*mathi|remind(?:er|s|ed|ing)?(?:\\s*cheyy\\w*)?|reminder\\s*vekk\\w*|reminder\\s*id\\w*|alarms?(?:\\s*set|\\s*vekk\\w*|\\s*id\\w*)?|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?alarm|ഓർമ്മിപ്പ\\S*|ഓർമിപ്പ\\S*|ഓർമ്മിക്ക\\S*|ഓർമിക്ക\\S*|ഉറങ്ങിക്ക\\S*|റിമൈൻഡ\\S*|വിളിച്ചുണർ\\S*|എഴുന്നേൽപ്പി\\S*|ഉണർത്ത\\S*|വിളിക്കണ\\S*|വിളിക്കൂ|പറയണം|പറഞ്ഞാൽ\\s*മതി|അലാറം|അലാറ\\S*|അലാം|വയ്ക്കുക|വെക്കുക|വെയ്ക്കുക|വയ്ക്കൂ|വെക്കൂ|വയ്ക്കണം|വെക്കണം|സെറ്റ്\\s*ചെയ്യ\\S*)"
+        "(?:ormm?ippik\\w*|ormm?ipik\\w*|ormm?ikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|ezhunel\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|vilikku|vilikk\\b|parayanam|parayane|paranjaal\\s*mathi|paranjal\\s*mathi|remind(?:er|s|ed|ing)?(?:\\s*cheyy\\w*)?|reminder\\s*vekk\\w*|reminder\\s*id\\w*|alarms?(?:\\s*set|\\s*vekk\\w*|\\s*id\\w*)?|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?alarm|ഓർമ്മിപ്പ\\S*|ഓർമിപ്പ\\S*|ഓർമ്മപ്പെടുത്ത\\S*|ഓർമപ്പെടുത്ത\\S*|ഓർമ്മിക്ക\\S*|ഓർമിക്ക\\S*|ഉറങ്ങിക്ക\\S*|റിമൈൻഡ\\S*|വിളിച്ചുണർ\\S*|എഴുന്നേൽപ്പി\\S*|ഉണർത്ത\\S*|വിളിക്കണ\\S*|വിളിക്കൂ|പറയണം|പറഞ്ഞാൽ\\s*മതി|അലാറം|അലാറ\\S*|അലാം|വയ്ക്കുക|വെക്കുക|വെയ്ക്കുക|വയ്ക്കൂ|വെക്കൂ|വയ്ക്കണം|വെക്കണം|സെറ്റ്\\s*ചെയ്യ\\S*)"
     private val REMINDER_VERB_RE = Regex(REMINDER_VERB_PATTERN, RegexOption.IGNORE_CASE)
     private val REMINDER_INTENT_RE = Regex(
-        "(?:\\b(?:ormm?ippik\\w*|ormm?ipik\\w*|ormm?ikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|vilikku|parayanam|parayane|remind(?:er)?|set\\s+(?:a\\s+)?reminder|alarm|alarms|wake\\s*me(?:\\s*up)?)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|ഓർമ്മിക്ക|ഓർമിക്ക|ഉറങ്ങിക്ക|റിമൈൻഡ|വിളിച്ചുണർ|എഴുന്നേൽപ്പി|ഉണർത്ത|എന്നെ\\s*വിളി|വിളിക്കൂ|വിളിക്കണ|പറയണം|അലാറം|അലാറ|അലാം)",
+        "(?:\\b(?:ormm?ippik\\w*|ormm?ipik\\w*|ormm?ikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|ormichu|ormiche|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|vilich\\s*unarth\\w*|ezhunelp\\w*|ezhunnelp\\w*|unart\\w*|enne\\s+vilik\\w*|vilikkan\\w*|vilikkane|vilikku|parayanam|parayane|remind(?:er)?|set\\s+(?:a\\s+)?reminder|alarm|alarms|wake\\s*me(?:\\s*up)?)\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|ഓർമ്മപ്പെടുത്ത|ഓർമപ്പെടുത്ത|ഓർമ്മിക്ക|ഓർമിക്ക|ഉറങ്ങിക്ക|റിമൈൻഡ|വിളിച്ചുണർ|എഴുന്നേൽപ്പി|ഉണർത്ത|എന്നെ\\s*വിളി|വിളിക്കൂ|വിളിക്കണ|പറയണം|അലാറം|അലാറ|അലാം)",
         RegexOption.IGNORE_CASE
     )
     private val STRONG_CREATE_VERB_RE = Regex(
-        "(?:\\b(?:ormm?ippik\\w*|ormm?ipik\\w*|ormm?ikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|remind(?:\\s+me)?(?:\\s*cheyy\\w*)?|parayanam|parayane|paranjaal\\s*mathi|paranjal\\s*mathi|vilichunarth\\w*|ezhunelp\\w*|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?(?:alarm|reminder)|alarm\\s*(?:set|vekk\\w*|id\\w*))\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|പറയണം|പറഞ്ഞാൽ\\s*മതി|വിളിച്ചുണർ|എഴുന്നേൽപ്പി|അലാറം\\s*(?:വയ്ക്ക|വെക്ക|വെയ്ക്ക|സെറ്റ്|ഇട)|അലാം\\s*(?:വയ്ക്ക|വെക്ക|വെയ്ക്ക|സെറ്റ്|ഇട))",
+        "(?:\\b(?:ormm?ippik\\w*|ormm?ipik\\w*|ormm?ikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|remind(?:\\s+me)?(?:\\s*cheyy\\w*)?|parayanam|parayane|paranjaal\\s*mathi|paranjal\\s*mathi|vilichunarth\\w*|ezhunelp\\w*|wake\\s*me(?:\\s*up)?|set\\s*(?:an?\\s*)?(?:alarm|reminder)|alarm\\s*(?:set|vekk\\w*|id\\w*))\\b|ഓർമ്മിപ്പ|ഓർമിപ്പ|ഓർമ്മപ്പെടുത്ത|ഓർമപ്പെടുത്ത|പറയണം|പറഞ്ഞാൽ\\s*മതി|വിളിച്ചുണർ|എഴുന്നേൽപ്പി|അലാറം\\s*(?:വയ്ക്ക|വെക്ക|വെയ്ക്ക|സെറ്റ്|ഇട)|അലാം\\s*(?:വയ്ക്ക|വെക്ക|വെയ്ക്ക|സെറ്റ്|ഇട))",
         RegexOption.IGNORE_CASE
     )
 
@@ -333,6 +333,23 @@ object LocalCommandRouter {
             "ചിലവുകൾ" to "chilavu",
             "ചെലവുകൾ" to "chilavu",
             "രൂപ" to "roopa",
+            "ഓർമ്മപ്പെടുത്തൂ" to "remind",
+            "ഓർമ്മപ്പെടുത്തണം" to "remind",
+            "ഓർമ്മപ്പെടുത്തുക" to "remind",
+            "ഓർമ്മപ്പെടുത്തണേ" to "remind",
+            "ഓർമപ്പെടുത്തൂ" to "remind",
+            "ഓർമപ്പെടുത്തണം" to "remind",
+            "ഓർമ്മിപ്പിക്ക്" to "remind",
+            "ഓർമിപ്പിക്ക്" to "remind",
+            "മിനിറ്റ് കഴിഞ്ഞ്" to "minute kazhinju",
+            "മിനിറ്റ് കഴിഞ്ഞു" to "minute kazhinju",
+            "മിനുറ്റ് കഴിഞ്ഞ്" to "minute kazhinju",
+            "മിനുറ്റ് കഴിഞ്ഞു" to "minute kazhinju",
+            "മിനിട്ട് കഴിഞ്ഞ്" to "minute kazhinju",
+            "മിനിട്ട് കഴിഞ്ഞു" to "minute kazhinju",
+            "മിനിറ്റിന് ശേഷം" to "minute kazhinju",
+            "മണിക്ക്" to "manikku",
+            "മണിക്കു" to "manikku",
         )
         var out = text.lowercase(Locale.ROOT)
         for ((src, dst) in replacements) {
@@ -341,12 +358,28 @@ object LocalCommandRouter {
         return out.replace(Regex("\\s+"), " ").trim()
     }
 
+    fun normalizedForMatch(raw: String): String =
+        malayalamToManglishForMatch(stripWakeFiller(normalize(raw)))
+
+    fun buildCommandDebugLog(
+        source: String,
+        rawText: String,
+        intent: String,
+        task: String = "",
+        time: String = "",
+        dbId: String = "",
+        scheduled: Boolean = false,
+    ): String {
+        val norm = normalizedForMatch(rawText)
+        return "source=$source, transcript=\"$rawText\", normalized=\"$norm\", intent=$intent, task=\"$task\", time=\"$time\", db_id=$dbId, scheduled=$scheduled"
+    }
+
     private val HAS_CREATE_VERB_RE = Regex(
         "\\b(?:ormippik\\w*|ormipik\\w*|ormippikkaan|ormikk\\w*|ormeppik\\w*|ormappik\\w*|ormpikk\\w*|ormupikk\\w*|ormakk\\w*|ormippa\\w*|urangikk\\w*|orangikk\\w*|urampikk\\w*|vilichunarth\\w*|ezhunelp\\w*|vilikkan\\w*|wake\\s*me|alarm\\s*(?:set|vekk\\w*|id\\w*)|set\\s*(?:an?\\s*)?alarm)\\b|അലാറം|വയ്ക്കുക|വെക്കുക|വെയ്ക്കുക|സെറ്റ്",
         RegexOption.IGNORE_CASE
     )
     private val HAS_TIME_EXPR_RE = Regex(
-        "\\b\\d{1,2}[:.]\\d{2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?|am|pm)?|(?:^|\\s)\\d{1,2}\\s+\\d{2}(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?|am|pm|nu|nnu)|ന്|നു)?(?=\\s|$|[.,!?])|\\b\\d+\\s*(?:seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|mani|manikku|manikk|nu|nnu|am|pm)\\b|\\b(?:ara|അര)\\b|(?:ഏഴ്|ഏഴു|എട്ട്|എട്ടു|അഞ്ച്|അഞ്ചു|ആറ്|ആറു|നാല്|നാലു|മൂന്ന്|മൂന്നു|രണ്ട്|രണ്ടു|ഒന്ന്|ഒൻപത്|ഒമ്പത്|പത്ത്|പതിനൊന്ന്|പന്ത്രണ്ട്)\\s+(?:പതിനഞ്ച്|പതിനഞ്ചു|ഇരുപത്|ഇരുപത്തിയഞ്ച്|മുപ്പത്|മുപ്പത്തിയഞ്ച്|നാൽപ്പത്|നാൽപ്പത്തിയഞ്ച്|അൻപത്|അമ്പത്|അമ്പത്തിയഞ്ച്|പൂജ്യം|അഞ്ച്|പത്ത്)|മണി|മിനി|മണിക്കൂർ|സെക്കൻഡ്",
+        "\\b\\d{1,2}[:.]\\d{2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?|am|pm)?|(?:^|\\s)\\d{1,2}\\s+\\d{2}(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?|am|pm|nu|nnu)|ന്|നു)?(?=\\s|$|[.,!?])|\\b\\d+\\s*(?:seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|mani|manikku|manikk|nu|nnu|am|pm)\\b|\\b(?:ara|അര)\\b|(?:ഏഴ്|ഏഴു|എട്ട്|എട്ടു|അഞ്ച്|അഞ്ചു|ആറ്|ആറു|നാല്|നാലു|മൂന്ന്|മൂന്നു|രണ്ട്|രണ്ടു|ഒന്ന്|ഒൻപത്|ഒമ്പത്|പത്ത്|പതിനൊന്ന്|പന്ത്രണ്ട്)\\s+(?:പതിനഞ്ച്|പതിനഞ്ചു|ഇരുപത്|ഇരുപത്തിയഞ്ച്|മുപ്പത്|മുപ്പത്തിയഞ്ച്|നാൽപ്പത്|നാൽപ്പത്തിയഞ്ച്|അൻപത്|അമ്പത്|അമ്പത്തിയഞ്ച്|പൂജ്യം|അഞ്ച്|പത്ത്)|മണി|മിനി|മിനു|മണിക്കൂർ|സെക്കൻഡ്",
         RegexOption.IGNORE_CASE
     )
 
@@ -595,14 +628,15 @@ object LocalCommandRouter {
             return listReminders(context, useMl, source)
         }
 
-        if (REMINDER_INTENT_RE.containsMatchIn(cleaned)) {
-            val log = "reminder:parse_failed raw=\"$cleaned\""
+        if (REMINDER_INTENT_RE.containsMatchIn(cleaned) || REMINDER_INTENT_RE.containsMatchIn(matchText)) {
+            val log = buildCommandDebugLog(source = source, rawText = rawText, intent = "reminder_parse_failed", scheduled = false)
             ReminderDebugLog.append(context, log)
-            Log.w(TAG, "route:tool_reminder_clarify source=$source $log")
+            LocalActivityLog.append(context, "reminder_parse_failed", log)
+            Log.w(TAG, "route:tool_reminder_clarify $log")
             val ask = if (useMl) {
-                "ഏത് സമയത്താണ് അലാം/റിമൈൻഡർ set ചെയ്യേണ്ടതെന്ന് മനസ്സിലായില്ല. ഉദാഹരണത്തിന്, \"രാവിലെ 7 മണിക്ക് എന്നെ വിളിക്കണം\" അല്ലെങ്കിൽ \"ദിവസവും രാത്രി 9:50 PM-ന് വീട്ടിലേക്ക് വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം\" എന്ന് പറയൂ."
+                "ഏത് സമയത്താണ് ഓർമ്മിപ്പിക്കേണ്ടതെന്ന് മനസ്സിലായില്ല. ഉദാഹരണത്തിന്: \"രണ്ട് മിനിറ്റ് കഴിഞ്ഞ് വെള്ളം കുടിക്കണം എന്ന് ഓർമ്മിപ്പിക്കൂ\" അല്ലെങ്കിൽ \"7 മണിക്ക് പെട്രോൾ അടിക്കണം എന്ന് ഓർമ്മിപ്പിക്കൂ\"."
             } else {
-                "I didn't catch the alarm/reminder time. Try saying, wake me at 7 AM, or remind me daily at 9:50 PM to call home."
+                "I didn't catch the reminder time. Try: remind me in 2 minutes to drink water, or at 7 PM."
             }
             return dualResult("tool_reminder_clarify", ask, log, useMl)
         }
@@ -1084,18 +1118,18 @@ object LocalCommandRouter {
 
         // 1. Relative span anywhere in primary clause: "2 minute kazhinju enne vilikkanam" / "in 2 minutes" / "for 2 mins"
         val relAnyRe = Regex(
-            "(?:in|after|for)?\\s*($NUM_TOKEN)\\s*-?\\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|സെക്കൻഡ്|സെക്കന്റ്|സെക്കൻഡിൽ|മിനിറ്റ്|മിനിട്ട്|മിനിറ്റിൽ|മിനിറ്റിനുള്ളിൽ|മിനിറ്റിനു|മണിക്കൂർ|മണിക്കൂറിൽ|മണിക്കൂറിനുള്ളിൽ)(?:\\s*(?:കഴിഞ്ഞ്|കഴിഞ്ഞു|കഴിഞ്ഞാൽ|kazhinju|kazhinj|kazinj|kazhinjal|aakumbol|akumbol|ullil|ulllil|after|il))?",
+            "(?:in|after|for)?\\s*($NUM_TOKEN)\\s*-?\\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|സെക്കൻഡ്|സെക്കന്റ്|സെക്കൻഡിൽ|മിനിറ്റ്|മിനിട്ട്|മിനിട്ടു|മിനിറ്റു|മിനിറ്റിൽ|മിനിറ്റിനുള്ളിൽ|മിനിറ്റിനു|മിനിറ്റിന്|മിനുറ്റ്|മിനുട്ട്|മണിക്കൂർ|മണിക്കൂറിൽ|മണിക്കൂറിനുള്ളിൽ)(?:\\s*(?:കഴിഞ്ഞ്|കഴിഞ്ഞു|കഴിഞ്ഞാൽ|ശേഷം|kazhinju|kazhinj|kazinj|kazhinjal|aakumbol|akumbol|ullil|ulllil|after|il))?",
             RegexOption.IGNORE_CASE
         )
         val relMatch = relAnyRe.find(primaryClause)
-        val hasRelCue = relMatch != null && Regex("കഴിഞ്ഞ്|കഴിഞ്ഞു|കഴിഞ്ഞാൽ|kazhinj|kazinj|ullil|നുള്ളിൽ|മിനിറ്റിൽ|മണിക്കൂറിൽ|സെക്കൻഡിൽ|\\b(?:in|after|for)\\b", RegexOption.IGNORE_CASE).containsMatchIn(primaryClause)
+        val hasRelCue = relMatch != null && Regex("കഴിഞ്ഞ്|കഴിഞ്ഞു|കഴിഞ്ഞാൽ|ശേഷം|kazhinj|kazinj|ullil|നുള്ളിൽ|മിനിറ്റിൽ|മണിക്കൂറിൽ|സെക്കൻഡിൽ|\\b(?:in|after|for)\\b", RegexOption.IGNORE_CASE).containsMatchIn(primaryClause)
         if (relMatch != null && hasRelCue) {
             val n = parseNumber(relMatch.groupValues[1])
             if (n != null && n > 0) {
                 val unit = relMatch.groupValues[2].lowercase(Locale.ROOT)
                 val mult = when {
                     unit.startsWith("h") || unit.contains("മണിക്കൂർ") -> 3600L
-                    unit.startsWith("m") || unit.contains("മിനി") -> 60L
+                    unit.startsWith("m") || unit.contains("മിനി") || unit.contains("മിനു") -> 60L
                     else -> 1L
                 }
                 val taskPart = primaryClause.replace(relMatch.value, " ")
@@ -1280,18 +1314,25 @@ object LocalCommandRouter {
     ): RouteResult {
         val triggerClock = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date(reminder.triggerAtMs))
         val intentName = if (reminder.mode == MODE_WAKEUP) "tool_wakeup_alarm" else "tool_reminder"
+        val intentLabel = if (reminder.mode == MODE_WAKEUP) "alarm" else "reminder"
+        val transcript = rawTranscript.ifBlank { reminder.task }
         ReminderDebugLog.append(context, "reminder:parsed mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} time=$triggerClock task=${reminder.task}")
         val (id, errorReason, updated) = scheduleExactReminderDetailedFull(context, reminder)
         if (id == null) {
             val isPerm = errorReason == "permission_denied"
             val failIntent = if (isPerm) "tool_reminder_permission" else "tool_alarm_failed"
-            val log = "alarm:scheduled mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} triggerAt=$triggerClock exact=false reason=$errorReason"
-            Log.w(TAG, "route:$failIntent source=$source ($log)")
-            LocalActivityLog.append(
-                context,
-                "alarm_failed",
-                "transcript=\"$rawTranscript\" norm=\"$normalizedText\" intent=$failIntent time=$triggerClock id=none reason=$errorReason"
-            )
+            val cmdLog = buildCommandDebugLog(
+                source = source,
+                rawText = transcript,
+                intent = intentLabel,
+                task = reminder.task,
+                time = triggerClock,
+                dbId = "",
+                scheduled = false,
+            ) + ", reason=$errorReason"
+            Log.w(TAG, "route:$failIntent $cmdLog")
+            ReminderDebugLog.append(context, cmdLog)
+            LocalActivityLog.append(context, "alarm_failed", cmdLog)
             val reply = if (isPerm) {
                 if (useMl) "അലാം/റിമൈൻഡർ set ചെയ്യാൻ കഴിഞ്ഞില്ല: Alarms & reminders അനുമതി ഓഫാണ്. ദയവായി അത് അനുവദിക്കുക."
                 else "Alarm was NOT set: Exact alarm permission is off. Please allow Alarms & reminders for Ultron, then try again."
@@ -1299,32 +1340,45 @@ object LocalCommandRouter {
                 if (useMl) "അലാം/റിമൈൻഡർ set ചെയ്യാൻ കഴിഞ്ഞില്ല ($errorReason)."
                 else "Failed to schedule alarm ($errorReason)."
             }
-            return dualResult(failIntent, reply, log, useMl)
+            return dualResult(failIntent, reply, cmdLog, useMl)
         }
         // Verify the alarm actually exists in persistent storage before confirming.
         val verifiedInDb = readPendingReminders(context).any { it.optInt("id", -1) == id }
         if (!verifiedInDb) {
-            val errLog = "alarm:verify_failed id=$id mode=${reminder.mode} triggerAt=$triggerClock reason=not_found_in_db"
-            Log.e(TAG, errLog)
+            val errLog = buildCommandDebugLog(
+                source = source,
+                rawText = transcript,
+                intent = intentLabel,
+                task = reminder.task,
+                time = triggerClock,
+                dbId = id.toString(),
+                scheduled = false,
+            ) + ", reason=not_found_in_db"
+            Log.e(TAG, "alarm:verify_failed $errLog")
             ReminderDebugLog.append(context, errLog)
-            LocalActivityLog.append(
-                context,
-                "alarm_failed",
-                "transcript=\"$rawTranscript\" norm=\"$normalizedText\" intent=tool_alarm_failed time=$triggerClock id=$id reason=not_found_in_db"
-            )
+            LocalActivityLog.append(context, "alarm_failed", errLog)
             val reply = if (useMl) "അലാം ഡാറ്റാബേസിൽ സേവ് ആയില്ല (id=$id). ദയവായി വീണ്ടും ശ്രമിക്കുക."
             else "Alarm was NOT saved in database (id=$id). Please try again."
             return dualResult("tool_alarm_failed", reply, errLog, useMl)
         }
-        val log = "alarm:scheduled mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} updated=$updated triggerAt=$triggerClock exact=true id=$id verified=true"
-        Log.i(TAG, "route:$intentName source=$source $log task=\"${reminder.task}\"")
+        val cmdLog = buildCommandDebugLog(
+            source = source,
+            rawText = transcript,
+            intent = intentLabel,
+            task = reminder.task,
+            time = triggerClock,
+            dbId = id.toString(),
+            scheduled = true,
+        )
+        Log.i(TAG, "route:$intentName $cmdLog mode=${reminder.mode} daily=${reminder.daily} voiceOnly=${reminder.voiceOnly} updated=$updated verified=true")
+        ReminderDebugLog.append(context, cmdLog)
         LocalActivityLog.append(
             context,
             if (reminder.mode == MODE_WAKEUP) "wakeup_scheduled" else "reminder_scheduled",
-            "transcript=\"$rawTranscript\" norm=\"$normalizedText\" intent=$intentName time=$triggerClock id=$id updated=$updated verified=true task=\"${reminder.task}\""
+            cmdLog
         )
         val finalConfirm = if (updated && useMl) reminder.confirmReply.replaceFirst("ശരി,", "ശരി, അപ്ഡേറ്റ് ചെയ്തു:") else reminder.confirmReply
-        return dualResult(intentName, finalConfirm, log, ManglishDisplay.isMalayalamOrManglish(finalConfirm))
+        return dualResult(intentName, finalConfirm, cmdLog, ManglishDisplay.isMalayalamOrManglish(finalConfirm))
     }
 
     private data class CancelMatch(val query: String, val cancelAll: Boolean)
