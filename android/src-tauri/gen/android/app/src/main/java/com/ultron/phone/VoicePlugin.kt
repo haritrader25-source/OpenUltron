@@ -1574,6 +1574,17 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun timerStatus(invoke: Invoke) {
+        invoke.resolve(JSObject(TimerStore.statusJson(activity).toString()))
+    }
+
+    @Command
+    fun timerCancel(invoke: Invoke) {
+        val cancelled = TimerStore.cancel(activity)
+        invoke.resolve(JSObject().put("ok", cancelled))
+    }
+
+    @Command
     fun notifReaderStatus(invoke: Invoke) {
         invoke.resolve(JSObject(UltronNotificationListener.getConfigJson(activity).toString()))
     }

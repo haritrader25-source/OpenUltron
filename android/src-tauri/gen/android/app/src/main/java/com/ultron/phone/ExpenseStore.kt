@@ -35,29 +35,46 @@ object ExpenseStore {
 
     private val CATEGORY_RULES: List<Pair<String, Regex>> = listOf(
         "fuel" to Regex("\\b(?:petrol\\w*|diesel\\w*|fuel|gas|ev\\s*charg\\w*)\\b|പെട്രോൾ|പെട്രോളി|ഡീസൽ|ഇന്ധനം", RegexOption.IGNORE_CASE),
-        "food" to Regex("\\b(?:chaya|tea|coffee|kaapi|kappi|food|lunch|dinner|breakfast|biriyani|biryani|hotel|restaurant|snack\\w*|parotta|porotta|dosa|meals|oonu|shawarma|juice|water\\s*bottle)\\b|ചായ|കാപ്പി|ഭക്ഷണം|ഊണ്|ബിരിയാണി|ഹോട്ടൽ|ദോശ|പൊറോട്ട", RegexOption.IGNORE_CASE),
+        "food" to Regex("\\b(?:chaya|chai|chay|tea|coffee|kaapi|kappi|food|lunch|dinner|breakfast|biriyani|biryani|hotel|restaurant|snack\\w*|parotta|porotta|dosa|meals|oonu|shawarma|juice|water\\s*bottle)\\b|ചായ|കാപ്പി|ഭക്ഷണം|ഊണ്|ബിരിയാണി|ഹോട്ടൽ|ദോശ|പൊറോട്ട|ചിക്കൻ", RegexOption.IGNORE_CASE),
         "travel" to Regex("\\b(?:auto|bus|uber|ola|rapido|train|metro|taxi|cab|ticket|toll|parking|flight|travel|yathra|ksrtc)\\b|ഓട്ടോ|ബസ്|ട്രെയിൻ|മെട്രോ|ടാക്സി|ടിക്കറ്റ്|ടോൾ|യാത്ര", RegexOption.IGNORE_CASE),
         "bills" to Regex("\\b(?:bill|bills|recharge|rent|vaadaka|vadaka|current|electricity|kseb|wifi|broadband|internet|water\\s*bill|gas\\s*bill|emi|subscription)\\b|ബിൽ|റീചാർജ്|വാടക|കറന്റ്|വൈദ്യുതി|ഇന്റർനെറ്റ്", RegexOption.IGNORE_CASE),
-        "shopping" to Regex("\\b(?:shop\\w*|buy|bought|medicine|medical|tablet|pharmacy|grocery|groceries|vegetables|pachakari|meat|chicken|fish|meen|milk|paal|amazon|flipkart|dress|shirt|shoe)\\b|മരുന്ന്|പച്ചക്കറി|മീൻ|പാൽ|ചിക്കൻ|സാധനം|കട", RegexOption.IGNORE_CASE),
+        "shopping" to Regex("\\b(?:shop\\w*|buy|bought|medicine|medical|marunnu|tablet|pharmacy|grocery|groceries|vegetables|pachakari|meat|chicken|fish|meen|milk|paal|amazon|flipkart|dress|shirt|shoe)\\b|മരുന്ന്|പച്ചക്കറി|മീൻ|പാൽ|സാധനം|കട", RegexOption.IGNORE_CASE),
     )
 
     private val MONTHLY_QUERY_RE = Regex(
-        "\\b(?:ee\\s+maasam|e\\s+maasam|this\\s+month|monthly|month\\s+expense\\w*|expense\\s*(?:list|summary|total|report)?|total\\s*(?:expense|spent|chilavu)?|ethra\\s*(?:chilav\\w*|poyi|spent))\\b|" +
-            "(?:ഈ\\s*മാസം|ആകെ\\s*ചിലവ്|ചിലവ്|ചെലവ്).*(?:എത്ര|ലിസ്റ്റ്|സമ്മറി|കണക്ക്|ആയി)",
+        "\\b(?:ee\\s+maasam|e\\s+maasam|this\\s+month|monthly|month\\s+expense\\w*|expense\\s*(?:summary|report)?|total\\s*(?:expense|spent|chilavu))\\b|" +
+            "(?:ഈ\\s*മാസം|ആകെ\\s*ചിലവ്).*(?:എത്ര|ലിസ്റ്റ്|സമ്മറി|കണക്ക്|ആയി)",
+        RegexOption.IGNORE_CASE
+    )
+    private val TODAY_QUERY_RE = Regex(
+        "\\b(?:innathe|innu|today'?s?)\\s*(?:chilav\\w*|chelav\\w*|expense\\w*|total|spent)|(?:chilav\\w*|chelav\\w*|expense\\w*)\\s*(?:ethra|total|today|innu)",
+        RegexOption.IGNORE_CASE
+    )
+    private val WEEK_QUERY_RE = Regex(
+        "\\b(?:ee\\s+aazhch\\w*|e\\s+aazhch\\w*|ee\\s+week|this\\s+week|weekly)\\b|ഈ\\s*ആഴ്ച",
+        RegexOption.IGNORE_CASE
+    )
+    private val TODAY_LIST_RE = Regex(
+        "\\b(?:innathe|today'?s?)\\s*(?:list|expense\\s*list|chilav\\w*\\s*list|entries|items)\\b|ഇന്നത്തെ\\s*(?:ലിസ്റ്റ്|ചിലവ|ചെലവ)",
+        RegexOption.IGNORE_CASE
+    )
+    private val DELETE_LAST_RE = Regex(
+        "\\b(?:last|latest|previous|recent|avasana\\w*)\\s*(?:chilav\\w*|chelav\\w*|expense\\w*|entry|item)?\\s*(?:delete|remove|cancel|ozhivakk\\w*|kalayu|maattu|undo)\\b|" +
+            "(?:അവസാന|ലാസ്റ്റ്).*(?:ചിലവ്|ചെലവ്|എൻട്രി).*(?:ഡിലീറ്റ്|കളയൂ|കള|ഒഴിവാക്ക|മാറ്റൂ|ക്യാൻസൽ)",
         RegexOption.IGNORE_CASE
     )
     private val SPEND_VERB_RE = Regex(
-        "\\b(?:poyi|poi|chilav\\w*|chelav\\w*|koduthu|spent|spend|paid|pay|expense|add\\s+expense|cost|rupees?|rs\\.?|inr)\\b|" +
+        "\\b(?:poyi|poi|chilav\\w*|chelav\\w*|koduthu|spent|spend|paid|pay|expense|add\\s+expense|cost|roopa\\w*|rupa|rupees?|rs\\.?|inr)\\b|" +
             "പോയി|ചിലവ|ചെലവ|കൊടുത്തു|രൂപ|ചെലവ്|ചിലവ്",
         RegexOption.IGNORE_CASE
     )
     private val BLOCK_NON_EXPENSE_RE = Regex(
-        "\\b(?:time|samayam|mani|manikku|alarm|reminder|ormippik\\w*|minute\\w*|minit\\w*|hour\\w*|second\\w*|call|phone|battery|percent|%|trailer|teaser|youtube|spotify|news|weather|briefing|good\\s+morning|degree)\\b|" +
-            "സമയം|മണി|അലാം|റിമൈൻഡ|ഓർമ്മിപ്പ|മിനിറ്റ്|ബാറ്ററി|ട്രെയിലർ|യൂട്യൂബ്",
+        "\\b(?:time|samayam|mani|manikku|alarm|reminder|ormippik\\w*|ormmippik\\w*|timer|minute\\w*|minit\\w*|hour\\w*|second\\w*|call|phone|battery|percent|%|trailer|teaser|youtube|spotify|news|weather|briefing|good\\s+morning|degree)\\b|" +
+            "സമയം|മണി|അലാം|അലാറം|റിമൈൻഡ|ഓർമ്മിപ്പ|ഓർമിപ്പ|ടൈമർ|മിനിറ്റ്|ബാറ്ററി|ട്രെയിലർ|യൂട്യൂബ്",
         RegexOption.IGNORE_CASE
     )
 
-    private val AMOUNT_RE = Regex("(?:₹|rs\\.?|inr)?\\s*(\\d{1,7}(?:\\.\\d{1,2})?)\\s*(?:rupees?|rs\\.?|inr|/-|₹|രൂപ)?", RegexOption.IGNORE_CASE)
+    private val AMOUNT_RE = Regex("(?:₹|rs\\.?|inr)?\\s*(\\d{1,7}(?:\\.\\d{1,2})?)\\s*(?:roopa\\w*|rupa|rupees?|rs\\.?|inr|/-|₹|രൂപ)?", RegexOption.IGNORE_CASE)
 
     fun todayStr(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     fun currentMonthStr(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
@@ -164,9 +181,51 @@ object ExpenseStore {
         }
     }
 
+    fun deleteLast(context: Context): ExpenseItem? {
+        synchronized(lock) {
+            val items = readAllRaw(context).sortedByDescending { it.ts }
+            if (items.isEmpty()) return null
+            val target = items.first()
+            val kept = items.drop(1)
+            writeAllRaw(context, kept)
+            val log = "expense:deleted_last id=${target.id} item=\"${target.note}\" amount=${formatAmount(target.amount)} date=${target.date}"
+            Log.i(TAG, log)
+            LocalActivityLog.append(context, "expense_delete_last", log)
+            ReminderDebugLog.append(context, log)
+            return target
+        }
+    }
+
+    fun verifyExists(context: Context, id: String): Boolean {
+        synchronized(lock) {
+            return readAllRaw(context).any { it.id == id }
+        }
+    }
+
     fun totalForDate(context: Context, dateStr: String = todayStr()): Double {
         synchronized(lock) {
             return readAllRaw(context).filter { it.date == dateStr }.sumOf { it.amount }
+        }
+    }
+
+    fun itemsForDate(context: Context, dateStr: String = todayStr()): List<ExpenseItem> {
+        synchronized(lock) {
+            return readAllRaw(context).filter { it.date == dateStr }.sortedBy { it.ts }
+        }
+    }
+
+    fun weekItems(context: Context): List<ExpenseItem> {
+        synchronized(lock) {
+            val cal = java.util.Calendar.getInstance()
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+            cal.set(java.util.Calendar.MINUTE, 0)
+            cal.set(java.util.Calendar.SECOND, 0)
+            cal.set(java.util.Calendar.MILLISECOND, 0)
+            val dow = cal.get(java.util.Calendar.DAY_OF_WEEK)
+            val diff = if (dow == java.util.Calendar.SUNDAY) 6 else (dow - java.util.Calendar.MONDAY)
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -diff)
+            val weekStartStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            return readAllRaw(context).filter { it.date >= weekStartStr }.sortedBy { it.ts }
         }
     }
 
@@ -221,11 +280,47 @@ object ExpenseStore {
         }
     }
 
+    fun isDeleteLastQuery(text: String, matchText: String = text): Boolean {
+        if (DELETE_LAST_RE.containsMatchIn(text) || DELETE_LAST_RE.containsMatchIn(matchText)) return true
+        val l = matchText.lowercase(Locale.ROOT)
+        val hasLast = l.contains("last") || l.contains("avasana") || text.contains("അവസാന") || text.contains("ലാസ്റ്റ്")
+        val hasDel = l.contains("delete") || l.contains("remove") || l.contains("cancel") || l.contains("ozhivakk") || l.contains("kalayu") || text.contains("ഡിലീറ്റ്") || text.contains("കളയ")
+        val hasExp = l.contains("chilav") || l.contains("chelav") || l.contains("expense") || text.contains("ചിലവ്") || text.contains("ചെലവ്")
+        return hasLast && hasDel && hasExp
+    }
+
+    fun isTodayListQuery(text: String, matchText: String = text): Boolean {
+        if (Regex("\\b(?:reminders?|alarms?)\\b|റിമൈൻഡ|അലാം|അലാറം", RegexOption.IGNORE_CASE).containsMatchIn(matchText)) return false
+        if (TODAY_LIST_RE.containsMatchIn(text) || TODAY_LIST_RE.containsMatchIn(matchText)) return true
+        val l = matchText.lowercase(Locale.ROOT)
+        return (l.contains("innathe") || l.contains("today") || text.contains("ഇന്നത്തെ")) &&
+            (l.contains("list") || text.contains("ലിസ്റ്റ്"))
+    }
+
+    fun isWeekQuery(text: String, matchText: String = text): Boolean {
+        if (WEEK_QUERY_RE.containsMatchIn(text) || WEEK_QUERY_RE.containsMatchIn(matchText)) {
+            val l = matchText.lowercase(Locale.ROOT)
+            return l.contains("chilav") || l.contains("chelav") || l.contains("expense") || l.contains("ethra") || l.contains("total") ||
+                text.contains("ചിലവ") || text.contains("ചെലവ") || text.contains("എത്ര")
+        }
+        return false
+    }
+
+    fun isTodayQuery(text: String, matchText: String = text): Boolean {
+        if (Regex("\\b(?:maasam|month|aazhch|week)\\b|മാസം|ആഴ്ച", RegexOption.IGNORE_CASE).containsMatchIn(matchText)) return false
+        if (TODAY_QUERY_RE.containsMatchIn(text) || TODAY_QUERY_RE.containsMatchIn(matchText)) return true
+        val l = matchText.lowercase(Locale.ROOT)
+        return (l.contains("innathe") || l.contains("innu") || l.contains("today") || text.contains("ഇന്നത്തെ") || text.contains("ഇന്ന്")) &&
+            (l.contains("chilav") || l.contains("chelav") || l.contains("expense") || text.contains("ചിലവ") || text.contains("ചെലവ")) &&
+            (l.contains("ethra") || l.contains("total") || l.contains("aayi") || text.contains("എത്ര") || text.contains("ആകെ"))
+    }
+
     fun isMonthlyQuery(text: String): Boolean {
+        if (isWeekQuery(text) || isTodayQuery(text) || isTodayListQuery(text) || isDeleteLastQuery(text)) return false
         if (MONTHLY_QUERY_RE.containsMatchIn(text)) return true
         val lower = text.lowercase(Locale.ROOT)
         return (lower.contains("chilav") || lower.contains("chelav") || lower.contains("expense") || text.contains("ചിലവ്") || text.contains("ചെലവ്")) &&
-            (lower.contains("ethra") || lower.contains("total") || lower.contains("summary") || lower.contains("list") || lower.contains("maasam") || lower.contains("month") || text.contains("എത്ര") || text.contains("മാസം"))
+            (lower.contains("ethra") || lower.contains("total") || lower.contains("summary") || lower.contains("maasam") || lower.contains("month") || text.contains("എത്ര") || text.contains("മാസം"))
     }
 
     private fun categoryMl(cat: String): String = when (cat.lowercase(Locale.ROOT)) {
@@ -237,6 +332,41 @@ object ExpenseStore {
         else -> "മറ്റുള്ളവ"
     }
 
+    fun spokenTodaySummary(context: Context, useMl: Boolean): String {
+        val items = itemsForDate(context)
+        val total = formatAmount(items.sumOf { it.amount })
+        return if (useMl) {
+            if (items.isEmpty()) "ഇന്ന് ചിലവുകൾ ഒന്നും ചേർത്തിട്ടില്ല (0 രൂപ)."
+            else "ഇന്നത്തെ ചിലവ് $total രൂപ (${items.size} എൻട്രി)."
+        } else {
+            if (items.isEmpty()) "No expenses recorded today (₹0)."
+            else "Today's total expense is ₹$total (${items.size} entries)."
+        }
+    }
+
+    fun spokenWeekSummary(context: Context, useMl: Boolean): String {
+        val items = weekItems(context)
+        val total = formatAmount(items.sumOf { it.amount })
+        return if (useMl) {
+            if (items.isEmpty()) "ഈ ആഴ്ച ചിലവുകൾ ഒന്നും ചേർത്തിട്ടില്ല (0 രൂപ)."
+            else "ഈ ആഴ്ച ആകെ $total രൂപ ചിലവായി (${items.size} എൻട്രി)."
+        } else {
+            if (items.isEmpty()) "No expenses recorded this week (₹0)."
+            else "This week's total expense is ₹$total (${items.size} entries)."
+        }
+    }
+
+    fun spokenTodayList(context: Context, useMl: Boolean): String {
+        val items = itemsForDate(context)
+        if (items.isEmpty()) {
+            return if (useMl) "ഇന്ന് ചിലവുകൾ ഒന്നും ചേർത്തിട്ടില്ല." else "No expenses recorded today."
+        }
+        val total = formatAmount(items.sumOf { it.amount })
+        val listStr = items.joinToString(", ") { "${it.note} ${formatAmount(it.amount)} ${if (useMl) "രൂപ" else "₹"}" }
+        return if (useMl) "ഇന്നത്തെ ചിലവുകൾ: $listStr. ആകെ $total രൂപ."
+        else "Today's expenses: $listStr. Total ₹$total."
+    }
+
     fun spokenMonthlySummary(context: Context, useMl: Boolean, monthPrefix: String = currentMonthStr()): String {
         val sum = monthlySummaryJson(context, monthPrefix)
         val total = sum.optDouble("total", 0.0)
@@ -245,7 +375,7 @@ object ExpenseStore {
         val todayStr = formatAmount(todayTotal)
         if (count == 0 || total <= 0.0) {
             return if (useMl) {
-                "ഇന്ന് $todayStr രൂപയും ഈ മാസം ഇതുവരെ 0 രൂപയുമാണ് ചിലവ്. എക്സ്പെൻസുകൾ ചേർത്തിട്ടില്ല."
+                "ഇന്ന് $todayStr രൂപയും ഈ മാസം ഇതുവരെ 0 രൂപയുമാണ് ചിലവ്."
             } else {
                 "Today's expense is ₹$todayStr. No expenses recorded for this month yet."
             }
@@ -260,7 +390,7 @@ object ExpenseStore {
         val totalStr = formatAmount(total)
         val catStr = parts.joinToString(", ")
         return if (useMl) {
-            "ഇന്നത്തെ ചിലവ് $todayStr രൂപ. ഈ മാസം ആകെ $totalStr രൂപ ചിലവായി, ആകെ $count എൻട്രി. വിഭാഗങ്ങൾ: $catStr."
+            "ഇന്നത്തെ ചിലവ് $todayStr രൂപ. ഈ മാസം ആകെ $totalStr രൂപ ($count എൻട്രി): $catStr."
         } else {
             "Today's expense is ₹$todayStr. This month's total is ₹$totalStr across $count entries: $catStr."
         }
@@ -269,17 +399,17 @@ object ExpenseStore {
     data class ParsedExpense(val amount: Double, val category: String, val note: String)
 
     /**
-     * Parses short spoken expenses like:
-     * - "Petrolinu 300 poyi"
-     * - "Chaya 20"
-     * - "Food 250 chilavaayi"
-     * - "spent 500 on groceries"
+     * Parses short spoken/typed expenses like:
+     * - "chai 20 roopa"
+     * - "ചായ 20 രൂപ"
+     * - "petrolinu 200"
+     * - "food 120 roopa chilavaayi"
      */
     fun parseExpense(raw: String): ParsedExpense? {
         val text = raw.trim()
         if (text.isEmpty() || text.length > 90) return null
         if (BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return null
-        if (isMonthlyQuery(text)) return null
+        if (isMonthlyQuery(text) || isTodayQuery(text) || isWeekQuery(text) || isTodayListQuery(text) || isDeleteLastQuery(text)) return null
         if (text.endsWith("?")) return null
 
         val wordCount = text.split(Regex("\\s+")).size
@@ -291,13 +421,13 @@ object ExpenseStore {
         val category = detectCategory(text)
         val hasKnownCategory = category != "other"
 
-        // Accept if explicit spend verb OR short "<category-item> <amount>" like "Chaya 20" / "Petrol 300".
+        // Accept if explicit spend cue (incl. "roopa"/"രൂപ") OR short "<category-item> <amount>" like "chai 20" / "petrolinu 200".
         if (!hasSpendCue && !(hasKnownCategory && wordCount <= 4)) return null
 
         val cleanedNote = text
             .replace(Regex("^(?:spent|paid|add\\s+expense|expense)\\s+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\b(?:poyi|poi|chilav\\w*|chelav\\w*|koduthu|spent|paid|rupees?|rs\\.?|inr|on|for)\\b", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("പോയി|ചിലവ\\S*|ചെലവ\\S*|കൊടുത്തു|രൂപ"), " ")
+            .replace(Regex("\\b(?:poyi|poi|chilav\\w*|chelav\\w*|koduthu|spent|paid|roopa\\w*|rupa|rupees?|rs\\.?|inr|on|for|innu)\\b", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("പോയി|ചിലവ\\S*|ചെലവ\\S*|കൊടുത്തു|രൂപ|ഇന്ന്"), " ")
             .replace(match.value, " ")
             .replace(Regex("\\s+"), " ")
             .trim()

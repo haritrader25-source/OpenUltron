@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefingDual, getExpenseSpokenSummaryDual, getLocalActivityLog, getLongTermMemoryPrompt, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, cancelTimer, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefingDual, getExpenseSpokenSummaryDual, getLocalActivityLog, getLongTermMemoryPrompt, getTimerStatus, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -402,6 +402,37 @@ export function UltronPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
   const [showExpenses, setShowExpenses] = useState(false);
+  const [timerEndAtMs, setTimerEndAtMs] = useState(0);
+  const [timerRemSec, setTimerRemSec] = useState(0);
+  const refreshTimer = useCallback(() => {
+    if (!onPhone()) return;
+    void getTimerStatus().then((st) => {
+      if (st.active && st.endAtMs > Date.now()) {
+        setTimerEndAtMs(st.endAtMs);
+        setTimerRemSec(Math.max(0, Math.ceil((st.endAtMs - Date.now()) / 1000)));
+      } else {
+        setTimerEndAtMs(0);
+        setTimerRemSec(0);
+      }
+    });
+  }, []);
+  useEffect(() => {
+    if (!onPhone()) return;
+    refreshTimer();
+    const poll = window.setInterval(refreshTimer, 10_000);
+    return () => window.clearInterval(poll);
+  }, [refreshTimer]);
+  useEffect(() => {
+    if (!timerEndAtMs) return;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((timerEndAtMs - Date.now()) / 1000));
+      setTimerRemSec(rem);
+      if (rem <= 0) setTimerEndAtMs(0);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [timerEndAtMs]);
   const [localActivity, setLocalActivity] = useState<LocalActivityEntry[]>([]);
   const [updateBanner, setUpdateBanner] = useState('');
   useEffect(() => {
@@ -1267,10 +1298,12 @@ export function UltronPage() {
           local.intent?.startsWith('tool_wakeup') ||
           local.intent?.startsWith('tool_alarm') ||
           local.intent?.startsWith('tool_memory') ||
-          local.intent?.startsWith('tool_expense')
+          local.intent?.startsWith('tool_expense') ||
+          local.intent?.startsWith('tool_timer')
         ) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
+          if (local.intent?.startsWith('tool_timer')) refreshTimer();
         }
         say({ role: 'ultron', text: toDisplayMalayalam(local.reply) });
         go('speaking');
@@ -2617,6 +2650,13 @@ export function UltronPage() {
           onAsk={ask}
           onBriefing={() => ask('good morning')}
           onExpenses={openExpensesWithSpeech}
+          timerRemainingSec={timerRemSec}
+          onCancelTimer={() => {
+            void cancelTimer().then(() => {
+              setTimerEndAtMs(0);
+              setTimerRemSec(0);
+            });
+          }}
           orb={<canvas key={settings.orb} ref={canvasRef} className="jv-canvas" />}
           activity={
             <div>

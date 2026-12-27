@@ -20,7 +20,7 @@ export function ExpensesModal({ onClose }: Props) {
   const [note, setNote] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [viewTab, setViewTab] = useState<'category' | 'daily' | 'monthly'>('category');
+  const [viewTab, setViewTab] = useState<'daily' | 'monthly'>('daily');
   const [msg, setMsg] = useState('');
 
   const load = async (m = month) => {
@@ -70,9 +70,20 @@ export function ExpensesModal({ onClose }: Props) {
     await load(month);
   };
 
-  const maxCat = Math.max(1, ...(summary?.categories.map((c) => c.total) ?? [1]));
-  const dailyTotals = summary?.dailyTotals ?? [];
-  const maxDay = Math.max(1, ...dailyTotals.map((d) => d.total));
+  // Group entries by date (newest day first) with daily total.
+  const groupedDays: Array<{ date: string; total: number; items: ExpenseItem[] }> = [];
+  const dayMap = new Map<string, ExpenseItem[]>();
+  for (const it of summary?.items ?? []) {
+    const list = dayMap.get(it.date) ?? [];
+    list.push(it);
+    dayMap.set(it.date, list);
+  }
+  Array.from(dayMap.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .forEach(([d, list]) => {
+      const total = Math.round(list.reduce((s, x) => s + x.amount, 0) * 100) / 100;
+      groupedDays.push({ date: d, total, items: list });
+    });
 
   return (
     <div style={backdrop} role="dialog" aria-modal="true" aria-label="Expenses">
@@ -101,48 +112,18 @@ export function ExpensesModal({ onClose }: Props) {
             style={inputStyle}
           />
           <div style={{ display: 'flex', gap: 4 }}>
-            {(['category', 'daily', 'monthly'] as const).map((t) => (
+            {(['daily', 'monthly'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setViewTab(t)}
                 style={viewTab === t ? activeTabBtn : pillBtn}
               >
-                {t === 'category' ? 'Category' : t === 'daily' ? 'Daily' : 'Monthly'}
+                {t === 'daily' ? 'By Day' : 'All'}
               </button>
             ))}
           </div>
         </div>
-
-        {viewTab === 'category' && summary && summary.categories.length > 0 && (
-          <div style={panel}>
-            {summary.categories.map((c) => (
-              <div key={c.category} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                <span style={{ width: 72, textTransform: 'capitalize' }}>{c.category}</span>
-                <div style={{ flex: 1, height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
-                  <div style={{ width: `${Math.round((c.total / maxCat) * 100)}%`, height: '100%', background: '#ff8a70' }} />
-                </div>
-                <span style={{ width: 64, textAlign: 'right' }}>₹{c.total}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {viewTab === 'daily' && (
-          <div style={{ ...panel, maxHeight: 160, overflowY: 'auto' }}>
-            {dailyTotals.length > 0 ? dailyTotals.map((d) => (
-              <div key={d.date} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                <span style={{ width: 84 }}>{d.date}</span>
-                <div style={{ flex: 1, height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
-                  <div style={{ width: `${Math.round((d.total / maxDay) * 100)}%`, height: '100%', background: '#ffbe8a' }} />
-                </div>
-                <span style={{ width: 64, textAlign: 'right' }}>₹{d.total}</span>
-              </div>
-            )) : (
-              <span style={{ fontSize: 12, opacity: 0.65 }}>No daily entries yet.</span>
-            )}
-          </div>
-        )}
 
         <div style={panel}>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -161,7 +142,7 @@ export function ExpensesModal({ onClose }: Props) {
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <input
-              placeholder="Note (e.g. Petrol)"
+              placeholder="Item (e.g. ചായ / Petrol)"
               value={note}
               onChange={(e) => setNote(e.target.value)}
               style={{ ...inputStyle, flex: 1 }}
@@ -181,23 +162,48 @@ export function ExpensesModal({ onClose }: Props) {
           {msg && <span style={{ fontSize: 11, color: '#9ef0b0' }}>{msg}</span>}
         </div>
 
-        <div style={{ maxHeight: viewTab === 'monthly' ? 280 : 180, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {(summary?.items ?? []).map((it) => (
-            <div key={it.id} style={row}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13 }}>
-                  <b>₹{it.amount}</b> · {it.note || it.category}
+        <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {viewTab === 'daily' ? (
+            groupedDays.map((g) => (
+              <div key={g.date} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, padding: '2px 4px', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                  <b>{g.date}</b>
+                  <b style={{ color: '#ffbe8a' }}>ആകെ: ₹{g.total}</b>
                 </div>
-                <div style={{ fontSize: 10, opacity: 0.68 }}>
-                  {it.date} · {it.category}
-                </div>
+                {g.items.map((it) => (
+                  <div key={it.id} style={row}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13 }}>
+                        <b>₹{it.amount}</b> · {it.note || it.category}
+                      </div>
+                      <div style={{ fontSize: 10, opacity: 0.68 }}>
+                        {new Date(it.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {it.category}
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => startEdit(it)} style={miniBtn}>Edit</button>
+                    <button type="button" onClick={() => void remove(it.id)} style={{ ...miniBtn, color: '#ff9b9b' }}>Del</button>
+                  </div>
+                ))}
               </div>
-              <button type="button" onClick={() => startEdit(it)} style={miniBtn}>Edit</button>
-              <button type="button" onClick={() => void remove(it.id)} style={{ ...miniBtn, color: '#ff9b9b' }}>Del</button>
-            </div>
-          ))}
+            ))
+          ) : (
+            (summary?.items ?? []).map((it) => (
+              <div key={it.id} style={row}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13 }}>
+                    <b>₹{it.amount}</b> · {it.note || it.category}
+                  </div>
+                  <div style={{ fontSize: 10, opacity: 0.68 }}>
+                    {it.date} · {it.category}
+                  </div>
+                </div>
+                <button type="button" onClick={() => startEdit(it)} style={miniBtn}>Edit</button>
+                <button type="button" onClick={() => void remove(it.id)} style={{ ...miniBtn, color: '#ff9b9b' }}>Del</button>
+              </div>
+            ))
+          )}
           {summary && summary.items.length === 0 && (
-            <p style={{ margin: 0, fontSize: 12, opacity: 0.65 }}>No expenses in {month}. Try saying “Petrolinu 300 poyi” or “Chaya 20”.</p>
+            <p style={{ margin: 0, fontSize: 12, opacity: 0.65 }}>No expenses in {month}. Try saying “ചായ 20 രൂപ” or “petrolinu 200”.</p>
           )}
         </div>
       </div>

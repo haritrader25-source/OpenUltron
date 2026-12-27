@@ -163,41 +163,60 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           </div>
         </div>
         {reminders.length === 0 ? (
-          <p className="jv-hint">No pending alarms or reminders.</p>
+          <p className="jv-hint">ഇന്ന് റിമൈൻഡറുകൾ ഒന്നുമില്ല.</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {reminders.map((r) => (
-              <div
-                key={r.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  padding: '8px 10px',
-                  borderRadius: 12,
-                  background: r.mode === 'wakeup' ? 'rgba(255,90,70,0.16)' : 'rgba(255,255,255,0.06)',
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>
-                    {r.mode === 'wakeup' ? '⏰ [Wake-up] ' : '🔔 '}
-                    {r.task}
-                  </div>
-                  <div style={{ fontSize: 11, opacity: 0.78 }}>{r.dateTime}</div>
-                </div>
-                <button
-                  type="button"
-                  className="jv-reset"
-                  style={{ height: 34, padding: '0 12px', fontSize: 12 }}
-                  onClick={() => {
-                    void cancelPendingReminder(r.id).then(() => void listPendingReminders().then(setReminders));
+            {reminders.map((r) => {
+              const todayStr = new Date().toLocaleDateString('en-US', { day: '2-digit', month: 'short' });
+              const isToday = r.dateTime.toLowerCase().includes('today') || r.dateTime.toLowerCase().includes(todayStr.toLowerCase());
+              let startX = 0;
+              return (
+                <div
+                  key={r.id}
+                  onTouchStart={(e) => {
+                    startX = e.touches[0]?.clientX ?? 0;
+                  }}
+                  onTouchEnd={(e) => {
+                    const endX = e.changedTouches[0]?.clientX ?? startX;
+                    if (startX - endX > 70) {
+                      void cancelPendingReminder(r.id).then(() => void listPendingReminders().then(setReminders));
+                    }
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '8px 10px',
+                    borderRadius: 12,
+                    background: r.mode === 'wakeup' ? 'rgba(255,90,70,0.16)' : 'rgba(255,255,255,0.06)',
                   }}
                 >
-                  Cancel
-                </button>
-              </div>
-            ))}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>
+                      {r.mode === 'wakeup' ? '⏰ [Alarm] ' : '🔔 '}
+                      {r.task}
+                      {isToday && (
+                        <span style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', borderRadius: 99, background: 'rgba(0,188,212,0.22)', color: '#9ff2ff' }}>
+                          Today
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11, opacity: 0.78 }}>{r.dateTime} · swipe left or tap Delete</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="jv-reset"
+                    style={{ height: 34, padding: '0 12px', fontSize: 12 }}
+                    onClick={() => {
+                      void cancelPendingReminder(r.id).then(() => void listPendingReminders().then(setReminders));
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </fieldset>

@@ -19,8 +19,9 @@ class BootReceiver : BroadcastReceiver() {
         Log.i("BootReceiver", "Rescheduling pending reminders on $action")
         try {
             LocalCommandRouter.rescheduleAllPending(context)
+            TimerStore.rescheduleIfActive(context)
         } catch (e: Exception) {
-            Log.e("BootReceiver", "Failed to reschedule reminders", e)
+            Log.e("BootReceiver", "Failed to reschedule reminders/timer", e)
         }
     }
 }

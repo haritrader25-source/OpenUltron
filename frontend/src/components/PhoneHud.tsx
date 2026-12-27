@@ -69,6 +69,8 @@ export function PhoneHud(p: {
   onAsk: (s: string) => void;
   onBriefing?: () => void;
   onExpenses?: () => void;
+  timerRemainingSec?: number;
+  onCancelTimer?: () => void;
 }) {
   const { phase, log, wakeStatus } = p;
   const showDebug = !!p.debugLogs;
@@ -326,6 +328,55 @@ export function PhoneHud(p: {
           {note && <p className="ph-note" role="status">{note}</p>}
         </section>
       )}
+
+      {!p.vision && (p.timerRemainingSec ?? 0) > 0 && (() => {
+        const total = Math.max(0, Math.floor(p.timerRemainingSec ?? 0));
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        const label = h > 0
+          ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+          : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        return (
+          <div
+            role="timer"
+            aria-live="off"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '6px 14px',
+              borderRadius: 999,
+              background: 'rgba(108, 92, 231, 0.28)',
+              border: '1px solid rgba(162, 155, 254, 0.55)',
+              color: '#f2efff',
+              fontSize: 15,
+              fontWeight: 700,
+              margin: '0 auto 8px',
+            }}
+          >
+            <span>⏱ {label}</span>
+            {p.onCancelTimer && (
+              <button
+                type="button"
+                onClick={p.onCancelTimer}
+                aria-label="Cancel timer"
+                style={{
+                  border: 'none',
+                  background: 'rgba(255,255,255,0.16)',
+                  color: '#fff',
+                  borderRadius: 999,
+                  padding: '2px 8px',
+                  fontSize: 11,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {!p.vision && (p.onBriefing || p.onExpenses) && (
         <div className="ph-home-actions">

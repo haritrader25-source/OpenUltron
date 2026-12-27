@@ -140,14 +140,14 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.15 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.16 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Voice alarm fix: added Malayalam script normalization (അലാറം/അലാം, വയ്ക്കുക/വെക്കുക/സെറ്റ് ചെയ്യുക, രാവിലെ, നാളെ, വൈകുന്നേരം, രാത്രി) and space-separated time parsing ('7 15', '7 15ന്', '7.15', '7:15', 'ഏഴ് പതിനഞ്ച്') in the shared local router before any LLM call." \
-            "- DB verification before confirming: never says 'set ചെയ്തു' unless the alarm ID is verified in persistent storage; logs transcript, normalized text, intent, parsed time, and alarm ID to Activity." \
-            "- Follow-up confirmation: saying 'ആ ചെയ്' / 'set cheythu' after an alarm request now executes the pending alarm instead of chatting." \
-            "- Alarm volume fix: starts immediately at 50% STREAM_ALARM (full MediaPlayer gain, raises low system alarm volume to >=50%, restores original volume after stop/snooze), ramps smoothly 50% -> 100% over 30 seconds, bypasses silent/vibrate mode." \
-            "- Ducking fix: brief voice-listening duck automatically restores back to the current ramp volume instead of staying quiet." \
+            "- Smart Reminder: Malayalam script & Manglish parser ('7 manikku petrol adikkanam ennu ormmippikku', 'നാളെ രാവിലെ 8 മണിക്ക് ബാങ്കിൽ പോകണം എന്ന് ഓർമ്മിപ്പിക്കൂ', '10 minute kazhinju vilikku'), DB-verified short Malayalam confirmation, wakes screen and speaks 'ഓർമ്മിപ്പിക്കൽ: <task>', repeats once after 10s, listens for 'ok/done/cheythu' (Done) or 'snooze/10 minute' (10 min snooze)." \
+            "- Reminders UI: Today tag + swipe-left / Delete button, plus voice query 'innathe reminders parayu'." \
+            "- Expense Tracker: Malayalam/Manglish parser ('chai 20 roopa', 'ചായ 20 രൂപ', 'petrolinu 200', 'food 120 roopa chilavaayi'), DB-verified short confirmation with today total, voice queries ('innathe chilavu ethra', 'ee aazhcha chilavu ethra', 'innathe list parayu'), 'last chilavu delete cheyyu', and simple day-grouped list with daily totals (no charts)." \
+            "- Countdown Timer: '10 minute timer vekku', '5 മിനിറ്റ് ടൈമർ', '30 second timer', live home screen countdown, 'timer ethra baakki', 'timer nirthu / cancel', single timer with replace confirmation, lock-screen alert at >=50% STREAM_ALARM speaking 'ടൈമർ കഴിഞ്ഞു' twice." \
+            "- Existing alarm, offline English alarm voice, wake word, and morning briefing preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

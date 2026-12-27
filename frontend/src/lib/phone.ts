@@ -835,6 +835,32 @@ export async function getOfflineAlarmStatus(): Promise<OfflineAlarmStatus> {
   }
 }
 
+export type TimerStatus = {
+  active: boolean;
+  id: number;
+  endAtMs: number;
+  durationSec: number;
+  remainingSec: number;
+  label: string;
+};
+
+export async function getTimerStatus(): Promise<TimerStatus> {
+  try {
+    return await invoke<TimerStatus>('plugin:ultronvoice|timer_status');
+  } catch {
+    return { active: false, id: 0, endAtMs: 0, durationSec: 0, remainingSec: 0, label: '' };
+  }
+}
+
+export async function cancelTimer(): Promise<boolean> {
+  try {
+    const r = await invoke<{ ok?: boolean }>('plugin:ultronvoice|timer_cancel');
+    return !!r?.ok;
+  } catch {
+    return false;
+  }
+}
+
 /** The text of a QR code in the camera's picture, or ''. Only the middle square is read. */
 export async function readQr(v: HTMLVideoElement): Promise<string> {
   const side = Math.min(v.videoWidth, v.videoHeight);

@@ -55,6 +55,8 @@ fn main() {
                     "reminders_list",
                     "reminders_cancel",
                     "offline_alarm_status",
+                    "timer_status",
+                    "timer_cancel",
                     "notif_reader_status",
                     "notif_reader_open_settings",
                     "notif_reader_set_config",

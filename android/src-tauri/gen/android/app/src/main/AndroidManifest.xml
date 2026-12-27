@@ -95,6 +95,36 @@
             android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
 
+        <!-- Smart Reminder screen + foreground service (voice reply Done / Snooze 10m). -->
+        <activity
+            android:name=".SmartReminderActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <service
+            android:name=".SmartReminderService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback|microphone" />
+
+        <!-- Timer finished lock-screen UI + foreground alarm service. -->
+        <activity
+            android:name=".TimerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <service
+            android:name=".TimerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Notification Reader (WhatsApp / Call announcements; blocks OTP & banking). Off until enabled. -->
         <service
             android:name=".UltronNotificationListener"

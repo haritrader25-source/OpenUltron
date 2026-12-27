@@ -153,6 +153,22 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { MODE_REMINDER }
         val daily = intent.getBooleanExtra(EXTRA_DAILY, false)
 
+        // Countdown timer finished: bypasses silent/DND at >=50% STREAM_ALARM and speaks "ടൈമർ കഴിഞ്ഞു" twice.
+        if (mode == TimerStore.MODE_TIMER) {
+            ReminderDebugLog.append(context, "timer:fired id=$id")
+            LocalActivityLog.append(context, "timer_fired", "id=$id")
+            TimerStore.clearOnFire(context)
+            val firedTime = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
+            LockedChatHistory.append(context, id = "timer-$id-${System.currentTimeMillis() / 60_000L}", role = "ultron", text = "⏱ ടൈമർ കഴിഞ്ഞു ($firedTime)")
+            TimerService.start(context, task)
+            try {
+                context.startActivity(Intent(context, TimerActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                })
+            } catch (_: Exception) {}
+            return
+        }
+
         ReminderDebugLog.append(context, if (mode == MODE_WAKEUP) "wakeup:fired id=$id task=$task daily=$daily" else "reminder:fired id=$id task=$task daily=$daily")
         if (daily) {
             LocalCommandRouter.rescheduleDailyNextDay(context, id)
@@ -179,7 +195,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // Normal reminder: check DND / silent mode FIRST — never bypass it.
+        // Smart reminder: check DND / silent mode FIRST — never bypass it for voice-only reminders.
         val (skipVoice, detail) = isDndOrSilent(context)
         if (skipVoice) {
             ReminderDebugLog.append(context, "reminder:dnd_skip_voice id=$id $detail")
@@ -190,20 +206,22 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         // Silent backup notification in shade (no sound, no ringtone).
         postSilentNotification(context, id, task, speech)
 
-        // 1. Prefer the already-running foreground WakeWordService TTS.
+        // Prefer SmartReminderService (wakes screen, speaks "ഓർമ്മിപ്പിക്കൽ: <task>", repeats once after 10s, listens for Done/Snooze 10m).
+        if (SmartReminderService.start(context, id, task, daily)) {
+            Log.i(TAG, "Reminder id=$id handed to SmartReminderService")
+            return
+        }
+
+        // Fallback: WakeWordService TTS -> temp TTS.
         if (WakeWordService.speakReminderFromReceiver(context, id, task, speech)) {
             Log.i(TAG, "Reminder id=$id handed to running WakeWordService TTS")
             return
         }
-
-        // 2. Start foreground service + TTS from background (manifest-registered receiver).
         if (WakeWordService.startForReminder(context, id, task, speech)) {
             Log.i(TAG, "Reminder id=$id starting WakeWordService foreground service for TTS")
             return
         }
-
-        // 3. Fallback if foreground service could not start (e.g. missing RECORD_AUDIO or OS restriction).
-        Log.w(TAG, "WakeWordService could not start for reminder id=$id; using direct temp TTS")
+        Log.w(TAG, "Fallback direct temp TTS for reminder id=$id")
         speakWithTempTts(context.applicationContext, id, task, speech)
     }
 
