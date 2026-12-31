@@ -140,15 +140,14 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.18 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.19 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Pending reminder state (5-min TTL): saves partial {task, repeat, period, time} and asks only for the missing slot. Replies like 'നയൻ ഫിഫ്റ്റി', '9:50', '950ക്ക്', or 'രാത്രി' fill the pending slot BEFORE expense parsing or LLM." \
-            "- Last reminder context (5-min TTL): resolves 'ആ സമയത്ത് / അതേ സമയത്ത് / aa samayathu' to last mentioned/set time (+ daily repeat) and 'അതും / athum' to last task." \
-            "- Expanded time normalization: parses compact 3-4 digit times near cue ('950', '950ക്ക്', '1230'), '9 50', '9:50', '9.50', Malayalam dative forms ('ഒമ്പത് അമ്പതിന്', 'ഒൻപത് അമ്പത്', 'ഒമ്പതമ്പത്'), and Malayalam-transliterated English ('നയൻ ഫിഫ്റ്റി', 'nine fifty'), validating minutes < 60." \
-            "- In-place time correction: saying 'അല്ല 9:50' / 'നയൻ ഫിഫ്റ്റി' within 5 min updates the exact DB reminder ID and reschedules AlarmManager without duplicating or keeping the old time." \
-            "- Daily repeat confirmation shows time + daily + task together; every turn logs pending_state, last_context, normalized_time, and action=create/update/fill_slot/llm." \
-            "- Existing voice-only reminders, wake-up alarms, offline English alarm voice, wake word, briefing, expenses, and countdown timer preserved." \
+            "- No confirmation loop: clear alarm/reminder commands execute immediately and confirm in past tense ONLY after DB save & verify (no 'set cheyyaam'/'ormmippikkaam'/'cheyyatte?'). When confirmation is needed (past time), pending_action executes immediately on 'ആ'/'ആ സി'/'ഓക്കേ'/'ശരി'/'ചെയ്യൂ'/'yes'." \
+            "- Inline time correction: '<old_time> അല്ല <new_time>' (including 'രാത്രി 9 മണിക്ക് അല്ല 9 5 0 50' and '9:00 മണിക്ക് അല്ല നയൻ ഫിഫ്റ്റിക്ക്') updates the exact existing DB reminder ID to 21:50, cancels the old alarm, and keeps a single entry." \
+            "- Persistent wake-up alarm intent: 'വിളിച്ചു കൊണ്ടിരിക്കണം', 'reply tharunnathu vare vilikku', 'ഞാൻ എഴുന്നേൽക്കുന്നത് വരെ', and 'ഉറങ്ങാൻ പോവാതെ വിളിക്കണം' route to full-screen WakeUpService (30s voice repeat, clean short task 'എഴുന്നേൽക്കാൻ'), never refused as phone calls. 'അമ്മയെ വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം' stays a voice-only reminder." \
+            "- Clean task extraction & per-turn logs: strips time, repeat, period, wake boilerplate, and command verbs from tasks; logs intent, pending_action, action_executed, db_id, old_time, and new_time every turn." \
+            "- Existing voice-only reminders, offline English alarm voice, wake word, briefing, expenses, and countdown timer preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

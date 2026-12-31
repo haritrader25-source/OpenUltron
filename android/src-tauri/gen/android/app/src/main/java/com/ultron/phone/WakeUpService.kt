@@ -76,7 +76,7 @@ class WakeUpService : Service() {
 
         private const val MAX_DURATION_MS = 10L * 60L * 1000L
         private const val SNOOZE_MS = 5L * 60L * 1000L
-        private const val GAP_LISTEN_MS = 7_500L
+        private const val GAP_LISTEN_MS = 30_000L
         private const val TONE_LOUD_MS = 2_500L
         private const val DUCK_RESTORE_MS = 3_500L
         private const val MIN_ALARM_VOL_PCT = 50
