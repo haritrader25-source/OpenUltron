@@ -1160,11 +1160,13 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         )
         val out = JSObject()
         if (result == null) {
-            val debugLog = LocalCommandRouter.buildCommandDebugLog(
+            val debugLog = LocalCommandRouter.buildTurnDebugLog(
+                context = activity,
                 source = src,
                 rawText = args.text,
                 intent = "none",
-                scheduled = false
+                scheduled = false,
+                action = "llm",
             )
             Log.i(TAG, debugLog)
             if (src == "mic") {

@@ -140,13 +140,15 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.17 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.18 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Voice-only Smart Reminders: separated completely from full-screen wake-up alarms. No full-screen activity, no alarm UI, no snooze/done buttons, no alarm stream/sound. Uses a silent low-importance notification + CPU-only partial wake lock, speaks 'ഓർമ്മിപ്പിക്കൽ: <task>' over media/speech stream, repeats once after 10s if unanswered, and handles Done/Snooze 10m by voice reply only. Wake-up alarms stay full-screen." \
-            "- Shared Mic & Typed Command Routing: mic transcripts and typed messages both pass through the same local parser BEFORE LLM with explicit source=mic/typed tracking. Added Malayalam STT normalization variants (ഓർമ്മപ്പെടുത്തൂ, മിനുറ്റ് കഴിഞ്ഞ്, മണിക്ക്, ശേഷം) so spoken reminders parse reliably." \
-            "- Mandatory Command Debug Log: logs source, transcript, normalized, intent (reminder/alarm/none), task, time, db_id, and scheduled=true/false to Activity/debug even when intent=none or bridge fails." \
-            "- Existing wake-up alarm, offline English alarm voice, wake word, morning briefing, expense tracker, and countdown timer preserved." \
+            "- Pending reminder state (5-min TTL): saves partial {task, repeat, period, time} and asks only for the missing slot. Replies like 'നയൻ ഫിഫ്റ്റി', '9:50', '950ക്ക്', or 'രാത്രി' fill the pending slot BEFORE expense parsing or LLM." \
+            "- Last reminder context (5-min TTL): resolves 'ആ സമയത്ത് / അതേ സമയത്ത് / aa samayathu' to last mentioned/set time (+ daily repeat) and 'അതും / athum' to last task." \
+            "- Expanded time normalization: parses compact 3-4 digit times near cue ('950', '950ക്ക്', '1230'), '9 50', '9:50', '9.50', Malayalam dative forms ('ഒമ്പത് അമ്പതിന്', 'ഒൻപത് അമ്പത്', 'ഒമ്പതമ്പത്'), and Malayalam-transliterated English ('നയൻ ഫിഫ്റ്റി', 'nine fifty'), validating minutes < 60." \
+            "- In-place time correction: saying 'അല്ല 9:50' / 'നയൻ ഫിഫ്റ്റി' within 5 min updates the exact DB reminder ID and reschedules AlarmManager without duplicating or keeping the old time." \
+            "- Daily repeat confirmation shows time + daily + task together; every turn logs pending_state, last_context, normalized_time, and action=create/update/fill_slot/llm." \
+            "- Existing voice-only reminders, wake-up alarms, offline English alarm voice, wake word, briefing, expenses, and countdown timer preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
