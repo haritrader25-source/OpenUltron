@@ -140,14 +140,16 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.19 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.20 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- No confirmation loop: clear alarm/reminder commands execute immediately and confirm in past tense ONLY after DB save & verify (no 'set cheyyaam'/'ormmippikkaam'/'cheyyatte?'). When confirmation is needed (past time), pending_action executes immediately on 'ആ'/'ആ സി'/'ഓക്കേ'/'ശരി'/'ചെയ്യൂ'/'yes'." \
-            "- Inline time correction: '<old_time> അല്ല <new_time>' (including 'രാത്രി 9 മണിക്ക് അല്ല 9 5 0 50' and '9:00 മണിക്ക് അല്ല നയൻ ഫിഫ്റ്റിക്ക്') updates the exact existing DB reminder ID to 21:50, cancels the old alarm, and keeps a single entry." \
-            "- Persistent wake-up alarm intent: 'വിളിച്ചു കൊണ്ടിരിക്കണം', 'reply tharunnathu vare vilikku', 'ഞാൻ എഴുന്നേൽക്കുന്നത് വരെ', and 'ഉറങ്ങാൻ പോവാതെ വിളിക്കണം' route to full-screen WakeUpService (30s voice repeat, clean short task 'എഴുന്നേൽക്കാൻ'), never refused as phone calls. 'അമ്മയെ വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം' stays a voice-only reminder." \
-            "- Clean task extraction & per-turn logs: strips time, repeat, period, wake boilerplate, and command verbs from tasks; logs intent, pending_action, action_executed, db_id, old_time, and new_time every turn." \
-            "- Existing voice-only reminders, offline English alarm voice, wake word, briefing, expenses, and countdown timer preserved." \
+            "- Voice Expense Tracker (single table, 4 AM shift boundary, separate from earnings):" \
+            "  - Multi-item save in one sentence (e.g. 'ഞാൻ ഒരു സിഗരറ്റ് വലിച്ചു 13 രൂപ ആയി, ചായയും കുടിച്ചു 12 രൂപ' -> 2 entries, total 25)." \
+            "  - Canonical synonyms (cigarette, chaya, petrol, food, recharge, etc.), qty & total amount ('രണ്ട് ചായ 24 രൂപ' -> qty 2, amount 24), Malayalam amount words ('പതിമൂന്ന് രൂപ', 'ഇരുനൂറിന്'), amount-less saves (amount=0, no question), auto-save new items, and 10s duplicate suppression." \
+            "  - Petrol in same table: qty=null when no litres said (never '1 petrol'), supports litres ('Petrol 2 litre adichu 210 roopa'), included in total/breakdown & profit." \
+            "  - Queries: item-only ('Innu ethra cigarette valichu?', 'Innu petrol ethra?'), date ranges (innu/innale/ee aazhcha/ee maasam), total + breakdown, zero-reply without inventing, and profit ('Innathe profit ethra?', 'Petrol kazhinju profit ethra?', 'Petrol illathe profit?')." \
+            "  - Corrections: 'Athu 13 alla 15 aanu' (update last), 'Last save cheythathu kalayu' (delete last), and 'Oru chaya koodi' (repeat with last unit price)." \
+            "- All existing reminder, wake-up alarm, offline English alarm voice, wake word, briefing, and timer features preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
