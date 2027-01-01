@@ -749,28 +749,51 @@ object LocalCommandRouter {
             return dualResult("tool_expense_correct", reply, log, useMl)
         }
 
-        // 0c-exp-corr. EXPENSE AMOUNT CORRECTION ("50 alla 13", "26 cigarette alla 26 roopayanu", "change last to 15").
+        // 0c-exp-corr. EXPENSE AMOUNT/QTY CORRECTION ("50 alla 13", "13 cigarette alla, 13 roopayude 2 cigarette aanu", "Cigarette alla, 2 cigarette aanu").
         // Runs before reminder inline correction; strictly rejects clock times (":" / മണി / രാത്രി / രാവിലെ).
         val expCorr = ExpenseStore.parseAmountCorrection(context, cleaned)
         if (expCorr != null) {
-            val res = ExpenseStore.applyAmountCorrection(context, expCorr.newAmount, expCorr.expectedOld, expCorr.targetCanonical)
+            val res = ExpenseStore.applyAmountCorrection(
+                context = context,
+                newAmount = expCorr.newAmount,
+                expectedOldAmount = expCorr.expectedOld,
+                targetCanonical = expCorr.targetCanonical,
+                newQty = expCorr.newQty,
+            )
             val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
             if (res.targetMissing || res.item == null) {
                 val targetName = expCorr.targetCanonical ?: "expense"
                 val reply = if (useMl) "എഡിറ്റ് ചെയ്യാൻ ഇന്ന് $targetName ഇല്ല. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
-                else "Edit cheyyan innu $targetName illa. Total ippo $todayTotal."
+                else "Edit cheyyan innu $targetName illa. Total $todayTotal."
                 return dualResult("tool_expense_correct", reply, "expense:correct_none target=$targetName source=$source", useMl)
             }
-            val oldStr = ExpenseStore.formatAmount(res.oldAmount)
-            val newStr = ExpenseStore.formatAmount(res.newAmount)
-            val reply = if (res.alreadySame) {
-                if (useMl) "നേരത്തെ തന്നെ $newStr രൂപയാണ്: ${res.item.itemCanonical} $newStr രൂപ. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
-                else "Already $newStr aanu: ${res.item.itemCanonical} $newStr roopa. Total ippo $todayTotal."
-            } else {
-                if (useMl) "എഡിറ്റ് ചെയ്തു: ${res.item.itemCanonical} $oldStr -> $newStr. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
-                else "Edit cheythu: ${res.item.itemCanonical} $oldStr -> $newStr. Total ippo $todayTotal."
+            val oldAmtStr = ExpenseStore.formatAmount(res.oldAmount)
+            val newAmtStr = ExpenseStore.formatAmount(res.newAmount)
+            val oldQty = res.oldQty
+            val newQty = res.newQty
+            val qtyChanged = oldQty != null && newQty != null && Math.abs(oldQty - newQty) >= 0.01
+            val reply = when {
+                res.alreadySame && newQty != null && expCorr.newQty != null -> {
+                    val qStr = ExpenseStore.formatAmount(newQty)
+                    if (useMl) "നേരത്തെ തന്നെ ${res.item.itemCanonical} $qStr എണ്ണം, $newAmtStr രൂപയാണ്. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                    else "Already ${res.item.itemCanonical} qty$qStr, amount$newAmtStr aanu. Total $todayTotal."
+                }
+                res.alreadySame -> {
+                    if (useMl) "നേരത്തെ തന്നെ $newAmtStr രൂപയാണ്: ${res.item.itemCanonical} $newAmtStr രൂപ. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                    else "Already $newAmtStr aanu: ${res.item.itemCanonical} $newAmtStr roopa. Total $todayTotal."
+                }
+                qtyChanged -> {
+                    val oq = ExpenseStore.formatAmount(oldQty!!)
+                    val nq = ExpenseStore.formatAmount(newQty!!)
+                    if (useMl) "എഡിറ്റ് ചെയ്തു: ${res.item.itemCanonical} qty$oq -> qty$nq, $newAmtStr രൂപ. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                    else "Edit cheythu: ${res.item.itemCanonical} qty$oq -> qty$nq, amount$newAmtStr. Total $todayTotal."
+                }
+                else -> {
+                    if (useMl) "എഡിറ്റ് ചെയ്തു: ${res.item.itemCanonical} $oldAmtStr -> $newAmtStr. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                    else "Edit cheythu: ${res.item.itemCanonical} $oldAmtStr -> $newAmtStr. Total $todayTotal."
+                }
             }
-            val log = "expense:corrected id=${res.item.id} item=${res.item.itemCanonical} old=$oldStr new=$newStr alreadySame=${res.alreadySame} todayTotal=$todayTotal source=$source"
+            val log = "expense:corrected id=${res.item.id} item=${res.item.itemCanonical} oldQty=${oldQty ?: "null"} newQty=${newQty ?: "null"} old=$oldAmtStr new=$newAmtStr alreadySame=${res.alreadySame} todayTotal=$todayTotal source=$source"
             return dualResult("tool_expense_correct", reply, log, useMl)
         }
 

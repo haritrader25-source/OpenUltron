@@ -140,18 +140,15 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.22 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.23 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Deterministic expense engine rewrite (DB is the single source of truth; LLM never saves, edits, deletes, or answers expense questions):" \
-            "  - Intent-first routing before LLM: SAVE / SET_TOTAL / CORRECT / RENAME / DELETE / QUERY_ITEM / QUERY_TOTAL / CLEAR_DB." \
-            "  - Correction words (alla, athalla, edit, maattu, sheriyaakku, ullu, mathram) NEVER create a new entry. Supports '50 alla 13' (edits last saved entry or reports already same), '26 cigarette alla 26 roopayanu' (qty stays, amount=26), and 'Cigarette 2 ennam ullu athaanu 26 roopa' (replaces today's cigarette entries with qty=2, amount=26)." \
-            "  - Item name cleaning: strips fillers, preserves dish names (biriyani, cold boost, parotta, dosa, shawarma with category=food), maps 'cold boos'/'cold boost' to canonical 'cold boost', and supports rename ('Cold boost ennanu') keeping amount unchanged." \
-            "  - Zero amount carryover: 'Cigarette 1' uses default 13, never previous item's amount." \
-            "  - DB delete by item ('Cigarette ellam delete cheyy', 'Cold Boos delete cheyy') and Clear DB (voice 'clear db' / 'clear all expenses' / 'ellam delete cheyy' + Expenses > Clear DB button)." \
-            "  - Sanity guard: qty > 20 for food/drink/smoke asks confirmation instead of saving." \
-            "  - Exact fresh-DB query format ('Innu cigarette 2 ennam, 26 roopa.' / 'Innu cigarette illa.')." \
-            "- All existing petrol, profit, 4 AM shift boundary, reminder, wake-up alarm, briefing, and timer features preserved." \
+            "- Fixed 3 remaining expense parser/DB bugs (LLM never saves/edits expenses):" \
+            "  - BUG 1: 'Innathe chaya' / 'Innu cigarette' (date prefix + item with no verb/qty/amount) now routes to QUERY_ITEM, never saved. Save requires verb (kudichu/valichu/kazhichu/add/cherkku), qty word (oru/randennam), or amount (roopa)." \
+            "  - BUG 2: Fuzzy canonical matching catches STT spelling variants ('cigerette', 'ciggerate', 'cigrette', 'chaaya', 'cold boos') and saves with fixed template: 'Save cheythu: cigarette 1 ennam, 13 roopa. Innathe aake X roopa.'" \
+            "  - BUG 3: 'Add cigarette 13 randennam' treats 13 as unit price and randennam as qty=2 (amount=26). '13 roopayude 2 cigarette' = qty=2, amount=26. Sanity guard lowered to qty>10 for cigarette/chaya. Named corrections ('13 cigarette alla, 13 roopayude 2 cigarette aanu', 'Cigarette alla, 2 cigarette aanu') edit ONLY that item's last entry (updating both qty and amount, leaving cold boost untouched) and report item + old->new + total." \
+            "- Total reply now clearly states entry count and grouped item list without mixing month total: 'Innu aake X roopa (N entry): ...'" \
+            "- Clear DB (Expenses > Clear DB + voice 'clear db') and all existing reminder, alarm, briefing, and timer features preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
