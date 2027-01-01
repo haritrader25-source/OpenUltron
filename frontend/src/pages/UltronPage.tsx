@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { ChevronDown, Crosshair, Eye, History, LayoutGrid, MessageSquare, Mic, MicOff, Send, Settings2, Square, Wallet, X } from 'lucide-react';
+import { ArrowLeft, Bell, ChevronDown, ChevronRight, Cpu, Crosshair, Download, Eye, HardDrive, Heart, History, Info, LayoutGrid, MessageSquare, Mic, MicOff, Palette, Send, Settings2, Square, Sun, User, Volume2, Wallet, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, cancelTimer, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefingDual, getExpenseSpokenSummaryDual, getLocalActivityLog, getLongTermMemoryPrompt, getTimerStatus, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
+import { cameraCommand, cancelTimer, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getAppInfo, getBackupStatus, getBatteryStatus, getBriefingConfig, getConversationContext, getDailyBriefingDual, getExpenseSpokenSummaryDual, getLocalActivityLog, getLongTermMemoryPrompt, getNotifReaderStatus, getTimerStatus, getWakeStatus, hub, isSynced, launchMedia, listPendingReminders, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -440,16 +440,111 @@ export function UltronPage() {
   }, [timerEndAtMs]);
   const [localActivity, setLocalActivity] = useState<LocalActivityEntry[]>([]);
   const [updateBanner, setUpdateBanner] = useState('');
+  const [settingsSection, setSettingsSection] = useState<
+    | null
+    | 'updates'
+    | 'brain'
+    | 'appearance'
+    | 'voice'
+    | 'personal'
+    | 'wake'
+    | 'alarms'
+    | 'briefing'
+    | 'notif'
+    | 'backup'
+    | 'supporter'
+    | 'about'
+  >(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const settingsDrawerRef = useRef<HTMLElement>(null);
+  const settingsHomeScrollRef = useRef(0);
+  const [settingsSummary, setSettingsSummary] = useState<{
+    versionName: string;
+    versionCode: number;
+    updateAvailable: boolean;
+    latestVersion: string;
+    reminderCount: number;
+    city: string;
+    earningsTarget: number;
+    notifGranted: boolean;
+    notifEnabled: boolean;
+    lastAutoAt: string;
+  }>({
+    versionName: '',
+    versionCode: 0,
+    updateAvailable: false,
+    latestVersion: '',
+    reminderCount: 0,
+    city: 'Kochi',
+    earningsTarget: 1500,
+    notifGranted: false,
+    notifEnabled: false,
+    lastAutoAt: '',
+  });
+  const refreshSettingsSummary = useCallback(() => {
+    if (!onPhone()) return;
+    void Promise.all([
+      getAppInfo().catch(() => null),
+      getBackupStatus().catch(() => null),
+      getBriefingConfig().catch(() => null),
+      getNotifReaderStatus().catch(() => null),
+      listPendingReminders().catch(() => []),
+    ]).then(([ai, bs, br, nr, rems]) => {
+      setSettingsSummary((prev) => ({
+        ...prev,
+        versionName: ai?.versionName ?? prev.versionName,
+        versionCode: ai?.versionCode ?? prev.versionCode,
+        lastAutoAt: bs?.lastAutoAt ?? prev.lastAutoAt,
+        city: br?.city || prev.city,
+        earningsTarget: br?.earningsTarget ?? prev.earningsTarget,
+        notifGranted: nr ? !!nr.permissionGranted : prev.notifGranted,
+        notifEnabled: nr ? !!nr.enabled : prev.notifEnabled,
+        reminderCount: Array.isArray(rems) ? rems.length : prev.reminderCount,
+      }));
+    });
+  }, []);
+  useEffect(() => {
+    if (!onPhone() || !showSettings || settingsSection !== null) return;
+    refreshSettingsSummary();
+    const el = settingsDrawerRef.current;
+    if (el) {
+      requestAnimationFrame(() => {
+        el.scrollTop = settingsHomeScrollRef.current;
+      });
+    }
+  }, [refreshSettingsSummary, settingsSection, showSettings]);
+  const openSettingsSub = (
+    sec: NonNullable<typeof settingsSection>,
+  ) => {
+    if (settingsDrawerRef.current) {
+      settingsHomeScrollRef.current = settingsDrawerRef.current.scrollTop;
+    }
+    setConfirmReset(false);
+    setSettingsSection(sec);
+    requestAnimationFrame(() => {
+      if (settingsDrawerRef.current) settingsDrawerRef.current.scrollTop = 0;
+    });
+  };
+  const backToSettingsHome = () => {
+    setConfirmReset(false);
+    setSettingsSection(null);
+  };
   useEffect(() => {
     if (!onPhone()) return;
     void getLocalActivityLog().then(setLocalActivity);
     void runDailyAutoBackup();
+    refreshSettingsSummary();
     void checkPrivateUpdate().then((res) => {
       if (res.ok && res.updateAvailable && res.latestVersion) {
-        setUpdateBanner(`Update available: v${res.latestVersion} (Settings → App Updates & Backup)`);
+        setUpdateBanner(`Update available: v${res.latestVersion} (Settings → Updates)`);
+        setSettingsSummary((prev) => ({
+          ...prev,
+          updateAvailable: true,
+          latestVersion: res.latestVersion || '',
+        }));
       }
     });
-  }, []);
+  }, [refreshSettingsSummary]);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
     // The tour is about the PC (and records your voice in the browser): not on the phone.
@@ -2106,7 +2201,23 @@ export function UltronPage() {
     return () => window.removeEventListener('offline', warm);
   }, [link, setup]);
   useBack(onPhone() && (!!pilotCard || support || vision || !!sheet || showSettings || scan || !!setup), () =>
-    support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
+    support
+      ? closeSupport()
+      : pilotCard
+        ? setPilotCard(null)
+        : scan
+          ? setScan(false)
+          : setup === 'start'
+            ? closeSetup()
+            : setup
+              ? setSetup('start')
+              : showSettings
+                ? settingsSection
+                  ? backToSettingsHome()
+                  : setShowSettings(false)
+                : sheet
+                  ? setSheet(null)
+                  : setVision(false),
   );
 
   useEffect(() => {
@@ -2119,8 +2230,10 @@ export function UltronPage() {
         if (toolsOpen) {
           setToolMenu(false);
           if (draft.startsWith('/')) setDraft('');
-        } else if (showSettings) setShowSettings(false);
-        else if (actions) setActions(null);
+        } else if (showSettings) {
+          if (settingsSection) backToSettingsHome();
+          else setShowSettings(false);
+        } else if (actions) setActions(null);
         else {
           shutdown();
           navigate('/');
@@ -2129,7 +2242,7 @@ export function UltronPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, draft, navigate, onCore, showSettings, shutdown, toolsOpen]);
+  }, [actions, draft, navigate, onCore, settingsSection, showSettings, shutdown, toolsOpen]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   // The setup's sentences start with "Ultron": don't answer them.
@@ -3122,31 +3235,60 @@ export function UltronPage() {
           }}
         />
       )}
-      {showSettings && (
-        <div className="jv-scrim" onClick={() => setShowSettings(false)}>
-          <aside className="jv-drawer" role="dialog" aria-label="Ultron settings" onClick={(e) => e.stopPropagation()}>
-            <div className="jv-drawer-head">
-              <h2>Settings</h2>
-              <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label="Close settings">
-                <X size={18} />
-              </button>
-            </div>
+      {showSettings && (() => {
+        const verLabel = settingsSummary.versionName || '1.0.26';
+        const langShort =
+          settings.lang === 'ml-IN' ? 'Malayalam'
+            : settings.lang === 'en-IN' ? 'English (IN)'
+              : settings.lang === 'en-GB' ? 'English (UK)'
+                : settings.lang === 'en-US' ? 'English (US)'
+                  : settings.lang === 'hi-IN' ? 'Hindi'
+                    : settings.lang === 'pt-BR' ? 'Português'
+                      : 'Auto';
+        const voiceShort =
+          settings.engine === 'browser'
+            ? (settings.browserVoice ? settings.browserVoice.replace(/^Microsoft /, '').split(' ')[0] : 'Auto')
+            : ((KOKORO_VOICES.find(([id]) => id === settings.kokoroVoice)?.[1] ?? 'George').split(' ')[0]);
+        const wakeSensLabel = settings.wakeSensitivity === 'low' ? 'Low' : settings.wakeSensitivity === 'high' ? 'High' : 'Medium';
 
-            {onPhone() && (
-              <PhoneLinkSettings link={phoneLink} linked={link === 'synced'} onChange={setPhoneLink} onSave={savePhoneLink} onScan={() => (setVision(false), setScan(true))}
-                onSetup={() => setSetup('start')}
-                onForget={() => (forgetPcKeys(), savePhoneLink({ ...phoneLink, address: '', key: '', standalone: true, paid: '' }))} />
-            )}
-            {adhd !== null && (
-              <fieldset>
-                <legend>Accessibility</legend>
-                <label className="jv-check">
-                  <input type="checkbox" checked={adhd} onChange={(e) => toggleAdhd(e.target.checked)} />
-                  ADHD mode (short answers, the next step first, one step at a time)
-                </label>
-              </fieldset>
-            )}
+        const SECTION_TITLES: Record<NonNullable<typeof settingsSection>, string> = {
+          updates: 'Updates',
+          brain: 'Ultron Brain',
+          appearance: 'Appearance',
+          voice: 'Voice & Language',
+          personal: 'Personal',
+          wake: 'Wake Word',
+          alarms: 'Alarms & Reminders',
+          briefing: 'Daily Briefing & Expenses',
+          notif: 'Notification Reader',
+          backup: 'Backup & Data',
+          supporter: 'Supporter',
+          about: 'About',
+        };
 
+        const phoneRows: {
+          id: NonNullable<typeof settingsSection>;
+          title: string;
+          subtitle: string;
+          Icon: typeof Settings2;
+          badge?: boolean;
+        }[] = [
+          { id: 'updates', title: 'Updates', subtitle: `Ultron v${verLabel}`, Icon: Download, badge: settingsSummary.updateAvailable },
+          { id: 'brain', title: 'Ultron Brain', subtitle: phoneLink.standalone ? 'Standalone' : 'Linked to my PC', Icon: Cpu },
+          { id: 'appearance', title: 'Appearance', subtitle: `${ACCENTS[settings.accent].label} · ${look === 'humanoid' ? 'Humanoid' : 'Orb'}`, Icon: Palette },
+          { id: 'voice', title: 'Voice & Language', subtitle: `${langShort} · ${voiceShort} · ${settings.rate.toFixed(2)}x`, Icon: Volume2 },
+          { id: 'personal', title: 'Personal', subtitle: `Ultron calls you: ${settings.callMe || 'sir'}`, Icon: User },
+          { id: 'wake', title: 'Wake Word', subtitle: `Say Ultron: ${settings.wakeWord ? 'ON' : 'OFF'} · Sensitivity ${wakeSensLabel}`, Icon: Mic },
+          { id: 'alarms', title: 'Alarms & Reminders', subtitle: `${settingsSummary.reminderCount} active`, Icon: Bell },
+          { id: 'briefing', title: 'Daily Briefing & Expenses', subtitle: `${settingsSummary.city || 'Kochi'} · Target ${settingsSummary.earningsTarget}`, Icon: Sun },
+          { id: 'notif', title: 'Notification Reader', subtitle: `${settingsSummary.notifGranted ? 'Access granted' : 'Access needed'} · Read aloud ${settingsSummary.notifEnabled ? 'ON' : 'OFF'}`, Icon: MessageSquare },
+          { id: 'backup', title: 'Backup & Data', subtitle: settingsSummary.lastAutoAt ? `Last auto: ${settingsSummary.lastAutoAt}` : 'Auto-backup ready', Icon: HardDrive },
+          { id: 'supporter', title: 'Supporter', subtitle: supporter ? 'PRO1 active' : 'Free', Icon: Heart },
+          { id: 'about', title: 'About', subtitle: `v${verLabel}`, Icon: Info },
+        ];
+
+        const appearanceControls = (
+          <>
             <fieldset>
               <legend>Theme</legend>
               <div className="jv-swatches">
@@ -3178,25 +3320,11 @@ export function UltronPage() {
                 <option value="classic">Classic web (lighter, no WebGL)</option>
               </select>
             </label>
+          </>
+        );
 
-            <label>
-              Brain
-              <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
-                <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
-              </select>
-            </label>
-
-            {!onPhone() && (<>
-            <label>
-              Speech recognition
-              <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
-                <option value="browser">Instant (browser, live captions; audio goes to Microsoft/Google)</option>
-                <option value="whisper">Private (local Whisper, ~2–4 s slower)</option>
-              </select>
-            </label>
-            </>)}
-
+        const voiceControls = (
+          <>
             <label>
               Language you speak
               <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
@@ -3250,15 +3378,11 @@ export function UltronPage() {
               Speaking speed <output>{settings.rate.toFixed(2)}×</output>
               <input type="range" min="0.7" max="1.5" step="0.05" value={settings.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
             </label>
+          </>
+        );
 
-            <label>
-              Replies
-              <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
-                <option value="short">Short and snappy</option>
-                <option value="detailed">Detailed</option>
-              </select>
-            </label>
-
+        const personalControls = (
+          <>
             <label>
               Ultron calls you
               <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
@@ -3269,23 +3393,28 @@ export function UltronPage() {
               <input value={settings.creator} onChange={(e) => update({ creator: e.target.value })} placeholder="Your name" />
             </label>
 
-            {!onPhone() && (<>
             <label>
-              Pause before Ultron answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
-              <input type="range" min="800" max="3000" step="100" value={settings.pauseMs} onChange={(e) => update({ pauseMs: Number(e.target.value) })} />
+              Replies
+              <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
+                <option value="short">Short and snappy</option>
+                <option value="detailed">Detailed</option>
+              </select>
             </label>
 
-            <label className="jv-check">
-              <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
-              Interrupt Ultron by talking over it (best with headphones)
-            </label>
+            {adhd !== null && (
+              <fieldset>
+                <legend>Accessibility</legend>
+                <label className="jv-check">
+                  <input type="checkbox" checked={adhd} onChange={(e) => toggleAdhd(e.target.checked)} />
+                  ADHD mode (short answers, the next step first, one step at a time)
+                </label>
+              </fieldset>
+            )}
+          </>
+        );
 
-            <label>
-              Mic sensitivity <output>{['Noisy room', 'Low', 'Normal', 'High', 'Quiet room'][settings.sensitivity - 1]}</output>
-              <input type="range" min="1" max="5" step="1" value={settings.sensitivity} onChange={(e) => update({ sensitivity: Number(e.target.value) })} />
-            </label>
-            </>)}
-
+        const wakeControls = (
+          <>
             <label className="jv-check">
               <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />
               Hands-free (start listening automatically without pressing Space)
@@ -3297,7 +3426,7 @@ export function UltronPage() {
             <label>
               Wake sensitivity{' '}
               <output>
-                {settings.wakeSensitivity === 'low' ? 'Low' : settings.wakeSensitivity === 'high' ? 'High' : 'Medium'} (
+                {wakeSensLabel} (
                 {((wakeStatus?.calibratedThreshold ?? -1) > 0
                   ? wakeStatus!.activeThreshold!
                   : settings.wakeSensitivity === 'low'
@@ -3343,133 +3472,355 @@ export function UltronPage() {
                 Debug (show service, RMS, poll &amp; wake logs)
               </label>
             )}
-            {onPhone() && (
+          </>
+        );
+
+        const supporterControls = (
+          <fieldset>
+            {!onPhone() && <legend>Supporter</legend>}
+            {supporter ? (
+              <p className="jv-hint">
+                ♥ Thank you, {supporter.who}. New features reach you first
+                {supporter.exp < '2090' ? `, until ${supporter.exp}` : ''}.
+              </p>
+            ) : (
               <>
-                <PhoneExtrasSettings
-                  onRunBriefing={() => {
-                    setShowSettings(false);
-                    ask('good morning');
-                  }}
-                  onOpenExpenses={() => {
-                    setShowSettings(false);
-                    openExpensesWithSpeech();
-                  }}
-                />
-                <AppUpdateBackup
-                  onRestored={() => {
-                    setSettings(loadSettings());
-                    void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
-                  }}
-                />
+                <label>
+                  Supporter key
+                  <input
+                    value={supKey}
+                    onChange={(e) => (setSupKey(e.target.value), setSupError(''))}
+                    placeholder="PRO1...."
+                    spellCheck={false}
+                  />
+                </label>
+                <button className="jv-reset" disabled={!supKey.trim()} onClick={() => void addKey()}>
+                  Add key
+                </button>
+                <p className="jv-hint">
+                  {supError ||
+                    'Supporters get new features about six weeks before everyone else. Everything else stays free.'}
+                </p>
               </>
             )}
+          </fieldset>
+        );
 
-            {!onPhone() && (<>
-            <fieldset>
-              <legend>Your voice</legend>
-              <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(VOICE))}>
-                Record my voice
-              </button>
-              <button
-                className="jv-reset"
-                onClick={() => {
-                  // start fresh: delete the voiceprint, then record a new one
-                  void fetch(hub() + '/v1/ultron/voice', { method: 'DELETE', headers: authHeaders() })
-                    .catch(() => undefined)
-                    .then(() => (setShowSettings(false), setTour(VOICE)));
-                }}
-              >
-                Reset my voice and start fresh
-              </button>
-            </fieldset>
-            <fieldset>
-              <legend>Owner lock</legend>
-              <label className="jv-check">
-                <input type="checkbox" checked={locked} onChange={(e) => toggleOwner(e.target.checked)} />
-                Lock this Ultron to me
-              </label>
-              <p className="jv-hint">
-                On, only this window can change or restart Ultron. A copied build has no key, so it
-                can’t claim to be yours. Off, Ultron runs open for anyone.
-              </p>
-            </fieldset>
-            </>)}
-            {!onPhone() && (
-            <fieldset>
-              <legend>Phone</legend>
-              <button
-                className="jv-reset"
-                onClick={() =>
-                  void fetch('/v1/ultron/phone', { method: 'POST', headers: authHeaders() })
-                    .then((r) => r.json())
-                    .then((d) => setPairing({ key: d.key, address: d.address }))
-                }
-              >
-                Pair my phone
-              </button>
-              {pairing && (
-                <p className="jv-hint jv-pair">
-                  {pairing.address && <><LinkQr address={pairing.address} pairKey={pairing.key} /><br />On the phone: Ultron, Settings, Scan the QR code. The phone also gets your AI keys (nothing else), so keep this code to yourself.<br /></>}
-                  PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
-                  <br />
-                  Pairing key: <code>{pairing.key}</code>
-                  <br />
-                  Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
-                </p>
-              )}
-              <button
-                className="jv-reset"
-                onClick={() => void fetch('/v1/ultron/phone', { method: 'DELETE', headers: authHeaders() }).then(() => setPairing(null))}
-              >
-                Unpair all phones
-              </button>
-              <p className="jv-hint">
-                Unpairing blocks phones from this PC, but AI keys already copied stay on the phone. If a phone is lost, replace your AI keys.
-              </p>
-            </fieldset>
-            )}
-            <fieldset>
-              <legend>Supporter</legend>
-              {supporter ? (
-                <p className="jv-hint">
-                  ♥ Thank you, {supporter.who}. New features reach you first
-                  {supporter.exp < '2090' ? `, until ${supporter.exp}` : ''}.
-                </p>
+        const onExtrasSummary = (s: {
+          reminderCount: number;
+          city: string;
+          earningsTarget: number;
+          notifGranted: boolean;
+          notifEnabled: boolean;
+        }) => {
+          setSettingsSummary((prev) => ({ ...prev, ...s }));
+        };
+
+        const onUpdateSummary = (s: {
+          versionName?: string;
+          versionCode?: number;
+          updateAvailable?: boolean;
+          latestVersion?: string;
+          lastAutoAt?: string;
+        }) => {
+          setSettingsSummary((prev) => ({
+            ...prev,
+            versionName: s.versionName ?? prev.versionName,
+            versionCode: s.versionCode ?? prev.versionCode,
+            updateAvailable: s.updateAvailable ?? prev.updateAvailable,
+            latestVersion: s.latestVersion ?? prev.latestVersion,
+            lastAutoAt: s.lastAutoAt ?? prev.lastAutoAt,
+          }));
+        };
+
+        return (
+          <div className="jv-scrim" onClick={() => (settingsSection ? backToSettingsHome() : setShowSettings(false))}>
+            <aside ref={settingsDrawerRef} className="jv-drawer" role="dialog" aria-label="Ultron settings" onClick={(e) => e.stopPropagation()}>
+              <div className="jv-drawer-head">
+                {onPhone() && settingsSection ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <button className="jv-icon" onClick={backToSettingsHome} aria-label="Back to Settings">
+                      <ArrowLeft size={20} />
+                    </button>
+                    <h2 style={{ fontSize: 22, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {SECTION_TITLES[settingsSection]}
+                    </h2>
+                  </div>
+                ) : (
+                  <h2>Settings</h2>
+                )}
+                {!onPhone() && (
+                  <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label="Close settings">
+                    <X size={18} />
+                  </button>
+                )}
+              </div>
+
+              {onPhone() ? (
+                settingsSection === null ? (
+                  <div className="jv-slist" role="list">
+                    {phoneRows.map(({ id, title, subtitle, Icon, badge }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="jv-srow"
+                        onClick={() => openSettingsSub(id)}
+                      >
+                        <span className="jv-sico" aria-hidden>
+                          <Icon size={20} strokeWidth={1.8} />
+                        </span>
+                        <span className="jv-stxt">
+                          <span className="jv-stitle">
+                            {title}
+                            {badge && <span className="jv-sbadge" aria-label="Update available" />}
+                          </span>
+                          <span className="jv-ssub">{subtitle}</span>
+                        </span>
+                        <ChevronRight size={18} className="jv-schev" aria-hidden />
+                      </button>
+                    ))}
+                  </div>
+                ) : settingsSection === 'updates' ? (
+                  <AppUpdateBackup
+                    mode="updates"
+                    onSummary={onUpdateSummary}
+                    onRestored={() => {
+                      setSettings(loadSettings());
+                      void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+                    }}
+                  />
+                ) : settingsSection === 'brain' ? (
+                  <>
+                    <PhoneLinkSettings
+                      link={phoneLink}
+                      linked={link === 'synced'}
+                      onChange={setPhoneLink}
+                      onSave={savePhoneLink}
+                      onScan={() => (setVision(false), setScan(true))}
+                      onSetup={() => setSetup('start')}
+                      onForget={() => (forgetPcKeys(), savePhoneLink({ ...phoneLink, address: '', key: '', standalone: true, paid: '' }))}
+                    />
+                    <label>
+                      Brain
+                      <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
+                        <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
+                        <option value="qwen3.5:2b">Local only (private, slower)</option>
+                      </select>
+                    </label>
+                  </>
+                ) : settingsSection === 'appearance' ? (
+                  appearanceControls
+                ) : settingsSection === 'voice' ? (
+                  voiceControls
+                ) : settingsSection === 'personal' ? (
+                  personalControls
+                ) : settingsSection === 'wake' ? (
+                  wakeControls
+                ) : settingsSection === 'alarms' ? (
+                  <PhoneExtrasSettings
+                    section="alarms"
+                    onSummary={onExtrasSummary}
+                    onRunBriefing={() => {
+                      setShowSettings(false);
+                      ask('good morning');
+                    }}
+                    onOpenExpenses={() => {
+                      setShowSettings(false);
+                      openExpensesWithSpeech();
+                    }}
+                  />
+                ) : settingsSection === 'briefing' ? (
+                  <PhoneExtrasSettings
+                    section="briefing"
+                    onSummary={onExtrasSummary}
+                    onRunBriefing={() => {
+                      setShowSettings(false);
+                      ask('good morning');
+                    }}
+                    onOpenExpenses={() => {
+                      setShowSettings(false);
+                      openExpensesWithSpeech();
+                    }}
+                  />
+                ) : settingsSection === 'notif' ? (
+                  <PhoneExtrasSettings
+                    section="notif"
+                    onSummary={onExtrasSummary}
+                    onRunBriefing={() => {
+                      setShowSettings(false);
+                      ask('good morning');
+                    }}
+                    onOpenExpenses={() => {
+                      setShowSettings(false);
+                      openExpensesWithSpeech();
+                    }}
+                  />
+                ) : settingsSection === 'backup' ? (
+                  <AppUpdateBackup
+                    mode="backup"
+                    onSummary={onUpdateSummary}
+                    onRestored={() => {
+                      setSettings(loadSettings());
+                      void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
+                    }}
+                  />
+                ) : settingsSection === 'supporter' ? (
+                  <>
+                    {supporterControls}
+                    <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
+                      Support Ultron ♥
+                    </button>
+                  </>
+                ) : (
+                  <fieldset>
+                    <p className="jv-hint">
+                      <b>Ultron v{verLabel}</b>
+                      {settingsSummary.versionCode ? ` (code ${settingsSummary.versionCode})` : ''}
+                    </p>
+                    <p className="jv-hint" style={{ opacity: 0.78 }}>
+                      Voice assistant with offline alarms, reminders, expenses, daily briefing, and local Malayalam/English control.
+                    </p>
+                    {!confirmReset ? (
+                      <button
+                        type="button"
+                        className="jv-reset"
+                        style={{ color: '#ff9b9b', borderColor: 'rgba(255,100,100,0.4)' }}
+                        onClick={() => setConfirmReset(true)}
+                      >
+                        Reset to defaults
+                      </button>
+                    ) : (
+                      <div style={{ padding: 14, borderRadius: 16, background: 'rgba(255,70,70,0.1)', border: '1px solid rgba(255,90,90,0.35)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <p className="jv-hint" style={{ margin: 0, color: '#ffd5d5' }}>
+                          Reset all settings to defaults? Your expenses, reminders, and saved memories stay intact.
+                        </p>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button type="button" className="jv-reset" style={{ flex: 1 }} onClick={() => setConfirmReset(false)}>
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="jv-reset"
+                            style={{ flex: 1, background: '#c62828', color: '#fff', borderColor: 'transparent' }}
+                            onClick={() => {
+                              update(DEFAULTS);
+                              setConfirmReset(false);
+                            }}
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </fieldset>
+                )
               ) : (
                 <>
+                  {appearanceControls}
                   <label>
-                    Supporter key
-                    <input
-                      value={supKey}
-                      onChange={(e) => (setSupKey(e.target.value), setSupError(''))}
-                      placeholder="PRO1...."
-                      spellCheck={false}
-                    />
+                    Brain
+                    <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
+                      <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
+                      <option value="qwen3.5:2b">Local only (private, slower)</option>
+                    </select>
                   </label>
-                  <button className="jv-reset" disabled={!supKey.trim()} onClick={() => void addKey()}>
-                    Add key
+                  <label>
+                    Speech recognition
+                    <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
+                      <option value="browser">Instant (browser, live captions; audio goes to Microsoft/Google)</option>
+                      <option value="whisper">Private (local Whisper, ~2–4 s slower)</option>
+                    </select>
+                  </label>
+                  {voiceControls}
+                  {personalControls}
+                  <label>
+                    Pause before Ultron answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
+                    <input type="range" min="800" max="3000" step="100" value={settings.pauseMs} onChange={(e) => update({ pauseMs: Number(e.target.value) })} />
+                  </label>
+                  <label className="jv-check">
+                    <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
+                    Interrupt Ultron by talking over it (best with headphones)
+                  </label>
+                  <label>
+                    Mic sensitivity <output>{['Noisy room', 'Low', 'Normal', 'High', 'Quiet room'][settings.sensitivity - 1]}</output>
+                    <input type="range" min="1" max="5" step="1" value={settings.sensitivity} onChange={(e) => update({ sensitivity: Number(e.target.value) })} />
+                  </label>
+                  {wakeControls}
+                  <fieldset>
+                    <legend>Your voice</legend>
+                    <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(VOICE))}>
+                      Record my voice
+                    </button>
+                    <button
+                      className="jv-reset"
+                      onClick={() => {
+                        void fetch(hub() + '/v1/ultron/voice', { method: 'DELETE', headers: authHeaders() })
+                          .catch(() => undefined)
+                          .then(() => (setShowSettings(false), setTour(VOICE)));
+                      }}
+                    >
+                      Reset my voice and start fresh
+                    </button>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Owner lock</legend>
+                    <label className="jv-check">
+                      <input type="checkbox" checked={locked} onChange={(e) => toggleOwner(e.target.checked)} />
+                      Lock this Ultron to me
+                    </label>
+                    <p className="jv-hint">
+                      On, only this window can change or restart Ultron. A copied build has no key, so it
+                      can’t claim to be yours. Off, Ultron runs open for anyone.
+                    </p>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Phone</legend>
+                    <button
+                      className="jv-reset"
+                      onClick={() =>
+                        void fetch('/v1/ultron/phone', { method: 'POST', headers: authHeaders() })
+                          .then((r) => r.json())
+                          .then((d) => setPairing({ key: d.key, address: d.address }))
+                      }
+                    >
+                      Pair my phone
+                    </button>
+                    {pairing && (
+                      <p className="jv-hint jv-pair">
+                        {pairing.address && <><LinkQr address={pairing.address} pairKey={pairing.key} /><br />On the phone: Ultron, Settings, Scan the QR code. The phone also gets your AI keys (nothing else), so keep this code to yourself.<br /></>}
+                        PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
+                        <br />
+                        Pairing key: <code>{pairing.key}</code>
+                        <br />
+                        Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
+                      </p>
+                    )}
+                    <button
+                      className="jv-reset"
+                      onClick={() => void fetch('/v1/ultron/phone', { method: 'DELETE', headers: authHeaders() }).then(() => setPairing(null))}
+                    >
+                      Unpair all phones
+                    </button>
+                    <p className="jv-hint">
+                      Unpairing blocks phones from this PC, but AI keys already copied stay on the phone. If a phone is lost, replace your AI keys.
+                    </p>
+                  </fieldset>
+                  {supporterControls}
+                  <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
+                    Replay the setup tour
                   </button>
-                  <p className="jv-hint">
-                    {supError ||
-                      'Supporters get new features about six weeks before everyone else. Everything else stays free.'}
-                  </p>
+                  <button className="jv-reset" onClick={() => update(DEFAULTS)}>
+                    Reset to defaults
+                  </button>
+                  <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
+                    Support Ultron ♥
+                  </button>
                 </>
               )}
-            </fieldset>
-            {!onPhone() && (
-            <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
-              Replay the setup tour
-            </button>
-            )}
-            <button className="jv-reset" onClick={() => update(DEFAULTS)}>
-              Reset to defaults
-            </button>
-            <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
-              Support Ultron ♥
-            </button>
-          </aside>
-        </div>
-      )}
+            </aside>
+          </div>
+        );
+      })()}
       {showCalibration && (
         <WakeCalibration
           initialStatus={wakeStatus}
@@ -3899,4 +4250,13 @@ const CSS = `
   .jv-rings g,.jv-dots,.jv-dot{animation:none!important}
   .jv-scrim,.jv-drawer{animation:none}
 }
+.jv-slist{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.jv-srow{display:flex;align-items:center;gap:14px;width:100%;padding:13px 14px;border:1px solid var(--edge,rgba(255,255,255,.08));border-radius:16px;background:rgba(255,255,255,.04);color:var(--text);text-align:left;cursor:pointer;font-family:"Geist Variable",Roboto,system-ui,sans-serif;transition:background .15s}
+.jv-srow:active{background:rgba(255,255,255,.1)}
+.jv-sico{width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;color:var(--acc);flex:0 0 auto}
+.jv-stxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.jv-stitle{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:500;color:var(--text);line-height:1.25}
+.jv-ssub{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+.jv-schev{color:var(--muted);opacity:.7;flex:0 0 auto}
+.jv-sbadge{width:8px;height:8px;border-radius:50%;background:#ff3b30;box-shadow:0 0 8px rgba(255,59,48,.75);flex:0 0 auto}
 `;

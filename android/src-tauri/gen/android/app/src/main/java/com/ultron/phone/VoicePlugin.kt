@@ -170,6 +170,11 @@ class ExpenseDeleteArgs {
 }
 
 @InvokeArg
+class ExpenseRatesArgs {
+    var ratesJson: String = "[]"
+}
+
+@InvokeArg
 class AlarmIdArgs {
     var id: Int = -1
 }
@@ -508,6 +513,11 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         WakeWordService.appInForeground = true
+        try {
+            ExpenseStore.migrateItemVariants(activity)
+        } catch (e: Exception) {
+            Log.w(TAG, "Expense variant migration failed", e)
+        }
         WakeWordService.onCommandWatchdog = {
             activity.runOnUiThread {
                 Log.w(TAG, "VoicePlugin handling COMMAND watchdog -> IDLE (WakeWordService resumes WAKE)")
@@ -1565,6 +1575,23 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     fun expensesClear(invoke: Invoke) {
         val deleted = ExpenseStore.clearAll(activity)
         invoke.resolve(JSObject().put("ok", true).put("deleted", deleted))
+    }
+
+    @Command
+    fun expenseRatesGet(invoke: Invoke) {
+        val arr = ExpenseStore.getItemRatesJson(activity)
+        invoke.resolve(JSObject().put("rates", arr.toString()))
+    }
+
+    @Command
+    fun expenseRatesSet(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ExpenseRatesArgs::class.java)
+        } catch (_: Exception) {
+            ExpenseRatesArgs()
+        }
+        val saved = ExpenseStore.setItemRatesFromJson(activity, args.ratesJson)
+        invoke.resolve(JSObject().put("ok", true).put("rates", saved.toString()))
     }
 
     @Command

@@ -1271,7 +1271,7 @@ object LocalCommandRouter {
 
         // 0e. EXPENSE SAVE (single or multi-item, petrol w/ or w/o litres, no carryover, sanity guard qty > 20, 10s dedup).
         // Rule 1 safety net: correction words NEVER create a new entry.
-        val parsedExpenses = if (ExpenseStore.hasCorrectionWord(cleaned)) emptyList() else ExpenseStore.parseExpenses(cleaned)
+        val parsedExpenses = if (ExpenseStore.hasCorrectionWord(cleaned)) emptyList() else ExpenseStore.parseExpenses(cleaned, context)
         if (parsedExpenses.isNotEmpty()) {
             // Rule 7: Sanity guard for qty > 20 on food/drink/smoke items -> ask confirm, DO NOT save.
             val flagged = ExpenseStore.findSanityGuardViolation(parsedExpenses)

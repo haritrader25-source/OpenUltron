@@ -140,17 +140,16 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.24 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.25 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Added Expense page with bottom tab navigation: Chat | Expense | Settings (Chat stays default; existing Settings unchanged under Settings tab)." \
-            "- Daily / Weekly (Mon-Sun) / Monthly segmented views with < > period navigation, fresh DB queries (no cached totals), summary card (total, entry count, daily avg on weekly/monthly), and grouped item breakdown with share bars." \
-            "- Daily view: newest-first entries (time | item | qty ennam | amount roopa), tap to open Edit bottom sheet." \
-            "- Weekly view: Mon-Sun bar chart (today highlighted, amount on tap), clickable day list jumping to Daily view, and weekly item breakdown." \
-            "- Monthly view: per-day bar chart, top spending day ('Kooduthal chilavu: ...'), clickable week rows jumping to Weekly view, and monthly item breakdown." \
-            "- Edit bottom sheet: item name, qty stepper (- / +), amount + 'rate vechu calculate' button (qty does not auto-change amount), date/time, Save ('Update cheythu'), red Delete with confirm dialog ('Delete cheythu'), Cancel." \
-            "- Empty state ('Ee period-il chilavu onnum illa' + 'Chat-il add cheyyu' button)." \
-            "- Chat, voice, parser, and expense DB schema untouched (only optional qty/ts update support wired into existing update endpoint)." \
+            "- Expense page fixes: actual Asia/Kolkata midnight rollover (recomputed on mount, focus, visibilitychange, tab switch, and 30s ticker), exact labels 'Innu, ...' / 'Innau, ...', and weekly highlight on actual today." \
+            "- Expense chart fixes: zero-spend days render a 4px baseline stub (no ghost full-height bar), proportional bar heights, and amount label above every non-zero weekly bar." \
+            "- Expense daily avg rounded to whole rupees ('Daily avg: N roopa') using elapsed days in current week/month (full days for past periods)." \
+            "- Expense edit sheet tightened so red Delete button sits immediately below Save/Cancel with confirm dialog 'Ee entry delete cheyyano?' and toast 'Delete cheythu'." \
+            "- Startup item-variant migration fixes stored ciggerate/cigerette -> Cigarette, chaaya -> Chaya, cold boos -> Cold Boost." \
+            "- Settings reorganized into a 12-row section list with live subtitles and dedicated sub-pages (Updates with red badge & collapsed Advanced server config, Ultron Brain, Appearance, Voice & Language, Personal, Wake Word, Alarms & Reminders with collapsed Logs, Daily Briefing & Expenses, Notification Reader, Backup & Data, Supporter, About with Reset confirm dialog), preserving scroll position and Android Back navigation." \
+            "- Added editable Item rates list in Daily Briefing & Expenses (Chaya 12, Cigarette 13, Cold Boost 50 + Add item); wired directly into ExpenseStore parser for future saves only." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

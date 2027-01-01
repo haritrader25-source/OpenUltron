@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   cancelPendingReminder,
   getBriefingConfig,
+  getExpenseRates,
   getNotifReaderStatus,
   getOfflineAlarmStatus,
   getOverlayStatus,
@@ -11,7 +12,9 @@ import {
   requestOverlayPermission,
   saveBriefingConfig,
   saveNotifReaderConfig,
+  setExpenseRates,
   type BriefingConfig,
+  type ExpenseRateItem,
   type NotifReaderConfig,
   type OfflineAlarmStatus,
   type PendingReminderItem,
@@ -20,9 +23,17 @@ import {
 type Props = {
   onRunBriefing: () => void;
   onOpenExpenses: () => void;
+  section?: 'all' | 'alarms' | 'briefing' | 'notif';
+  onSummary?: (s: {
+    reminderCount: number;
+    city: string;
+    earningsTarget: number;
+    notifGranted: boolean;
+    notifEnabled: boolean;
+  }) => void;
 };
 
-export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
+export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses, section = 'all', onSummary }: Props) {
   const [brief, setBrief] = useState<BriefingConfig>({
     city: 'Kochi',
     earningsTarget: 1500,
@@ -32,6 +43,14 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     includeNews: true,
   });
   const [briefMsg, setBriefMsg] = useState('');
+  const [rates, setRates] = useState<ExpenseRateItem[]>([
+    { key: 'chaya', name: 'Chaya', rate: 12 },
+    { key: 'cigarette', name: 'Cigarette', rate: 13 },
+    { key: 'cold boost', name: 'Cold Boost', rate: 50 },
+  ]);
+  const [newRateName, setNewRateName] = useState('');
+  const [newRateVal, setNewRateVal] = useState('');
+  const [rateMsg, setRateMsg] = useState('');
   const [overlayGranted, setOverlayGranted] = useState(false);
   const [reminders, setReminders] = useState<PendingReminderItem[]>([]);
   const [offlineStatus, setOfflineStatus] = useState<OfflineAlarmStatus | null>(null);
@@ -45,6 +64,20 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     muteDuringCall: true,
   });
 
+  const emitSummary = (
+    b: BriefingConfig,
+    rList: PendingReminderItem[],
+    n: NotifReaderConfig,
+  ) => {
+    onSummary?.({
+      reminderCount: rList.length,
+      city: b.city || 'Kochi',
+      earningsTarget: b.earningsTarget || 0,
+      notifGranted: !!n.permissionGranted,
+      notifEnabled: !!n.enabled,
+    });
+  };
+
   const checkOfflineVoice = () => {
     setOfflineChecking(true);
     void getOfflineAlarmStatus()
@@ -53,14 +86,23 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
   };
 
   const refreshPerms = () => {
-    void getNotifReaderStatus().then(setNotif);
-    void getOverlayStatus().then((r) => setOverlayGranted(!!r.granted));
-    void listPendingReminders().then(setReminders);
+    void Promise.all([getNotifReaderStatus(), getOverlayStatus(), listPendingReminders()]).then(
+      ([n, ov, rList]) => {
+        setNotif(n);
+        setOverlayGranted(!!ov.granted);
+        setReminders(rList);
+        emitSummary(brief, rList, n);
+      },
+    );
     checkOfflineVoice();
   };
 
   useEffect(() => {
-    void getBriefingConfig().then(setBrief);
+    void getBriefingConfig().then((b) => {
+      setBrief(b);
+      emitSummary(b, reminders, notif);
+    });
+    void getExpenseRates().then(setRates);
     refreshPerms();
     const onFocus = () => refreshPerms();
     const onVis = () => {
@@ -74,9 +116,33 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
     };
   }, []);
 
+  const persistRates = async (next: ExpenseRateItem[]) => {
+    setRates(next);
+    const saved = await setExpenseRates(next);
+    setRates(saved);
+    setRateMsg('Item rates saved (future saves only).');
+    window.setTimeout(() => setRateMsg(''), 2200);
+  };
+
+  const handleAddRate = async () => {
+    const nm = newRateName.trim();
+    const val = Number(newRateVal);
+    if (!nm || !Number.isFinite(val) || val < 0) return;
+    const key = nm.toLowerCase();
+    const existsIdx = rates.findIndex((r) => r.key === key || r.name.toLowerCase() === key);
+    const next =
+      existsIdx >= 0
+        ? rates.map((r, i) => (i === existsIdx ? { ...r, name: nm, rate: val } : r))
+        : [...rates, { key, name: nm, rate: val }];
+    setNewRateName('');
+    setNewRateVal('');
+    await persistRates(next);
+  };
+
   const saveBrief = async (next: BriefingConfig) => {
     setBrief(next);
     await saveBriefingConfig(next);
+    emitSummary(next, reminders, notif);
     setBriefMsg('Briefing settings saved.');
     window.setTimeout(() => setBriefMsg(''), 2000);
   };
@@ -92,10 +158,16 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
       muteDuringCall: next.muteDuringCall,
     });
     setNotif(updated);
+    emitSummary(brief, reminders, updated);
   };
+
+  const showAlarms = section === 'all' || section === 'alarms';
+  const showBriefing = section === 'all' || section === 'briefing';
+  const showNotif = section === 'all' || section === 'notif';
 
   return (
     <>
+      {showAlarms && (
       <fieldset>
         <legend>Alarms &amp; Reminders ({reminders.length})</legend>
         <div
@@ -125,36 +197,39 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
             </b>
           </div>
           {offlineStatus && (
-            <div style={{ fontSize: 11, opacity: 0.78, marginTop: 4 }}>
-              SDK {offlineStatus.androidSdk || '?'} · On-device: {offlineStatus.onDeviceAvailable ? 'yes' : 'no'} · Lang:{' '}
-              {offlineStatus.activeLang || 'en-IN'} (en-IN: {offlineStatus.hasEnInInstalled ? 'yes' : 'no'}, en-US:{' '}
-              {offlineStatus.hasEnUsInstalled ? 'yes' : 'no'})
-              {offlineStatus.installedLanguages.length > 0 && ` · [${offlineStatus.installedLanguages.join(', ')}]`}
-              {offlineStatus.error && (
-                <div style={{ color: '#ffb8a0', marginTop: 2 }}>Debug: {offlineStatus.error}</div>
-              )}
-              {offlineStatus.lastRecognizerError && (
-                <div style={{ color: '#ffd180', marginTop: 2 }}>Last alarm err: {offlineStatus.lastRecognizerError}</div>
-              )}
-              {offlineStatus.recentLog && (
-                <pre
-                  style={{
-                    margin: '6px 0 0',
-                    padding: '6px 8px',
-                    borderRadius: 8,
-                    background: 'rgba(0,0,0,0.32)',
-                    fontSize: 10,
-                    lineHeight: 1.4,
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    maxHeight: 140,
-                    overflowY: 'auto',
-                  }}
-                >
-                  {offlineStatus.recentLog}
-                </pre>
-              )}
-            </div>
+            <details style={{ marginTop: 8 }}>
+              <summary style={{ fontSize: 13 }}>Logs</summary>
+              <div style={{ fontSize: 11, opacity: 0.78 }}>
+                SDK {offlineStatus.androidSdk || '?'} · On-device: {offlineStatus.onDeviceAvailable ? 'yes' : 'no'} · Lang:{' '}
+                {offlineStatus.activeLang || 'en-IN'} (en-IN: {offlineStatus.hasEnInInstalled ? 'yes' : 'no'}, en-US:{' '}
+                {offlineStatus.hasEnUsInstalled ? 'yes' : 'no'})
+                {offlineStatus.installedLanguages.length > 0 && ` · [${offlineStatus.installedLanguages.join(', ')}]`}
+                {offlineStatus.error && (
+                  <div style={{ color: '#ffb8a0', marginTop: 2 }}>Debug: {offlineStatus.error}</div>
+                )}
+                {offlineStatus.lastRecognizerError && (
+                  <div style={{ color: '#ffd180', marginTop: 2 }}>Last alarm err: {offlineStatus.lastRecognizerError}</div>
+                )}
+                {offlineStatus.recentLog && (
+                  <pre
+                    style={{
+                      margin: '6px 0 0',
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: 'rgba(0,0,0,0.32)',
+                      fontSize: 10,
+                      lineHeight: 1.4,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: 160,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    {offlineStatus.recentLog}
+                  </pre>
+                )}
+              </div>
+            </details>
           )}
           <div style={{ marginTop: 6 }}>
             <button type="button" className="jv-reset" style={{ height: 32, padding: '0 10px', fontSize: 12 }} onClick={checkOfflineVoice} disabled={offlineChecking}>
@@ -179,7 +254,12 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
                   onTouchEnd={(e) => {
                     const endX = e.changedTouches[0]?.clientX ?? startX;
                     if (startX - endX > 70) {
-                      void cancelPendingReminder(r.id).then(() => void listPendingReminders().then(setReminders));
+                      void cancelPendingReminder(r.id).then(() =>
+                        void listPendingReminders().then((rList) => {
+                          setReminders(rList);
+                          emitSummary(brief, rList, notif);
+                        }),
+                      );
                     }
                   }}
                   style={{
@@ -209,7 +289,12 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
                     className="jv-reset"
                     style={{ height: 34, padding: '0 12px', fontSize: 12 }}
                     onClick={() => {
-                      void cancelPendingReminder(r.id).then(() => void listPendingReminders().then(setReminders));
+                      void cancelPendingReminder(r.id).then(() =>
+                        void listPendingReminders().then((rList) => {
+                          setReminders(rList);
+                          emitSummary(brief, rList, notif);
+                        }),
+                      );
                     }}
                   >
                     Delete
@@ -220,9 +305,11 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           </div>
         )}
       </fieldset>
+      )}
 
+      {showBriefing && (
       <fieldset>
-        <legend>Daily Briefing &amp; Expenses</legend>
+        {section === 'all' && <legend>Daily Briefing &amp; Expenses</legend>}
         <label>
           Briefing city
           <input
@@ -275,10 +362,80 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           </button>
           <button type="button" className="jv-reset" onClick={refreshPerms}>Refresh status</button>
         </div>
-      </fieldset>
 
+        <hr style={{ border: 0, borderTop: '1px solid rgba(255,255,255,0.1)', margin: '14px 0 8px' }} />
+        <div style={{ fontSize: 16, fontWeight: 500, color: 'var(--text)' }}>Item rates</div>
+        <p className="jv-hint" style={{ fontSize: 12, opacity: 0.78 }}>
+          Voice &amp; chat expense parser uses these default rates. Editing affects future saves only.
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {rates.map((item, idx) => (
+            <div key={item.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                value={item.name}
+                aria-label="Item name"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRates((prev) => prev.map((r, i) => (i === idx ? { ...r, name: val } : r)));
+                }}
+                onBlur={() => void persistRates(rates)}
+                style={{ flex: 1, minWidth: 0, height: 42, padding: '0 10px', borderRadius: 12, border: '1px solid var(--edge)', background: '#1d0b0b', color: 'var(--text)', fontSize: 14 }}
+              />
+              <input
+                type="number"
+                inputMode="decimal"
+                aria-label={`${item.name} rate`}
+                value={item.rate}
+                onChange={(e) => {
+                  const num = Number(e.target.value);
+                  setRates((prev) => prev.map((r, i) => (i === idx ? { ...r, rate: Number.isFinite(num) ? num : 0 } : r)));
+                }}
+                onBlur={() => void persistRates(rates)}
+                style={{ width: 82, height: 42, padding: '0 10px', borderRadius: 12, border: '1px solid var(--edge)', background: '#1d0b0b', color: 'var(--text)', fontSize: 14, textAlign: 'right' }}
+              />
+              <button
+                type="button"
+                className="jv-reset"
+                style={{ height: 42, padding: '0 10px', fontSize: 12, color: '#ff9b9b', borderColor: 'rgba(255,100,100,0.35)' }}
+                onClick={() => void persistRates(rates.filter((_, i) => i !== idx))}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+          <input
+            value={newRateName}
+            onChange={(e) => setNewRateName(e.target.value)}
+            placeholder="New item (e.g. Puffs)"
+            style={{ flex: 1, minWidth: 0, height: 42, padding: '0 10px', borderRadius: 12, border: '1px solid var(--edge)', background: '#1d0b0b', color: 'var(--text)', fontSize: 14 }}
+          />
+          <input
+            type="number"
+            inputMode="decimal"
+            value={newRateVal}
+            onChange={(e) => setNewRateVal(e.target.value)}
+            placeholder="₹"
+            style={{ width: 82, height: 42, padding: '0 10px', borderRadius: 12, border: '1px solid var(--edge)', background: '#1d0b0b', color: 'var(--text)', fontSize: 14, textAlign: 'right' }}
+          />
+          <button
+            type="button"
+            className="jv-reset"
+            style={{ height: 42, padding: '0 12px', fontSize: 13 }}
+            disabled={!newRateName.trim() || !newRateVal.trim()}
+            onClick={() => void handleAddRate()}
+          >
+            Add
+          </button>
+        </div>
+        {rateMsg && <p className="jv-hint" style={{ color: '#9ef0b0' }}>{rateMsg}</p>}
+      </fieldset>
+      )}
+
+      {showNotif && (
       <fieldset>
-        <legend>Notification Reader</legend>
+        {section === 'all' && <legend>Notification Reader</legend>}
         <p className="jv-hint">
           Notification access: <b style={{ color: notif.permissionGranted ? '#9ef0b0' : '#ffb8a0' }}>{notif.permissionGranted ? 'GRANTED' : 'NOT GRANTED'}</b>
         </p>
@@ -337,6 +494,7 @@ export function PhoneExtrasSettings({ onRunBriefing, onOpenExpenses }: Props) {
           Privacy: Notification text ഒരിക്കലും സെർവറിലേക്കോ LLM-ലേക്കോ അയക്കുന്നില്ല (local TTS മാത്രം). OTP, verification code, UPI, card, banking notifications കോഡിൽ തന്നെ ബ്ലോക്ക് ചെയ്താണ് പ്രവർത്തിക്കുന്നത്.
         </p>
       </fieldset>
+      )}
     </>
   );
 }

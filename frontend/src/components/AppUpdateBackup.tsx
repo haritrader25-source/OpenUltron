@@ -20,22 +20,39 @@ import {
 
 type Props = {
   onRestored?: () => void;
+  mode?: 'all' | 'updates' | 'backup';
+  onSummary?: (s: {
+    versionName?: string;
+    versionCode?: number;
+    updateAvailable?: boolean;
+    latestVersion?: string;
+    lastAutoAt?: string;
+  }) => void;
 };
+
+const LAST_CHECK_KEY = 'ultron_update_last_checked';
 
 /**
  * Settings section for Android:
  * - Shows installed versionName & versionCode
- * - Private Update Server (Cloudflare Worker proxy URL + UPDATE_PASSWORD, encrypted in Android Keystore)
+ * - Private Update Server (Cloudflare Worker proxy URL + UPDATE_PASSWORD, encrypted in Android Keystore) inside collapsed Advanced expander
  * - In-app Check / Download with live progress / Install permission / FileProvider install (auto-backup first)
  * - Daily + pre-update auto-backup to user-chosen SAF folder (fallback Downloads/), plus Export / Import JSON
  */
-export function AppUpdateBackup({ onRestored }: Props) {
+export function AppUpdateBackup({ onRestored, mode = 'all', onSummary }: Props) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [cfg, setCfg] = useState<UpdateConfig>({ workerUrl: '', hasPassword: false, canInstall: false });
   const [urlDraft, setUrlDraft] = useState('');
   const [passDraft, setPassDraft] = useState('');
   const [cfgMsg, setCfgMsg] = useState('');
   const [checking, setChecking] = useState(false);
+  const [lastChecked, setLastChecked] = useState(() => {
+    try {
+      return localStorage.getItem(LAST_CHECK_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [update, setUpdate] = useState<PrivateUpdateCheck | null>(null);
   const [dl, setDl] = useState<UpdateDownloadStatus | null>(null);
 
@@ -48,12 +65,27 @@ export function AppUpdateBackup({ onRestored }: Props) {
   const [pasteJson, setPasteJson] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const emitSummary = (
+    ai: AppInfo | null,
+    bs: BackupStatus | null,
+    upd: PrivateUpdateCheck | null,
+  ) => {
+    onSummary?.({
+      versionName: ai?.versionName,
+      versionCode: ai?.versionCode,
+      updateAvailable: !!(upd?.ok && upd.updateAvailable),
+      latestVersion: upd?.latestVersion,
+      lastAutoAt: bs?.lastAutoAt,
+    });
+  };
+
   const refresh = async () => {
     const [ai, uc, bs] = await Promise.all([getAppInfo(), getUpdateConfig(), getBackupStatus()]);
     setInfo(ai);
     setCfg(uc);
     setUrlDraft(uc.workerUrl);
     setBackupStatus(bs);
+    emitSummary(ai, bs, update);
   };
 
   useEffect(() => {
@@ -69,7 +101,10 @@ export function AppUpdateBackup({ onRestored }: Props) {
           setDl(st);
           if (st.state === 'installing' || st.state === 'error' || st.state === 'needs_permission') {
             window.clearInterval(id);
-            void getBackupStatus().then(setBackupStatus);
+            void getBackupStatus().then((bs) => {
+              setBackupStatus(bs);
+              emitSummary(info, bs, update);
+            });
           }
         })
         .catch(() => undefined);
@@ -95,6 +130,19 @@ export function AppUpdateBackup({ onRestored }: Props) {
     setUpdate(null);
     const res = await checkPrivateUpdate();
     setUpdate(res);
+    const stamp = new Date().toLocaleString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    setLastChecked(stamp);
+    try {
+      localStorage.setItem(LAST_CHECK_KEY, stamp);
+    } catch {
+      /* ignore */
+    }
+    emitSummary(info, backupStatus, res);
     setChecking(false);
   };
 
@@ -173,151 +221,186 @@ export function AppUpdateBackup({ onRestored }: Props) {
 
   const fmtMb = (b: number) => `${(b / (1024 * 1024)).toFixed(1)} MB`;
 
+  const showUpdates = mode === 'all' || mode === 'updates';
+  const showBackup = mode === 'all' || mode === 'backup';
+
   return (
-    <fieldset>
-      <legend>App Updates &amp; Backup</legend>
-      <p className="jv-hint">
-        Installed: <b>Ultron v{info?.versionName ?? '…'}{info?.versionCode ? ` (code ${info.versionCode})` : ''}</b>
-      </p>
+    <>
+      {showUpdates && (
+        <fieldset>
+          {mode === 'all' && <legend>App Updates</legend>}
+          <p className="jv-hint">
+            Installed: <b>Ultron v{info?.versionName ?? '…'}{info?.versionCode ? ` (code ${info.versionCode})` : ''}</b>
+          </p>
 
-      <label>
-        Private Update Worker URL
-        <input
-          value={urlDraft}
-          onChange={(e) => setUrlDraft(e.target.value)}
-          placeholder="https://my-worker.subdomain.workers.dev"
-          spellCheck={false}
-        />
-      </label>
-      <p className="jv-hint" style={{ opacity: 0.78 }}>
-        Deploy ചെയ്ത നിന്റെ യഥാർത്ഥ Cloudflare Worker URL മാത്രം ഇവിടെ paste ചെയ്യുക (placeholder URL പ്രവർത്തിക്കില്ല).
-      </p>
-      <label>
-        Update Password {cfg.hasPassword ? '(saved)' : ''}
-        <input
-          type="password"
-          value={passDraft}
-          onChange={(e) => setPassDraft(e.target.value)}
-          placeholder={cfg.hasPassword ? 'Leave blank to keep current password' : 'Enter UPDATE_PASSWORD'}
-        />
-      </label>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-        <button type="button" className="jv-reset" onClick={() => void handleSaveServer()}>
-          Save update server
-        </button>
-        <button type="button" className="jv-reset" disabled={checking} onClick={() => void handleCheckUpdate()}>
-          {checking ? 'Checking…' : 'Check update'}
-        </button>
-      </div>
-      {cfgMsg && <p className="jv-hint" style={{ color: cfgMsg.includes('saved') ? '#9ef0b0' : '#ff9b9b' }}>{cfgMsg}</p>}
-
-      {update && (
-        <div style={{ marginTop: 6 }}>
-          {!update.ok ? (
-            <p className="jv-hint" style={{ color: '#ff9b9b' }}>
-              {update.error || 'അപ്ഡേറ്റ് പരിശോധിക്കാനായില്ല.'}
+          <button
+            type="button"
+            className="jv-reset"
+            style={{ width: '100%', height: 52, fontSize: 15, fontWeight: 600, background: 'var(--acc)', color: '#fff', borderColor: 'transparent' }}
+            disabled={checking}
+            onClick={() => void handleCheckUpdate()}
+          >
+            {checking ? 'Checking…' : 'Check update'}
+          </button>
+          {lastChecked && (
+            <p className="jv-hint" style={{ opacity: 0.72, fontSize: 12 }}>
+              Last checked: {lastChecked}
             </p>
-          ) : update.updateAvailable ? (
-            <>
-              <p className="jv-hint" style={{ color: '#9ef0b0' }}>
-                Update available: <b>v{update.latestVersion}</b> ({update.apkName}
-                {update.size ? `, ${fmtMb(update.size)}` : ''}).
-              </p>
-              {update.changelog && (
-                <p className="jv-hint" style={{ whiteSpace: 'pre-wrap' }}>{update.changelog}</p>
-              )}
-              <button
-                type="button"
-                className="jv-reset"
-                disabled={dl?.state === 'downloading' || dl?.state === 'backing_up'}
-                onClick={() => void handleDownloadAndInstall()}
-              >
-                Download &amp; Install v{update.latestVersion}
-              </button>
-            </>
-          ) : (
-            <p className="jv-hint">Up to date (latest: v{update.latestVersion}).</p>
           )}
-        </div>
-      )}
 
-      {dl && dl.state !== 'idle' && (
-        <div style={{ marginTop: 6 }}>
-          {dl.state === 'downloading' && (
-            <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden', marginBottom: 4 }}>
-              <div style={{ width: `${dl.percent}%`, height: '100%', background: 'linear-gradient(90deg, #ff6b6b, #ffa07a)' }} />
+          {update && (
+            <div style={{ marginTop: 6 }}>
+              {!update.ok ? (
+                <p className="jv-hint" style={{ color: '#ff9b9b' }}>
+                  {update.error || 'അപ്ഡേറ്റ് പരിശോധിക്കാനായില്ല.'}
+                </p>
+              ) : update.updateAvailable ? (
+                <>
+                  <p className="jv-hint" style={{ color: '#9ef0b0' }}>
+                    Update available: <b>v{update.latestVersion}</b> ({update.apkName}
+                    {update.size ? `, ${fmtMb(update.size)}` : ''}).
+                  </p>
+                  {update.changelog && (
+                    <p className="jv-hint" style={{ whiteSpace: 'pre-wrap' }}>{update.changelog}</p>
+                  )}
+                  <button
+                    type="button"
+                    className="jv-reset"
+                    style={{ width: '100%' }}
+                    disabled={dl?.state === 'downloading' || dl?.state === 'backing_up'}
+                    onClick={() => void handleDownloadAndInstall()}
+                  >
+                    Download &amp; Install v{update.latestVersion}
+                  </button>
+                </>
+              ) : (
+                <p className="jv-hint" style={{ color: '#9ef0b0' }}>
+                  Latest version aanu (v{update.latestVersion || info?.versionName || '…'}).
+                </p>
+              )}
             </div>
           )}
-          <p className="jv-hint" style={{ color: dl.state === 'error' ? '#ff9b9b' : '#e8dcd9' }}>
-            {dl.state === 'downloading'
-              ? `Downloading ${dl.percent}% (${fmtMb(dl.downloadedBytes)} / ${dl.totalBytes > 0 ? fmtMb(dl.totalBytes) : '?'})`
-              : dl.statusText || dl.error}
-          </p>
-          {dl.state === 'needs_permission' && (
-            <button type="button" className="jv-reset" onClick={() => void requestInstallPermission()}>
-              Allow “Install unknown apps”
-            </button>
+
+          {dl && dl.state !== 'idle' && (
+            <div style={{ marginTop: 6 }}>
+              {dl.state === 'downloading' && (
+                <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden', marginBottom: 4 }}>
+                  <div style={{ width: `${dl.percent}%`, height: '100%', background: 'linear-gradient(90deg, #ff6b6b, #ffa07a)' }} />
+                </div>
+              )}
+              <p className="jv-hint" style={{ color: dl.state === 'error' ? '#ff9b9b' : '#e8dcd9' }}>
+                {dl.state === 'downloading'
+                  ? `Downloading ${dl.percent}% (${fmtMb(dl.downloadedBytes)} / ${dl.totalBytes > 0 ? fmtMb(dl.totalBytes) : '?'})`
+                  : dl.statusText || dl.error}
+              </p>
+              {dl.state === 'needs_permission' && (
+                <button type="button" className="jv-reset" onClick={() => void requestInstallPermission()}>
+                  Allow “Install unknown apps”
+                </button>
+              )}
+            </div>
           )}
-        </div>
+
+          <details style={{ marginTop: 8 }}>
+            <summary>Advanced</summary>
+            <label>
+              Private Update Worker URL
+              <input
+                value={urlDraft}
+                onChange={(e) => setUrlDraft(e.target.value)}
+                placeholder="https://my-worker.subdomain.workers.dev"
+                spellCheck={false}
+              />
+            </label>
+            <p className="jv-hint" style={{ opacity: 0.78 }}>
+              Deploy ചെയ്ത നിന്റെ യഥാർത്ഥ Cloudflare Worker URL മാത്രം ഇവിടെ paste ചെയ്യുക (placeholder URL പ്രവർത്തിക്കില്ല).
+            </p>
+            <label>
+              Update Password {cfg.hasPassword ? '(saved)' : ''}
+              <input
+                type="password"
+                value={passDraft}
+                onChange={(e) => setPassDraft(e.target.value)}
+                placeholder={cfg.hasPassword ? 'Leave blank to keep current password' : 'Enter UPDATE_PASSWORD'}
+              />
+            </label>
+            <button type="button" className="jv-reset" onClick={() => void handleSaveServer()}>
+              Save update server
+            </button>
+            {cfgMsg && <p className="jv-hint" style={{ color: cfgMsg.includes('saved') ? '#9ef0b0' : '#ff9b9b' }}>{cfgMsg}</p>}
+          </details>
+        </fieldset>
       )}
 
-      <hr style={{ border: 0, borderTop: '1px solid rgba(255,255,255,0.1)', margin: '10px 0' }} />
+      {showBackup && (
+        <fieldset>
+          {mode === 'all' && <legend>Backup &amp; Data</legend>}
+          <p className="jv-hint">
+            Backup folder: <b>{backupStatus?.folderLabel ?? 'Downloads (default)'}</b>
+            {backupStatus?.lastAutoAt ? ` · Last auto: ${backupStatus.lastAutoAt}` : ''}
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+            <button type="button" className="jv-reset" onClick={() => void handlePickFolder()}>
+              Choose backup folder
+            </button>
+            <button
+              type="button"
+              className="jv-reset"
+              onClick={() =>
+                void getBackupStatus().then((bs) => {
+                  setBackupStatus(bs);
+                  emitSummary(info, bs, update);
+                })
+              }
+            >
+              Refresh folder
+            </button>
+            <button type="button" className="jv-reset" disabled={busy} onClick={() => void handleExport()}>
+              Export backup
+            </button>
+            <button type="button" className="jv-reset" disabled={busy} onClick={() => fileRef.current?.click()}>
+              Import backup
+            </button>
+            <button type="button" className="jv-reset" disabled={busy} onClick={() => setShowPaste((v) => !v)}>
+              {showPaste ? 'Hide paste' : 'Paste JSON'}
+            </button>
+            {lastExportJson && (
+              <button type="button" className="jv-reset" onClick={() => void handleCopyJson()}>
+                Copy JSON
+              </button>
+            )}
+          </div>
 
-      <p className="jv-hint">
-        Backup folder: <b>{backupStatus?.folderLabel ?? 'Downloads (default)'}</b>
-        {backupStatus?.lastAutoAt ? ` · Last auto: ${backupStatus.lastAutoAt}` : ''}
-      </p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-        <button type="button" className="jv-reset" onClick={() => void handlePickFolder()}>
-          Choose backup folder
-        </button>
-        <button type="button" className="jv-reset" onClick={() => void getBackupStatus().then(setBackupStatus)}>
-          Refresh folder
-        </button>
-        <button type="button" className="jv-reset" disabled={busy} onClick={() => void handleExport()}>
-          Export backup
-        </button>
-        <button type="button" className="jv-reset" disabled={busy} onClick={() => fileRef.current?.click()}>
-          Import backup
-        </button>
-        <button type="button" className="jv-reset" disabled={busy} onClick={() => setShowPaste((v) => !v)}>
-          {showPaste ? 'Hide paste' : 'Paste JSON'}
-        </button>
-        {lastExportJson && (
-          <button type="button" className="jv-reset" onClick={() => void handleCopyJson()}>
-            Copy JSON
-          </button>
-        )}
-      </div>
-
-      <input
-        ref={fileRef}
-        type="file"
-        accept="application/json,.json"
-        style={{ display: 'none' }}
-        onChange={(e) => void handleFile(e)}
-      />
-
-      {showPaste && (
-        <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <textarea
-            value={pasteJson}
-            onChange={(e) => setPasteJson(e.target.value)}
-            placeholder='Paste {"format":"openultron-backup",...}'
-            rows={4}
-            style={{ width: '100%', fontSize: 11, fontFamily: 'monospace' }}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleFile(e)}
           />
-          <button type="button" className="jv-reset" disabled={busy || !pasteJson.trim()} onClick={() => void runImport(pasteJson)}>
-            Restore pasted backup
-          </button>
-        </div>
-      )}
 
-      {backupMsg && <p className="jv-hint" style={{ color: '#9ef0b0', marginTop: 6 }}>{backupMsg}</p>}
-      {backupErr && <p className="jv-hint" style={{ color: '#ff9b9b', marginTop: 6 }}>{backupErr}</p>}
-      <p className="jv-hint">
-        Daily auto-backup + pre-update backup save settings, memory, reminders (reschedules alarms), chat context, wake calibration, expenses, briefing, and notification reader settings. API keys &amp; update password are excluded.
-      </p>
-    </fieldset>
+          {showPaste && (
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <textarea
+                value={pasteJson}
+                onChange={(e) => setPasteJson(e.target.value)}
+                placeholder='Paste {"format":"openultron-backup",...}'
+                rows={4}
+                style={{ width: '100%', fontSize: 11, fontFamily: 'monospace' }}
+              />
+              <button type="button" className="jv-reset" disabled={busy || !pasteJson.trim()} onClick={() => void runImport(pasteJson)}>
+                Restore pasted backup
+              </button>
+            </div>
+          )}
+
+          {backupMsg && <p className="jv-hint" style={{ color: '#9ef0b0', marginTop: 6 }}>{backupMsg}</p>}
+          {backupErr && <p className="jv-hint" style={{ color: '#ff9b9b', marginTop: 6 }}>{backupErr}</p>}
+          <p className="jv-hint">
+            Daily auto-backup + pre-update backup save settings, memory, reminders (reschedules alarms), chat context, wake calibration, expenses, briefing, and notification reader settings. API keys &amp; update password are excluded.
+          </p>
+        </fieldset>
+      )}
+    </>
   );
 }

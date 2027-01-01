@@ -9,7 +9,7 @@ type Props = {
   onGoChat: () => void;
 };
 
-const DAY_START_HOUR = 4; // Matches ExpenseStore.kt 04:00 AM shift boundary
+const LOCAL_TZ = 'Asia/Kolkata';
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FULL_MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -43,11 +43,23 @@ function addMonths(monthStr: string, delta: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
 }
 
-/** Matches ExpenseStore.kt todayStr() using local 04:00 AM shift boundary. */
-function expenseTodayStr(): string {
-  const d = new Date();
-  d.setHours(d.getHours() - DAY_START_HOUR);
-  return fmtDateStr(d);
+/** Returns actual calendar today (YYYY-MM-DD) in Asia/Kolkata — never cached at app start. */
+function kolkataTodayStr(): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: LOCAL_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback to device local calendar date
+  }
+  return fmtDateStr(new Date());
 }
 
 /** Returns Monday (YYYY-MM-DD) of the week containing dateStr. Week always starts Monday. */
@@ -72,6 +84,15 @@ function fmtAmount(n: number): string {
 function fmtAmountPlain(n: number): string {
   const r = Math.round(n * 100) / 100;
   return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function fmtWholeRupee(n: number): string {
+  return Math.round(n).toLocaleString('en-IN');
+}
+
+function fmtBarCompact(n: number): string {
+  const r = Math.round(n);
+  return r >= 1000 ? `${(r / 1000).toFixed(r % 1000 === 0 ? 0 : 1)}k` : String(r);
 }
 
 function fmtQty(q: number): string {
@@ -105,13 +126,36 @@ function combineDateTimeMs(dateStr: string, timeStr: string, fallbackTs: number)
   return Number.isFinite(ms) ? ms : fallbackTs;
 }
 
-function itemDisplayName(it: ExpenseItem): string {
-  const raw = (it.item_original || it.item_canonical || it.note || it.category || 'other').trim();
+function normalizeCanonicalKey(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  if (!s) return 'other';
+  if (/\b(?:cigg?er[ae]t+e?s?|cigg?ar[ae]t+e?s?|cigrett?e?s?|cig[ae]r(?:et+e)?s?|sig[ae]r[ae]t+e?s?|cigs?)\b|സിഗരറ്റ|സിഗ്രറ്റ|സിഗറേറ്റ്/.test(s)) {
+    return 'cigarette';
+  }
+  if (/\b(?:cold\s*boos(?:t|ts)?|coldboost|col\s*boos(?:t|ts)?)\b|കോൾഡ്\s*ബൂസ്/.test(s)) {
+    return 'cold boost';
+  }
+  if (/\b(?:cha+ya\w*|chai\w*|chay\w*|tea)\b|ചായ/.test(s)) {
+    return 'chaya';
+  }
+  return s;
+}
+
+function canonicalTitle(key: string, fallback: string): string {
+  if (key === 'cigarette') return 'Cigarette';
+  if (key === 'chaya') return 'Chaya';
+  if (key === 'cold boost') return 'Cold Boost';
+  const raw = fallback.trim();
   return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Other';
 }
 
 function itemKey(it: ExpenseItem): string {
-  return (it.item_canonical || it.note || it.category || 'other').trim().toLowerCase();
+  return normalizeCanonicalKey(it.item_canonical || it.item_original || it.note || it.category || 'other');
+}
+
+function itemDisplayName(it: ExpenseItem): string {
+  const key = itemKey(it);
+  return canonicalTitle(key, it.item_original || it.item_canonical || it.note || it.category || 'other');
 }
 
 function qtyLabel(qty: number | null | undefined, canonical: string, unit?: string): string {
@@ -148,7 +192,7 @@ function buildBreakdown(items: ExpenseItem[]): BreakdownRow[] {
     } else {
       map.set(key, {
         key,
-        label: itemDisplayName(it),
+        label: canonicalTitle(key, itemDisplayName(it)),
         amount: it.amount,
         qty: isPetrolNoLitre ? 0 : (q == null ? 1 : q),
         hasCountableQty: !isPetrolNoLitre,
@@ -173,14 +217,33 @@ async function fetchMonthsFresh(months: string[]): Promise<ExpenseItem[]> {
 }
 
 export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
-  const today = expenseTodayStr();
+  const [today, setToday] = useState<string>(() => kolkataTodayStr());
+  const prevTodayRef = useRef<string>(today);
   const todayWeekStart = mondayOf(today);
   const todayMonth = today.slice(0, 7);
 
   const [tab, setTab] = useState<ExpenseViewTab>('daily');
-  const [selectedDate, setSelectedDate] = useState(today);
-  const [selectedWeekStart, setSelectedWeekStart] = useState(todayWeekStart);
-  const [selectedMonth, setSelectedMonth] = useState(todayMonth);
+  const [selectedDate, setSelectedDate] = useState<string>(() => kolkataTodayStr());
+  const [selectedWeekStart, setSelectedWeekStart] = useState<string>(() => mondayOf(kolkataTodayStr()));
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => kolkataTodayStr().slice(0, 7));
+
+  /** Recomputes actual Asia/Kolkata today; if date rolled over, advances active "today/current" selection. */
+  const syncToday = useCallback((forceSnapIfOldToday = true) => {
+    const nowToday = kolkataTodayStr();
+    const prevToday = prevTodayRef.current;
+    if (nowToday !== prevToday) {
+      prevTodayRef.current = nowToday;
+      const prevWeek = mondayOf(prevToday);
+      const prevMonth = prevToday.slice(0, 7);
+      setToday(nowToday);
+      if (forceSnapIfOldToday) {
+        setSelectedDate((d) => (d === prevToday || d > nowToday ? nowToday : d));
+        setSelectedWeekStart((w) => (w === prevWeek || w > mondayOf(nowToday) ? mondayOf(nowToday) : w));
+        setSelectedMonth((m) => (m === prevMonth || m > nowToday.slice(0, 7) ? nowToday.slice(0, 7) : m));
+      }
+    }
+    return nowToday;
+  }, []);
 
   const [items, setItems] = useState<ExpenseItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -227,6 +290,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   }, [tab, selectedDate, selectedWeekStart, selectedWeekEnd, selectedMonth]);
 
   const loadPeriod = useCallback(async () => {
+    syncToday(true);
     setLoading(true);
     setError('');
     try {
@@ -245,21 +309,38 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [monthsNeeded, tab, selectedDate, selectedWeekStart, selectedWeekEnd, selectedMonth]);
+  }, [syncToday, monthsNeeded, tab, selectedDate, selectedWeekStart, selectedWeekEnd, selectedMonth]);
 
-  // Reload whenever tab, period, external refreshKey, or app foreground changes.
+  // Reload & recompute today whenever tab, period, or external refreshKey (tab switch / voice add) changes.
   useEffect(() => {
+    syncToday(true);
     setSelectedBarKey(null);
     void loadPeriod();
-  }, [loadPeriod, refreshKey]);
+  }, [syncToday, loadPeriod, refreshKey]);
 
+  // Recompute today and reload on app resume, window focus, and midnight rollover while open.
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === 'visible') void loadPeriod();
+      if (document.visibilityState === 'visible') {
+        syncToday(true);
+        void loadPeriod();
+      }
     };
+    const onFocus = () => {
+      syncToday(true);
+      void loadPeriod();
+    };
+    const iv = window.setInterval(() => {
+      syncToday(true);
+    }, 30_000);
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, [loadPeriod]);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(iv);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [syncToday, loadPeriod]);
 
   // Computed metrics strictly from the freshly fetched period entries.
   const periodTotal = useMemo(() => items.reduce((s, it) => s + it.amount, 0), [items]);
@@ -271,16 +352,16 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       if (selectedWeekStart === todayWeekStart) {
         const idx = weekDays.indexOf(today);
         const elapsed = idx >= 0 ? idx + 1 : 7;
-        return periodTotal / Math.max(1, elapsed);
+        return Math.round(periodTotal / Math.max(1, Math.min(7, elapsed)));
       }
-      return periodTotal / 7;
+      return Math.round(periodTotal / 7);
     }
     const dim = daysInMonth(selectedMonth);
     if (selectedMonth === todayMonth) {
       const elapsed = Number(today.slice(8, 10)) || 1;
-      return periodTotal / Math.max(1, Math.min(dim, elapsed));
+      return Math.round(periodTotal / Math.max(1, Math.min(dim, elapsed)));
     }
-    return periodTotal / dim;
+    return Math.round(periodTotal / dim);
   }, [tab, selectedWeekStart, todayWeekStart, weekDays, today, periodTotal, selectedMonth, todayMonth]);
 
   const breakdown = useMemo(() => buildBreakdown(items), [items]);
@@ -357,7 +438,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       const yesterday = addDays(today, -1);
       const y = Number(selectedDate.slice(0, 4));
       if (selectedDate === today) return `Innu, ${fmtShortDay(selectedDate)}`;
-      if (selectedDate === yesterday) return `Innale, ${fmtShortDay(selectedDate)}`;
+      if (selectedDate === yesterday) return `Innau, ${fmtShortDay(selectedDate)}`;
       return fmtShortDay(selectedDate, y !== curYear);
     }
     if (tab === 'weekly') {
@@ -378,6 +459,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       : selectedMonth < todayMonth;
 
   const shiftPeriod = (dir: -1 | 1) => {
+    syncToday(true);
     if (dir === 1 && !canGoNext) return;
     if (tab === 'daily') setSelectedDate((d) => addDays(d, dir));
     else if (tab === 'weekly') setSelectedWeekStart((w) => addDays(w, dir * 7));
@@ -559,7 +641,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
           <div className="ex-summary-meta">
             <span>{entryCount} {entryCount === 1 ? 'entry' : 'entries'}</span>
             {dailyAverage !== null && (
-              <span>Daily avg: ₹{fmtAmount(dailyAverage)}</span>
+              <span>Daily avg: {fmtWholeRupee(dailyAverage)} roopa</span>
             )}
           </div>
           {tab === 'monthly' && topSpendingDay && (
@@ -619,26 +701,29 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                   {selectedBarKey
                     ? (() => {
                         const hit = weeklyBuckets.find((b) => b.date === selectedBarKey);
-                        return hit ? `${hit.label} ${fmtShortDay(hit.date)}: ₹${fmtAmount(hit.total)}` : 'Tap a bar';
+                        return hit ? `${hit.label} ${fmtShortDay(hit.date)}: ${fmtWholeRupee(hit.total)} roopa` : 'Tap a bar';
                       })()
                     : 'Tap a bar'}
                 </span>
               </div>
               <div className="ex-w-chart">
                 {weeklyBuckets.map((b) => {
-                  const hPct = maxWeeklyDay > 0 && b.total > 0 ? Math.max(8, Math.round((b.total / maxWeeklyDay) * 100)) : 2;
+                  const hasSpend = b.total > 0 && maxWeeklyDay > 0;
+                  const hStyle = hasSpend
+                    ? { height: `${Math.max(8, Math.round((b.total / maxWeeklyDay) * 100))}%` }
+                    : { height: '4px' };
                   const active = selectedBarKey === b.date;
                   return (
                     <button
                       key={b.date}
                       type="button"
-                      className={`ex-w-col${b.isToday ? ' today' : ''}${active ? ' active' : ''}`}
+                      className={`ex-w-col${b.isToday ? ' today' : ''}${active ? ' active' : ''}${hasSpend ? '' : ' zero'}`}
                       onClick={() => setSelectedBarKey(active ? null : b.date)}
-                      aria-label={`${b.label}: ${fmtAmount(b.total)} roopa`}
+                      aria-label={`${b.label}: ${fmtWholeRupee(b.total)} roopa`}
                     >
-                      <span className="ex-w-val">{b.total > 0 && active ? `₹${fmtAmount(b.total)}` : ''}</span>
+                      <span className="ex-w-val">{hasSpend ? fmtBarCompact(b.total) : ''}</span>
                       <div className="ex-w-track">
-                        <div className="ex-w-bar" style={{ height: `${hPct}%` }} />
+                        <div className="ex-w-bar" style={hStyle} />
                       </div>
                       <span className="ex-w-lbl">{b.label}</span>
                     </button>
@@ -683,25 +768,29 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                   {selectedBarKey
                     ? (() => {
                         const hit = monthlyBuckets.find((b) => b.date === selectedBarKey);
-                        return hit ? `${fmtShortDay(hit.date)}: ₹${fmtAmount(hit.total)}` : 'Tap a bar';
+                        return hit ? `${fmtShortDay(hit.date)}: ${fmtWholeRupee(hit.total)} roopa` : 'Tap a bar';
                       })()
                     : 'Tap a bar'}
                 </span>
               </div>
               <div className="ex-m-chart">
                 {monthlyBuckets.map((b) => {
-                  const hPct = maxMonthlyDay > 0 && b.total > 0 ? Math.max(8, Math.round((b.total / maxMonthlyDay) * 100)) : 3;
+                  const hasSpend = b.total > 0 && maxMonthlyDay > 0;
+                  const hStyle = hasSpend
+                    ? { height: `${Math.max(8, Math.round((b.total / maxMonthlyDay) * 100))}%` }
+                    : { height: '4px' };
                   const active = selectedBarKey === b.date;
                   return (
                     <button
                       key={b.date}
                       type="button"
-                      className={`ex-m-col${b.isToday ? ' today' : ''}${active ? ' active' : ''}`}
+                      className={`ex-m-col${b.isToday ? ' today' : ''}${active ? ' active' : ''}${hasSpend ? '' : ' zero'}`}
                       onClick={() => setSelectedBarKey(active ? null : b.date)}
-                      aria-label={`${fmtShortDay(b.date)}: ${fmtAmount(b.total)} roopa`}
+                      aria-label={`${fmtShortDay(b.date)}: ${fmtWholeRupee(b.total)} roopa`}
                     >
+                      <span className="ex-m-val">{hasSpend && active ? fmtBarCompact(b.total) : ''}</span>
                       <div className="ex-m-track">
-                        <div className="ex-m-bar" style={{ height: `${hPct}%` }} />
+                        <div className="ex-m-bar" style={hStyle} />
                       </div>
                       <span className="ex-m-lbl">{b.day === 1 || b.day % 5 === 0 || b.isToday ? b.day : ''}</span>
                     </button>
@@ -852,7 +941,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       {editing && confirmDelete && (
         <div className="ex-scrim ex-scrim-top" onClick={() => setConfirmDelete(false)}>
           <div className="ex-confirm" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h4>Delete cheyyano?</h4>
+            <h4>Ee entry delete cheyyano?</h4>
             <p>
               {itemDisplayName(editing)} — {fmtAmount(editing.amount)} roopa delete aakum.
             </p>
@@ -919,19 +1008,25 @@ const EXP_CSS = `
 .ex-bd-amt small{font-size:11px;color:var(--muted)}
 .ex-bar-track{height:6px;border-radius:3px;background:rgba(255,255,255,.09);overflow:hidden}
 .ex-bar-fill{height:100%;border-radius:3px;background:linear-gradient(90deg,var(--acc),var(--warm))}
-.ex-w-chart{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;height:140px;align-items:end;padding-top:6px}
+.ex-w-chart{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;height:148px;align-items:end;padding-top:6px}
 .ex-w-col{display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;padding:0;border:0;background:none;color:var(--muted)}
-.ex-w-val{height:14px;font-size:10px;color:var(--warm);font-variant-numeric:tabular-nums;white-space:nowrap}
-.ex-w-track{flex:1;width:100%;max-width:26px;display:flex;align-items:flex-end;border-radius:8px;background:rgba(255,255,255,.06);overflow:hidden}
-.ex-w-bar{width:100%;border-radius:8px 8px 0 0;background:rgba(255,255,255,.32);transition:height .25s ease}
-.ex-w-col.today .ex-w-bar,.ex-w-col.active .ex-w-bar{background:linear-gradient(180deg,var(--warm),var(--acc))}
+.ex-w-val{height:14px;font-size:10px;font-weight:500;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ex-w-col.today .ex-w-val,.ex-w-col.active .ex-w-val{color:var(--warm);font-weight:600}
+.ex-w-track{flex:1;width:100%;max-width:26px;display:flex;align-items:flex-end;background:transparent}
+.ex-w-bar{width:100%;border-radius:8px 8px 0 0;background:rgba(255,255,255,.34);transition:height .25s ease}
+.ex-w-col.zero .ex-w-bar{border-radius:2px;background:rgba(255,255,255,.16)}
+.ex-w-col.today:not(.zero) .ex-w-bar,.ex-w-col.active:not(.zero) .ex-w-bar{background:linear-gradient(180deg,var(--warm),var(--acc))}
+.ex-w-col.today.zero .ex-w-bar{background:var(--warm);opacity:.7}
 .ex-w-col.today .ex-w-lbl,.ex-w-col.active .ex-w-lbl{color:var(--text);font-weight:600}
 .ex-w-lbl{font-size:11px}
-.ex-m-chart{display:flex;align-items:flex-end;gap:2px;height:110px;padding-top:4px}
+.ex-m-chart{display:flex;align-items:flex-end;gap:2px;height:124px;padding-top:4px}
 .ex-m-col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;padding:0;border:0;background:none}
-.ex-m-track{flex:1;width:100%;display:flex;align-items:flex-end}
-.ex-m-bar{width:100%;border-radius:3px 3px 0 0;background:rgba(255,255,255,.3)}
-.ex-m-col.today .ex-m-bar,.ex-m-col.active .ex-m-bar{background:linear-gradient(180deg,var(--warm),var(--acc))}
+.ex-m-val{height:13px;font-size:9px;color:var(--warm);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ex-m-track{flex:1;width:100%;display:flex;align-items:flex-end;background:transparent}
+.ex-m-bar{width:100%;border-radius:3px 3px 0 0;background:rgba(255,255,255,.34)}
+.ex-m-col.zero .ex-m-bar{border-radius:1px;background:rgba(255,255,255,.16)}
+.ex-m-col.today:not(.zero) .ex-m-bar,.ex-m-col.active:not(.zero) .ex-m-bar{background:linear-gradient(180deg,var(--warm),var(--acc))}
+.ex-m-col.today.zero .ex-m-bar{background:var(--warm);opacity:.7}
 .ex-m-lbl{height:12px;font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums}
 .ex-day-list{display:flex;flex-direction:column}
 .ex-day-row{display:flex;justify-content:space-between;align-items:center;width:100%;padding:12px 6px;border:0;border-bottom:1px solid rgba(255,255,255,.06);background:none;color:var(--text);font-variant-numeric:tabular-nums}
@@ -945,22 +1040,22 @@ const EXP_CSS = `
 .ex-toast{position:fixed;left:50%;bottom:calc(82px + max(env(safe-area-inset-bottom),12px));transform:translateX(-50%);z-index:40;padding:10px 18px;border-radius:999px;background:var(--text);color:#1a0505;font:600 13px "Geist Variable",sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.6)}
 .ex-scrim{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.65);display:flex;align-items:flex-end;justify-content:center}
 .ex-scrim-top{z-index:35;align-items:center;padding:20px}
-.ex-sheet{width:100%;max-width:480px;max-height:88dvh;overflow-y:auto;border-radius:28px 28px 0 0;background:#170808;border-top:1px solid var(--edge);padding:16px 20px max(env(safe-area-inset-bottom),24px);display:flex;flex-direction:column;gap:14px}
+.ex-sheet{width:100%;max-width:480px;max-height:92dvh;overflow-y:auto;border-radius:28px 28px 0 0;background:#170808;border-top:1px solid var(--edge);padding:14px 18px max(env(safe-area-inset-bottom),20px);display:flex;flex-direction:column;gap:10px}
 .ex-sheet-head{display:flex;align-items:center;justify-content:space-between}
-.ex-sheet-head h3{margin:0;font:500 20px/1.1 "Geist Variable",sans-serif;color:var(--text)}
-.ex-field{display:flex;flex-direction:column;gap:6px}
-.ex-field label{font-size:13px;color:var(--muted)}
-.ex-field input{height:48px;padding:0 14px;border:1px solid var(--edge);border-radius:14px;background:#220e0e;color:var(--text);font:400 16px "Geist Variable",sans-serif;font-variant-numeric:tabular-nums}
-.ex-stepper{display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 6px;border:1px solid var(--edge);border-radius:14px;background:#220e0e}
-.ex-stepper button{width:40px;height:36px;border:0;border-radius:10px;background:rgba(255,255,255,.1);color:var(--text);font-size:20px;line-height:1}
-.ex-stepper span{font:600 18px "Geist Variable",sans-serif;font-variant-numeric:tabular-nums}
+.ex-sheet-head h3{margin:0;font:500 19px/1.1 "Geist Variable",sans-serif;color:var(--text)}
+.ex-field{display:flex;flex-direction:column;gap:5px}
+.ex-field label{font-size:12px;color:var(--muted)}
+.ex-field input{height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:#220e0e;color:var(--text);font:400 15px "Geist Variable",sans-serif;font-variant-numeric:tabular-nums}
+.ex-stepper{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 6px;border:1px solid var(--edge);border-radius:12px;background:#220e0e}
+.ex-stepper button{width:38px;height:32px;border:0;border-radius:9px;background:rgba(255,255,255,.1);color:var(--text);font-size:20px;line-height:1}
+.ex-stepper span{font:600 17px "Geist Variable",sans-serif;font-variant-numeric:tabular-nums}
 .ex-amt-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ex-rate-btn{padding:4px 10px;border:1px solid color-mix(in srgb,var(--acc) 55%,var(--edge));border-radius:999px;background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--warm);font:500 12px "Geist Variable",sans-serif}
 .ex-row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.ex-sheet-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
-.ex-save-btn{height:48px;border:0;border-radius:24px;background:var(--text);color:#1a0505;font:600 15px "Geist Variable",sans-serif}
-.ex-cancel-btn{height:48px;border:1px solid var(--edge);border-radius:24px;background:rgba(255,255,255,.06);color:var(--text);font:500 15px "Geist Variable",sans-serif}
-.ex-del-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;border:1px solid rgba(255,90,90,.4);border-radius:22px;background:rgba(255,70,70,.14);color:#ff8a8a;font:500 14px "Geist Variable",sans-serif}
+.ex-sheet-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:2px}
+.ex-save-btn{height:46px;border:0;border-radius:23px;background:var(--text);color:#1a0505;font:600 15px "Geist Variable",sans-serif}
+.ex-cancel-btn{height:46px;border:1px solid var(--edge);border-radius:23px;background:rgba(255,255,255,.06);color:var(--text);font:500 15px "Geist Variable",sans-serif}
+.ex-del-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;height:44px;flex:none;border:1px solid rgba(255,90,90,.55);border-radius:22px;background:rgba(229,57,53,.22);color:#ff9b9b;font:600 14px "Geist Variable",sans-serif}
 .ex-confirm{width:100%;max-width:340px;border-radius:22px;background:#1d0b0b;border:1px solid var(--edge);padding:20px;display:flex;flex-direction:column;gap:12px}
 .ex-confirm h4{margin:0;font:600 18px/1.2 "Geist Variable",sans-serif;color:var(--text)}
 .ex-confirm p{margin:0;font-size:14px;color:var(--muted)}

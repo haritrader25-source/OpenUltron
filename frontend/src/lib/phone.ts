@@ -800,6 +800,48 @@ export async function clearExpenses(): Promise<{ ok: boolean; deleted: number }>
   return invoke<{ ok: boolean; deleted: number }>('plugin:ultronvoice|expenses_clear', {});
 }
 
+export type ExpenseRateItem = {
+  key: string;
+  name: string;
+  rate: number;
+};
+
+const DEFAULT_EXPENSE_RATES: ExpenseRateItem[] = [
+  { key: 'chaya', name: 'Chaya', rate: 12 },
+  { key: 'cigarette', name: 'Cigarette', rate: 13 },
+  { key: 'cold boost', name: 'Cold Boost', rate: 50 },
+];
+
+export async function getExpenseRates(): Promise<ExpenseRateItem[]> {
+  try {
+    const r = await invoke<{ rates?: ExpenseRateItem[] | string }>('plugin:ultronvoice|expense_rates_get', {});
+    const raw = typeof r?.rates === 'string' ? JSON.parse(r.rates) : r?.rates;
+    if (Array.isArray(raw)) {
+      return raw
+        .filter((x): x is ExpenseRateItem => !!x && typeof x.name === 'string' && Number.isFinite(Number(x.rate)))
+        .map((x) => ({ key: String(x.key || x.name).toLowerCase(), name: String(x.name), rate: Number(x.rate) }));
+    }
+    return DEFAULT_EXPENSE_RATES;
+  } catch {
+    return DEFAULT_EXPENSE_RATES;
+  }
+}
+
+export async function setExpenseRates(rates: ExpenseRateItem[]): Promise<ExpenseRateItem[]> {
+  try {
+    const r = await invoke<{ ok?: boolean; rates?: ExpenseRateItem[] | string }>('plugin:ultronvoice|expense_rates_set', {
+      ratesJson: JSON.stringify(rates),
+    });
+    const raw = typeof r?.rates === 'string' ? JSON.parse(r.rates) : r?.rates;
+    if (Array.isArray(raw)) {
+      return raw.map((x) => ({ key: String(x.key || x.name).toLowerCase(), name: String(x.name), rate: Number(x.rate) }));
+    }
+    return rates;
+  } catch {
+    return rates;
+  }
+}
+
 export type NotifReaderConfig = {
   permissionGranted: boolean;
   enabled: boolean;

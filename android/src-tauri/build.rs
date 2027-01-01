@@ -52,6 +52,8 @@ fn main() {
                     "expenses_update",
                     "expenses_delete",
                     "expenses_clear",
+                    "expense_rates_get",
+                    "expense_rates_set",
                     "expense_spoken_summary",
                     "reminders_list",
                     "reminders_cancel",

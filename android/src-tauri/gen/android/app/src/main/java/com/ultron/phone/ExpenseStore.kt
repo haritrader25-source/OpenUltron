@@ -29,6 +29,7 @@ object ExpenseStore {
     private const val KEY_LAST_UTTERANCE_TS = "last_utterance_ts"
     private const val KEY_LAST_ACTION_TS = "last_expense_action_ts"
     private const val KEY_PENDING_CONFIRM = "pending_high_qty_confirm"
+    private const val KEY_ITEM_RATES = "item_rates_json"
     private const val PENDING_CONFIRM_TTL_MS = 5 * 60_000L
     private const val DEDUP_WINDOW_MS = 10_000L
     private const val DAY_START_HOUR = 4 // Night-shift boundary: 04:00 AM local time
@@ -36,14 +37,117 @@ object ExpenseStore {
     const val MAX_STRICT_QTY = 10.0 // cigarette / chaya sanity guard
     private val lock = Any()
 
-    // Permanent default unit prices (NEVER auto-updated by explicit rate overrides like "15 nte chaya").
+    data class ItemRate(
+        val key: String,
+        val name: String,
+        val rate: Double,
+    )
+
+    // Built-in default unit prices (used until user customizes Item rates in Settings).
     private val DEFAULT_UNIT_PRICES: Map<String, Double> = mapOf(
         "chaya" to 12.0,
         "cigarette" to 13.0,
+        "cold boost" to 50.0,
+    )
+
+    private val DEFAULT_ITEM_RATES: List<ItemRate> = listOf(
+        ItemRate("chaya", "Chaya", 12.0),
+        ItemRate("cigarette", "Cigarette", 13.0),
+        ItemRate("cold boost", "Cold Boost", 50.0),
     )
 
     fun defaultUnitPrice(canonical: String): Double? =
         DEFAULT_UNIT_PRICES[canonical.trim().lowercase(Locale.ROOT)]
+
+    fun getItemRates(context: Context): List<ItemRate> {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.contains(KEY_ITEM_RATES)) return DEFAULT_ITEM_RATES
+            val raw = prefs.getString(KEY_ITEM_RATES, "") ?: ""
+            if (raw.isBlank()) return DEFAULT_ITEM_RATES
+            val arr = try { JSONArray(raw) } catch (_: Exception) { return DEFAULT_ITEM_RATES }
+            val out = mutableListOf<ItemRate>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").trim()
+                val rawKey = o.optString("key", name).trim().lowercase(Locale.ROOT)
+                val key = findCanonicalSpec(rawKey)?.canonical ?: rawKey
+                val rate = o.optDouble("rate", -1.0)
+                if (key.isEmpty() || name.isEmpty() || !rate.isFinite() || rate < 0.0) continue
+                if (seen.add(key)) {
+                    out.add(ItemRate(key, name, Math.round(rate * 100.0) / 100.0))
+                }
+            }
+            return out
+        }
+    }
+
+    fun getItemRatesJson(context: Context): JSONArray {
+        val arr = JSONArray()
+        for (r in getItemRates(context)) {
+            arr.put(
+                JSONObject()
+                    .put("key", r.key)
+                    .put("name", r.name)
+                    .put("rate", r.rate)
+            )
+        }
+        return arr
+    }
+
+    fun setItemRatesFromJson(context: Context, ratesJson: String): JSONArray {
+        synchronized(lock) {
+            val arr = try { JSONArray(ratesJson) } catch (_: Exception) { JSONArray() }
+            val clean = mutableListOf<ItemRate>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").trim().take(40)
+                val rawKey = o.optString("key", name).trim().lowercase(Locale.ROOT)
+                val key = findCanonicalSpec(rawKey)?.canonical ?: cleanItemName(name).lowercase(Locale.ROOT).ifEmpty { rawKey }
+                val rate = o.optDouble("rate", -1.0)
+                if (key.isEmpty() || name.isEmpty() || !rate.isFinite() || rate < 0.0 || rate > 500_000.0) continue
+                val rounded = Math.round(rate * 100.0) / 100.0
+                if (seen.add(key)) {
+                    clean.add(ItemRate(key, name, rounded))
+                } else {
+                    val idx = clean.indexOfFirst { it.key == key }
+                    if (idx >= 0) clean[idx] = ItemRate(key, name, rounded)
+                }
+            }
+            val outArr = JSONArray()
+            for (r in clean) {
+                outArr.put(JSONObject().put("key", r.key).put("name", r.name).put("rate", r.rate))
+            }
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_ITEM_RATES, outArr.toString())
+                .commit()
+            Log.i(TAG, "expense:item_rates_saved count=${clean.size}")
+            return outArr
+        }
+    }
+
+    fun unitPriceForItem(context: Context?, canonical: String): Double? {
+        val key = canonical.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return null
+        if (context == null) return defaultUnitPrice(key)
+        return getItemRates(context).firstOrNull { it.key == key }?.rate
+    }
+
+    private fun findCustomRateMatch(context: Context?, raw: String): ItemRate? {
+        if (context == null) return null
+        val lower = raw.lowercase(Locale.ROOT)
+        return getItemRates(context)
+            .sortedByDescending { it.key.length }
+            .firstOrNull { r ->
+                val pat = Regex.escape(r.key)
+                val namePat = Regex.escape(r.name.lowercase(Locale.ROOT))
+                Regex("(?:^|\\s|[^\\p{L}\\p{N}])(?:$pat|$namePat)(?:$|\\s|[^\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(lower)
+            }
+    }
 
     data class ExpenseItem(
         val id: String,
@@ -779,6 +883,49 @@ object ExpenseStore {
         }
     }
 
+    /**
+     * Startup migration (idempotent): normalizes stored spelling variants in the expense DB
+     * so breakdown always groups by canonical name:
+     *   ciggerate/cigerette/cigrette/... -> Cigarette
+     *   chaaya/chaya/chai/tea -> Chaya
+     *   cold boos/cold boost/coldboost -> Cold Boost
+     */
+    fun migrateItemVariants(context: Context): Int {
+        synchronized(lock) {
+            val items = readAllRaw(context)
+            if (items.isEmpty()) return 0
+            val canonicalTitles = mapOf(
+                "cigarette" to ("Cigarette" to "smoke"),
+                "chaya" to ("Chaya" to "food"),
+                "cold boost" to ("Cold Boost" to "food"),
+            )
+            var changed = 0
+            val migrated = items.map { it ->
+                val probe = "${it.itemCanonical} ${it.itemOriginal} ${it.note}".trim()
+                val spec = findCanonicalSpec(probe)
+                val target = spec?.canonical?.let { c -> canonicalTitles[c]?.let { Triple(c, it.first, it.second) } }
+                if (target != null) {
+                    val (canon, title, cat) = target
+                    if (it.itemCanonical != canon || it.itemOriginal != title || it.note != canon || it.category != cat) {
+                        changed += 1
+                        it.copy(
+                            itemCanonical = canon,
+                            itemOriginal = title,
+                            note = canon,
+                            category = cat,
+                        )
+                    } else it
+                } else it
+            }
+            if (changed > 0) {
+                writeAllRaw(context, migrated)
+                Log.i(TAG, "expense:migrated_variants count=$changed")
+                LocalActivityLog.append(context, "expense_migrate", "migrated=$changed")
+            }
+            return changed
+        }
+    }
+
     fun applyAmountCorrection(
         context: Context,
         newAmount: Double,
@@ -1044,7 +1191,7 @@ object ExpenseStore {
     fun isConfirmNo(text: String): Boolean = CONFIRM_NO_RE.matches(normalize(text))
 
     fun lastUnitPriceForItem(context: Context, canonical: String): Double {
-        defaultUnitPrice(canonical)?.let { return it }
+        unitPriceForItem(context, canonical)?.let { return it }
         synchronized(lock) {
             val last = readAllRaw(context)
                 .filter { it.itemCanonical.equals(canonical, ignoreCase = true) && it.amount > 0.0 }
@@ -1301,7 +1448,7 @@ object ExpenseStore {
         if (amtMatch != null) work = work.replace(amtMatch.value, " ")
         val rem = ANY_NUMBER_RE.findAll(work).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
 
-        val defaultRate = defaultUnitPrice(canonical)
+        val defaultRate = unitPriceForItem(context, canonical)
         val qty: Double?
         val amount: Double
         when {
@@ -1364,7 +1511,7 @@ object ExpenseStore {
         // Detect optional named item target (using fuzzy canonical matching!).
         val namedSpec = findCanonicalSpec(rawNorm)
         val targetCanonical = namedSpec?.canonical
-        val defaultRate = targetCanonical?.let { defaultUnitPrice(it) }
+        val defaultRate = targetCanonical?.let { unitPriceForItem(context, it) }
 
         // 1. "change/update/make last to 15"
         CHANGE_LAST_EXPENSE_RE.matchEntire(text)?.let { m ->
@@ -1766,7 +1913,7 @@ object ExpenseStore {
         return out
     }
 
-    private fun parseClause(clauseRaw: String): ParsedExpense? {
+    private fun parseClause(clauseRaw: String, context: Context? = null): ParsedExpense? {
         val raw = normalize(clauseRaw)
         if (raw.isEmpty() || BLOCK_NON_EXPENSE_RE.containsMatchIn(raw)) return null
         if (raw.endsWith("?") || QUESTION_CUE_RE.containsMatchIn(raw)) return null
@@ -1775,9 +1922,10 @@ object ExpenseStore {
         val preNorm = normalizeRateWords(normalizeQuantityWords(raw))
         val withNums = replaceWordNumbers(preNorm)
         val matchedSpec = findCanonicalSpec(raw)
+        val customMatch = if (matchedSpec == null) findCustomRateMatch(context, raw) else null
         val hasSpendVerb = CONSUME_OR_SPEND_VERB_RE.containsMatchIn(raw)
         val hasQtyWord = QTY_WORD_CUE_RE.containsMatchIn(raw)
-        val defaultRate = matchedSpec?.let { defaultUnitPrice(it.canonical) }
+        val defaultRate = matchedSpec?.let { unitPriceForItem(context, it.canonical) } ?: customMatch?.rate
 
         // Petrol special handling: "Petrol 2 litre adichu 210 roopa" OR "Petrol 200 nu adichu" (qty=null).
         if (matchedSpec?.canonical == "petrol") {
@@ -1842,7 +1990,9 @@ object ExpenseStore {
         val remainingNums = ANY_NUMBER_RE.findAll(work).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
         val firstNumPos = ANY_NUMBER_RE.find(work)?.range?.first
         val itemPos = matchedSpec?.pattern?.find(work)?.range?.first
+            ?: customMatch?.let { work.indexOf(it.key, ignoreCase = true).takeIf { i -> i >= 0 } ?: work.indexOf(it.name, ignoreCase = true).takeIf { i -> i >= 0 } }
         val numBeforeItem = firstNumPos != null && itemPos != null && firstNumPos < itemPos
+        val hasKnownItem = matchedSpec != null || customMatch != null
 
         val qty: Double
         val amount: Double
@@ -1868,20 +2018,20 @@ object ExpenseStore {
                 if (qty >= 2.0) unitPriceUsed = amount / qty
             }
             // Case D: Explicit quantity marker ("ചായ രണ്ടെണ്ണം", "Add cigarette 13 randennam" -> NUMBER is unit price, qty-word is qty!).
-            explicitQty != null && matchedSpec != null -> {
+            explicitQty != null && hasKnownItem -> {
                 qty = explicitQty!!
                 val unit = remainingNums.singleOrNull()?.takeIf { it > 0.0 } ?: defaultRate ?: 0.0
                 unitPriceUsed = if (unit > 0.0) unit else null
                 amount = unit * qty
             }
             // Case E: 2+ bare numbers ("2 chaya 24" -> qty=2, amount=24 total).
-            remainingNums.size >= 2 && matchedSpec != null -> {
+            remainingNums.size >= 2 && hasKnownItem -> {
                 qty = remainingNums[0].takeIf { it in 1.0..50.0 } ?: 1.0
                 amount = remainingNums.last()
                 if (qty >= 2.0) unitPriceUsed = amount / qty
             }
             // Case F: 1 bare number with NO currency ("രണ്ട് ചായ", "മൂന്ന് സിഗരറ്റ്", "ചായ 2", "chaya 15").
-            remainingNums.size == 1 && matchedSpec != null -> {
+            remainingNums.size == 1 && hasKnownItem -> {
                 val n = remainingNums[0]
                 val isSmallInt = n in 1.0..9.0 && n == n.toLong().toDouble()
                 val wordCount = withNums.split(Regex("\\s+")).size
@@ -1902,7 +2052,7 @@ object ExpenseStore {
             }
             // Case G (BUG 1 fix): Neither qty nor amount -> SAVE ONLY if explicit verb ("chaya kudichu") OR qty word ("oru chaya", "oru cigerette").
             // NEVER save bare "Innathe chaya" / "chaya" without verb/qty/amount!
-            remainingNums.isEmpty() && matchedSpec != null && (hasSpendVerb || hasQtyWord) -> {
+            remainingNums.isEmpty() && hasKnownItem && (hasSpendVerb || hasQtyWord) -> {
                 qty = explicitQty ?: 1.0
                 val unit = defaultRate ?: 0.0
                 unitPriceUsed = if (unit > 0.0) unit else null
@@ -1913,21 +2063,23 @@ object ExpenseStore {
         }
 
         if (amount < 0.0 || amount > 500_000.0) return null
-        if (explicitAmount == null && rateOverride == null && explicitQty == null && !hasSpendVerb && !hasQtyWord && matchedSpec == null) return null
+        if (explicitAmount == null && rateOverride == null && explicitQty == null && !hasSpendVerb && !hasQtyWord && !hasKnownItem) return null
 
-        val (canonical, category, uncountable) = if (matchedSpec != null) {
-            Triple(matchedSpec.canonical, matchedSpec.category, matchedSpec.uncountableDefault)
-        } else {
-            val cleaned = cleanItemName(work)
-            if (cleaned.length < 2) return null
-            canonicalizeItem(cleaned)
+        val (canonical, category, uncountable) = when {
+            matchedSpec != null -> Triple(matchedSpec.canonical, matchedSpec.category, matchedSpec.uncountableDefault)
+            customMatch != null -> canonicalizeItem(customMatch.key)
+            else -> {
+                val cleaned = cleanItemName(work)
+                if (cleaned.length < 2) return null
+                canonicalizeItem(cleaned)
+            }
         }
 
         // Rule 2: Never store full sentence as item name; clean fillers from itemOriginal too.
-        val cleanOrig = if (matchedSpec != null) {
-            cleanItemName(raw).ifEmpty { canonical }.take(60)
-        } else {
-            cleanItemName(work).ifEmpty { canonical }.take(60)
+        val cleanOrig = when {
+            matchedSpec != null -> cleanItemName(raw).ifEmpty { canonical }.take(60)
+            customMatch != null -> customMatch.name.take(60)
+            else -> cleanItemName(work).ifEmpty { canonical }.take(60)
         }
 
         val finalQty = if (uncountable) null else qty
@@ -1944,7 +2096,7 @@ object ExpenseStore {
     }
 
     /** Multi-item parser: handles mixed-price sentences, fused qty words, rate overrides, defaults, and multi-item saves. */
-    fun parseExpenses(raw: String): List<ParsedExpense> {
+    fun parseExpenses(raw: String, context: Context? = null): List<ParsedExpense> {
         val text = normalize(raw)
         if (text.isEmpty() || text.length > 260) return emptyList()
         if (BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return emptyList()
@@ -1960,9 +2112,9 @@ object ExpenseStore {
         // Mixed-price single item (e.g. "Randu chaya, onnu 12 onnu 15") must be parsed BEFORE comma splitting.
         parseMixedPriceSentence(text)?.let { return listOf(it) }
 
-        return splitExpenseClauses(text).mapNotNull { parseClause(it) }
+        return splitExpenseClauses(text).mapNotNull { parseClause(it, context) }
     }
 
     /** Back-compat single-expense parser. */
-    fun parseExpense(raw: String): ParsedExpense? = parseExpenses(raw).firstOrNull()
+    fun parseExpense(raw: String, context: Context? = null): ParsedExpense? = parseExpenses(raw, context).firstOrNull()
 }
