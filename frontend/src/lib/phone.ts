@@ -688,7 +688,18 @@ export async function saveBriefingConfig(cfg: BriefingConfig): Promise<BriefingC
   return invoke<BriefingConfig>('plugin:ultronvoice|daily_briefing_config_set', cfg);
 }
 
-export type ExpenseItem = { id: string; amount: number; category: string; date: string; note: string; ts: number };
+export type ExpenseItem = {
+  id: string;
+  amount: number;
+  category: string;
+  date: string;
+  note: string;
+  ts: number;
+  item_canonical?: string;
+  item_original?: string;
+  qty?: number | null;
+  unit?: string;
+};
 export type ExpenseSummary = {
   month: string;
   total: number;
@@ -766,8 +777,19 @@ export async function addExpense(amount: number, category: string, note: string,
   return invoke<{ ok: boolean; id: string; category: string }>('plugin:ultronvoice|expenses_add', { amount, category, note, date });
 }
 
-export async function updateExpense(id: string, amount: number, category: string, note: string, date: string): Promise<{ ok: boolean }> {
-  return invoke<{ ok: boolean }>('plugin:ultronvoice|expenses_update', { id, amount, category, note, date });
+export async function updateExpense(
+  id: string,
+  amount: number,
+  category: string,
+  note: string,
+  date: string,
+  qty?: number | null,
+  ts?: number,
+): Promise<{ ok: boolean }> {
+  const payload: Record<string, unknown> = { id, amount, category, note, date };
+  if (typeof qty === 'number' && Number.isFinite(qty) && qty >= 0) payload.qty = qty;
+  if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) payload.ts = Math.round(ts);
+  return invoke<{ ok: boolean }>('plugin:ultronvoice|expenses_update', payload);
 }
 
 export async function deleteExpense(id: string): Promise<{ ok: boolean }> {

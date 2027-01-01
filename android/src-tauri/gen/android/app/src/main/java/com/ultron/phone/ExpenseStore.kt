@@ -745,7 +745,16 @@ object ExpenseStore {
         }
     }
 
-    fun update(context: Context, id: String, amount: Double, category: String, note: String, date: String): Boolean {
+    fun update(
+        context: Context,
+        id: String,
+        amount: Double,
+        category: String,
+        note: String,
+        date: String,
+        qty: Double? = null,
+        ts: Long? = null,
+    ): Boolean {
         synchronized(lock) {
             val items = readAllRaw(context)
             val idx = items.indexOfFirst { it.id == id }
@@ -759,10 +768,12 @@ object ExpenseStore {
                 date = date.trim().ifEmpty { old.date },
                 itemCanonical = if (note.isNotBlank()) canon else old.itemCanonical,
                 itemOriginal = if (note.isNotBlank()) note.trim().take(120) else old.itemOriginal,
+                qty = if (qty != null && qty >= 0.0) qty else old.qty,
+                ts = if (ts != null && ts > 0L) ts else old.ts,
             )
             writeAllRaw(context, items)
             markExpenseAction(context)
-            Log.i(TAG, "expense:updated id=$id amount=${formatAmount(items[idx].amount)}")
+            Log.i(TAG, "expense:updated id=$id amount=${formatAmount(items[idx].amount)} qty=${items[idx].qty ?: "null"}")
             LocalActivityLog.append(context, "expense_edit", "id=$id amount=${formatAmount(items[idx].amount)} cat=${items[idx].category}")
             return true
         }

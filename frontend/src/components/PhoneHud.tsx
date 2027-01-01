@@ -491,7 +491,7 @@ const CSS = `
 .jv-phone button:active{opacity:.65}
 .jv-phone .jv-grid{display:none}
 .ph{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;
-  padding:max(env(safe-area-inset-top),36px) 0 max(env(safe-area-inset-bottom),20px)}
+  padding:max(env(safe-area-inset-top),36px) 0 calc(66px + max(env(safe-area-inset-bottom),12px))}
 .ph>*{position:relative}
 .ph-aura{position:absolute!important;inset:0;z-index:-1;pointer-events:none;overflow:hidden;transition:opacity .8s;opacity:.55}
 .ph-aura::before,.ph-aura::after{content:"";position:absolute;width:130vw;height:62vh;left:-15vw;bottom:-34vh;border-radius:50%;will-change:transform;
@@ -593,7 +593,7 @@ const CSS = `
 .ph-seeing .ph-say{margin:0 14px 78px;padding:16px 20px;border-radius:26px;background:rgba(14,4,4,.78);text-align:left;align-items:flex-start}
 .ph-seeing .ph-head{max-width:none;font-size:18px;line-height:1.42;font-weight:400;letter-spacing:0;max-height:30dvh;text-wrap:pretty}
 .ph-seeing .ph-note{margin:0;padding:0;background:none}
-.jv-phone .jv-drawer{width:100%;border:0;background:#0d0404;gap:22px;padding:max(env(safe-area-inset-top),36px) 20px max(env(safe-area-inset-bottom),28px)}
+.jv-phone .jv-drawer{width:100%;border:0;background:#0d0404;gap:22px;padding:max(env(safe-area-inset-top),36px) 20px calc(76px + max(env(safe-area-inset-bottom),16px))}
 .jv-phone .jv-drawer h2{font:400 28px/1 "Geist Variable",sans-serif;letter-spacing:-.02em;text-transform:none;color:var(--text)}
 .jv-phone .jv-drawer label,.jv-phone .jv-drawer fieldset{font-size:15px}
 .jv-phone .jv-drawer legend{font-size:18px;font-weight:500;color:var(--text);margin-bottom:12px}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
+import { ChevronDown, Crosshair, Eye, History, LayoutGrid, MessageSquare, Mic, MicOff, Send, Settings2, Square, Wallet, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, cancelTimer, checkLink, checkPrivateUpdate, clearConversationContext, clearLocalActivityLog, consumeLockedChat, fetchHistory, getBatteryStatus, getConversationContext, getDailyBriefingDual, getExpenseSpokenSummaryDual, getLocalActivityLog, getLongTermMemoryPrompt, getTimerStatus, getWakeStatus, hub, isSynced, launchMedia, listenOnceDetailed, loadLink, logTurn, onPhone, planMediaCommand, recordConversationTurn, requestExactAlarmPermission, requestIgnoreBatteryOptimization, requestOverlayPermission, resumeWakeWord, routeLocalCommand, runDailyAutoBackup, saveLink, setWakeSensitivity, shownLook, speakNative, startWakeWord, stopNative, stopWakeWord, type Cam, type LocalActivityEntry, type PhoneLink, type WakeSensitivityLevel, type WakeStatus } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -17,6 +17,7 @@ import { UltronTour, VOICE } from '../components/UltronTour';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { WakeCalibration } from '../components/WakeCalibration';
 import { AppUpdateBackup } from '../components/AppUpdateBackup';
+import { ExpensePage } from '../components/ExpensePage';
 import { ExpensesModal } from '../components/ExpensesModal';
 import { PhoneExtrasSettings } from '../components/PhoneExtrasSettings';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
@@ -404,6 +405,8 @@ export function UltronPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
   const [showExpenses, setShowExpenses] = useState(false);
+  const [showExpensePage, setShowExpensePage] = useState(false);
+  const [expenseRefreshKey, setExpenseRefreshKey] = useState(0);
   const [timerEndAtMs, setTimerEndAtMs] = useState(0);
   const [timerRemSec, setTimerRemSec] = useState(0);
   const refreshTimer = useCallback(() => {
@@ -501,7 +504,7 @@ export function UltronPage() {
   const [scan, setScan] = useState(false); // reading the PC's link code
   const [sheet, setSheet] = useState<Sheet | null>(null);
   // Phone: something covers the whole screen, so the orb or humanoid behind it stops drawing (GPU, battery).
-  const covered = onPhone() && (vision || scan || showSettings || !!setup);
+  const covered = onPhone() && (vision || scan || showSettings || showExpensePage || !!setup);
   const coveredRef = useRef(covered);
   coveredRef.current = covered;
   const visionRef = useRef(false);
@@ -1310,6 +1313,7 @@ export function UltronPage() {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
           if (local.intent?.startsWith('tool_timer')) refreshTimer();
+          if (local.intent?.startsWith('tool_expense')) setExpenseRefreshKey((k) => k + 1);
         }
         say({ role: 'ultron', text: toDisplayMalayalam(local.reply) });
         go('speaking');
@@ -2061,8 +2065,14 @@ export function UltronPage() {
     void respond(t);
   };
   const openExpensesWithSpeech = () => {
-    setShowExpenses(true);
-    if (!onPhone()) return;
+    if (onPhone()) {
+      setShowSettings(false);
+      setShowExpensePage(true);
+      setExpenseRefreshKey((k) => k + 1);
+    } else {
+      setShowExpenses(true);
+      return;
+    }
     void getExpenseSpokenSummaryDual().then((summary) => {
       if (!summary.text && !summary.speech) return;
       const displayText = toDisplayMalayalam(summary.text || summary.speech);
@@ -3466,6 +3476,98 @@ export function UltronPage() {
           onStatus={setWakeStatus}
           onClose={() => setShowCalibration(false)}
         />
+      )}
+      {onPhone() && showExpensePage && !showSettings && (
+        <ExpensePage
+          refreshKey={expenseRefreshKey}
+          onGoChat={() => {
+            setShowExpensePage(false);
+            setShowSettings(false);
+          }}
+        />
+      )}
+      {onPhone() && !vision && !scan && !setup && (
+        <nav
+          aria-label="Main navigation"
+          style={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 25,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            alignItems: 'center',
+            paddingTop: 6,
+            paddingBottom: 'max(env(safe-area-inset-bottom), 10px)',
+            paddingLeft: 8,
+            paddingRight: 8,
+            background: 'rgba(13, 4, 4, 0.94)',
+            backdropFilter: 'blur(20px)',
+            borderTop: '1px solid var(--edge)',
+            fontFamily: '"Geist Variable", Roboto, system-ui, sans-serif',
+          }}
+        >
+          {(
+            [
+              {
+                id: 'chat',
+                label: 'Chat',
+                active: !showExpensePage && !showSettings,
+                Icon: MessageSquare,
+                onClick: () => {
+                  setShowExpensePage(false);
+                  setShowSettings(false);
+                },
+              },
+              {
+                id: 'expense',
+                label: 'Expense',
+                active: showExpensePage && !showSettings,
+                Icon: Wallet,
+                onClick: () => {
+                  setShowSettings(false);
+                  setShowExpensePage(true);
+                  setExpenseRefreshKey((k) => k + 1);
+                },
+              },
+              {
+                id: 'settings',
+                label: 'Settings',
+                active: showSettings,
+                Icon: Settings2,
+                onClick: () => {
+                  setShowExpensePage(false);
+                  setShowSettings(true);
+                },
+              },
+            ] as const
+          ).map(({ id, label, active, Icon, onClick }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={onClick}
+              aria-current={active ? 'page' : undefined}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 3,
+                height: 48,
+                border: 0,
+                background: 'none',
+                color: active ? 'var(--warm)' : 'var(--muted)',
+                fontSize: 11,
+                fontWeight: active ? 600 : 500,
+                letterSpacing: '0.02em',
+              }}
+            >
+              <Icon size={20} strokeWidth={active ? 2.2 : 1.8} aria-hidden />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
       )}
       {showExpenses && <ExpensesModal onClose={() => setShowExpenses(false)} />}
     </div>

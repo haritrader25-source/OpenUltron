@@ -160,6 +160,8 @@ class ExpenseUpdateArgs {
     var category: String = ""
     var note: String = ""
     var date: String = ""
+    var qty: Double = -1.0
+    var ts: Long = -1L
 }
 
 @InvokeArg
@@ -1535,7 +1537,16 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         } catch (_: Exception) {
             ExpenseUpdateArgs()
         }
-        val ok = ExpenseStore.update(activity, args.id, args.amount, args.category, args.note, args.date)
+        val ok = ExpenseStore.update(
+            activity,
+            args.id,
+            args.amount,
+            args.category,
+            args.note,
+            args.date,
+            qty = args.qty.takeIf { it >= 0.0 },
+            ts = args.ts.takeIf { it > 0L },
+        )
         invoke.resolve(JSObject().put("ok", ok))
     }
 

@@ -140,15 +140,17 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.23 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.24 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Fixed 3 remaining expense parser/DB bugs (LLM never saves/edits expenses):" \
-            "  - BUG 1: 'Innathe chaya' / 'Innu cigarette' (date prefix + item with no verb/qty/amount) now routes to QUERY_ITEM, never saved. Save requires verb (kudichu/valichu/kazhichu/add/cherkku), qty word (oru/randennam), or amount (roopa)." \
-            "  - BUG 2: Fuzzy canonical matching catches STT spelling variants ('cigerette', 'ciggerate', 'cigrette', 'chaaya', 'cold boos') and saves with fixed template: 'Save cheythu: cigarette 1 ennam, 13 roopa. Innathe aake X roopa.'" \
-            "  - BUG 3: 'Add cigarette 13 randennam' treats 13 as unit price and randennam as qty=2 (amount=26). '13 roopayude 2 cigarette' = qty=2, amount=26. Sanity guard lowered to qty>10 for cigarette/chaya. Named corrections ('13 cigarette alla, 13 roopayude 2 cigarette aanu', 'Cigarette alla, 2 cigarette aanu') edit ONLY that item's last entry (updating both qty and amount, leaving cold boost untouched) and report item + old->new + total." \
-            "- Total reply now clearly states entry count and grouped item list without mixing month total: 'Innu aake X roopa (N entry): ...'" \
-            "- Clear DB (Expenses > Clear DB + voice 'clear db') and all existing reminder, alarm, briefing, and timer features preserved." \
+            "- Added Expense page with bottom tab navigation: Chat | Expense | Settings (Chat stays default; existing Settings unchanged under Settings tab)." \
+            "- Daily / Weekly (Mon-Sun) / Monthly segmented views with < > period navigation, fresh DB queries (no cached totals), summary card (total, entry count, daily avg on weekly/monthly), and grouped item breakdown with share bars." \
+            "- Daily view: newest-first entries (time | item | qty ennam | amount roopa), tap to open Edit bottom sheet." \
+            "- Weekly view: Mon-Sun bar chart (today highlighted, amount on tap), clickable day list jumping to Daily view, and weekly item breakdown." \
+            "- Monthly view: per-day bar chart, top spending day ('Kooduthal chilavu: ...'), clickable week rows jumping to Weekly view, and monthly item breakdown." \
+            "- Edit bottom sheet: item name, qty stepper (- / +), amount + 'rate vechu calculate' button (qty does not auto-change amount), date/time, Save ('Update cheythu'), red Delete with confirm dialog ('Delete cheythu'), Cancel." \
+            "- Empty state ('Ee period-il chilavu onnum illa' + 'Chat-il add cheyyu' button)." \
+            "- Chat, voice, parser, and expense DB schema untouched (only optional qty/ts update support wired into existing update endpoint)." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
