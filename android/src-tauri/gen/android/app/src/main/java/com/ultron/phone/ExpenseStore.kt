@@ -32,6 +32,15 @@ object ExpenseStore {
     private const val DAY_START_HOUR = 4 // Night-shift boundary: 04:00 AM local time
     private val lock = Any()
 
+    // Permanent default unit prices (NEVER auto-updated by explicit rate overrides like "15 nte chaya").
+    private val DEFAULT_UNIT_PRICES: Map<String, Double> = mapOf(
+        "chaya" to 12.0,
+        "cigarette" to 13.0,
+    )
+
+    fun defaultUnitPrice(canonical: String): Double? =
+        DEFAULT_UNIT_PRICES[canonical.trim().lowercase(Locale.ROOT)]
+
     data class ExpenseItem(
         val id: String,
         val amount: Double,
@@ -53,6 +62,7 @@ object ExpenseStore {
         val itemOriginal: String = note,
         val qty: Double? = 1.0,
         val unit: String = "",
+        val unitPriceUsed: Double? = null,
     )
 
     data class DateRange(
@@ -166,7 +176,7 @@ object ExpenseStore {
         RegexOption.IGNORE_CASE
     )
     private val TODAY_QUERY_RE = Regex(
-        "\\b(?:innathe|innu|today'?s?)\\s*(?:total\\s*)?(?:chilav\\w*|chelav\\w*|expense\\w*|total|spent)|(?:total\\s*)?(?:chilav\\w*|chelav\\w*|expense\\w*)\\s*(?:ethra|total|today|innu)|ഇന്നത്തെ\\s*(?:ആകെ\\s*)?(?:ചിലവ്|ചെലവ്|എക്സ്പെൻസ്|ടോട്ടൽ)",
+        "\\b(?:innathe|innu|today'?s?)\\s*(?:total\\s*)?(?:chilav\\w*|chelav\\w*|expense\\w*|total|spent)|(?:total\\s*)?(?:chilav\\w*|chelav\\w*|expense\\w*)\\s*(?:ethra|total|today|innu)|^\\s*(?:total(?:\\s+expense)?\\s*(?:ethra|how\\s+much)?|innathe\\s+total)\\s*\\??\\s*$|ഇന്നത്തെ\\s*(?:ആകെ\\s*)?(?:ചിലവ്|ചെലവ്|എക്സ്പെൻസ്|ടോട്ടൽ|ആകെ)|^\\s*(?:ആകെ|ടോട്ടൽ)\\s*(?:എത്ര|ചിലവ്|ചെലവ്)?\\s*\\??\\s*$",
         RegexOption.IGNORE_CASE
     )
     private val WEEK_QUERY_RE = Regex(
@@ -619,6 +629,7 @@ object ExpenseStore {
         synchronized(lock) { readAllRaw(context).any { it.id == id } }
 
     fun lastUnitPriceForItem(context: Context, canonical: String): Double {
+        defaultUnitPrice(canonical)?.let { return it }
         synchronized(lock) {
             val last = readAllRaw(context)
                 .filter { it.itemCanonical.equals(canonical, ignoreCase = true) && it.amount > 0.0 }
@@ -820,12 +831,32 @@ object ExpenseStore {
             return if (useMl) "പെട്രോൾ $amt രൂപ$litrePart സേവ് ചെയ്തു. ഇന്നത്തെ ആകെ ചിലവ് $todayTotal രൂപ."
             else "Petrol $amt$litrePart save cheythu. Innathe total expense $todayTotal roopa."
         }
+        if (saved.size == 1) {
+            val it = saved[0]
+            val amt = formatAmount(it.amount)
+            val q = it.qty ?: 1.0
+            if (q >= 2.0 && it.amount > 0.0) {
+                val qtyStr = formatQty(q)
+                val unitRate = it.amount / q
+                val isExactUnit = Math.abs(unitRate - Math.round(unitRate)) < 0.01
+                val ratePart = if (isExactUnit) {
+                    val rStr = formatAmount(Math.round(unitRate).toDouble())
+                    if (useMl) " ($rStr വെച്ച്)" else " ($rStr vechu)"
+                } else ""
+                return if (useMl) "സേവ് ചെയ്തു: ${it.itemCanonical} $qtyStr എണ്ണം, $amt രൂപ$ratePart. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                else "Save cheythu: ${it.itemCanonical} $qtyStr ennam, $amt roopa$ratePart. Innathe total $todayTotal roopa."
+            }
+            return if (useMl) "സേവ് ചെയ്തു: ${it.itemCanonical} $amt രൂപ. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+            else "Save cheythu: ${it.itemCanonical} $amt roopa. Innathe total $todayTotal roopa."
+        }
         val listStr = saved.joinToString(", ") { it ->
             val amt = formatAmount(it.amount)
+            val q = it.qty
             when {
-                it.itemCanonical == "petrol" && it.unit == "litre" && it.qty != null -> "petrol ${formatQty(it.qty)}L $amt"
+                it.itemCanonical == "petrol" && it.unit == "litre" && q != null -> "petrol ${formatQty(q)}L $amt"
                 it.itemCanonical == "petrol" -> "petrol $amt"
-                it.amount <= 0.0 && it.qty != null -> "${it.itemCanonical} ${formatQty(it.qty)}"
+                q != null && q >= 2.0 -> if (useMl) "${it.itemCanonical} ${formatQty(q)} എണ്ണം $amt" else "${it.itemCanonical} ${formatQty(q)} ennam $amt"
+                it.amount <= 0.0 && q != null -> "${it.itemCanonical} ${formatQty(q)}"
                 else -> "${it.itemCanonical} $amt"
             }
         }
@@ -904,9 +935,13 @@ object ExpenseStore {
         val total = formatAmount(items.sumOf { it.amount })
         val listStr = items.joinToString(", ") {
             val amt = formatAmount(it.amount)
-            if (it.itemCanonical == "petrol" && it.unit == "litre" && it.qty != null) "petrol ${formatQty(it.qty)}L $amt"
-            else if (it.itemCanonical == "petrol") "petrol $amt"
-            else "${it.itemCanonical} $amt ${if (useMl) "രൂപ" else "₹"}"
+            val q = it.qty
+            when {
+                it.itemCanonical == "petrol" && it.unit == "litre" && q != null -> "petrol ${formatQty(q)}L $amt"
+                it.itemCanonical == "petrol" -> "petrol $amt"
+                q != null && q >= 2.0 -> if (useMl) "${it.itemCanonical} ${formatQty(q)} എണ്ണം $amt രൂപ" else "${it.itemCanonical} ${formatQty(q)} ennam $amt ₹"
+                else -> "${it.itemCanonical} $amt ${if (useMl) "രൂപ" else "₹"}"
+            }
         }
         return if (useMl) "ഇന്നത്തെ ചിലവുകൾ: $listStr. ആകെ $total രൂപ."
         else "Today's expenses: $listStr. Total ₹$total."
@@ -927,6 +962,89 @@ object ExpenseStore {
         val totalStr = formatAmount(total)
         return if (useMl) "ഇന്നത്തെ ചിലവ് $todayStr രൂപ. ഈ മാസം ആകെ $totalStr രൂപ ($count എൻട്രി): $bd."
         else "Today's expense is ₹$todayStr. This month's total is ₹$totalStr across $count entries: $bd."
+    }
+
+    // ------------------------------------------------------------ quantity / rate normalizers
+
+    private val FUSED_QTY_MAP: List<Pair<String, String>> = listOf(
+        "ഒരെണ്ണം" to "1 എണ്ണം", "ഒരെണ്ണെ" to "1 എണ്ണം", "ഒരുണ്ണം" to "1 എണ്ണം",
+        "രണ്ടെണ്ണം" to "2 എണ്ണം", "രണ്ടെണ്ണെ" to "2 എണ്ണം", "രണ്ട്ണ്ണം" to "2 എണ്ണം",
+        "മൂന്നെണ്ണം" to "3 എണ്ണം", "മൂന്നെണ്ണെ" to "3 എണ്ണം", "മുന്നെണ്ണം" to "3 എണ്ണം",
+        "നാലെണ്ണം" to "4 എണ്ണം", "നാലെണ്ണെ" to "4 എണ്ണം",
+        "അഞ്ചെണ്ണം" to "5 എണ്ണം", "അഞ്ചെണ്ണെ" to "5 എണ്ണം",
+        "ആറെണ്ണം" to "6 എണ്ണം", "ഏഴെണ്ണം" to "7 എണ്ണം", "എട്ടെണ്ണം" to "8 എണ്ണം",
+        "ഒമ്പതെണ്ണം" to "9 എണ്ണം", "ഒൻപതെണ്ണം" to "9 എണ്ണം", "പത്തെണ്ണം" to "10 എണ്ണം",
+        "orennam" to "1 ennam", "orenam" to "1 ennam", "oruenam" to "1 ennam",
+        "randennam" to "2 ennam", "randenam" to "2 ennam",
+        "moonennam" to "3 ennam", "moonnenam" to "3 ennam", "moonnam" to "3 ennam",
+        "naalennam" to "4 ennam", "nalennam" to "4 ennam",
+        "anjennam" to "5 ennam", "aarennam" to "6 ennam", "ezhennam" to "7 ennam",
+        "ettennam" to "8 ennam", "onpathennam" to "9 ennam", "ombathennam" to "9 ennam",
+        "pathennam" to "10 ennam",
+    )
+
+    private val RATE_GENITIVE_MAP: List<Pair<String, String>> = listOf(
+        "ഇരുപതിന്റെ" to "20 nte", "ഇരുപത്തിന്റെ" to "20 nte",
+        "പതിനെട്ടിന്റെ" to "18 nte", "പതിനാറിന്റെ" to "16 nte",
+        "പതിനഞ്ചിന്റെ" to "15 nte", "പതിനാലിന്റെ" to "14 nte",
+        "പതിമൂന്നിന്റെ" to "13 nte", "പന്ത്രണ്ടിന്റെ" to "12 nte",
+        "പത്തിന്റെ" to "10 nte", "അഞ്ചിന്റെ" to "5 nte",
+        "പതിനഞ്ചുരൂപയുടെ" to "15 nte", "പന്ത്രണ്ടുരൂപയുടെ" to "12 nte",
+    )
+
+    private val QTY_ENNAM_RE = Regex(
+        "(?<!\\d)(\\d{1,3}(?:\\.\\d{1,2})?)\\s*(?:ennam|enam|എണ്ണം|എണ്ണെ|nos?|pcs?|pieces?)(?![\\p{L}\\p{M}])",
+        RegexOption.IGNORE_CASE
+    )
+    private val RATE_NTE_RE = Regex(
+        "(?<!\\d)(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(?:nte|inte|ന്റെ|ിന്റെ|രൂപയുടെ|roopayude)(?![\\p{L}\\p{M}])",
+        RegexOption.IGNORE_CASE
+    )
+    private val PER_PIECE_RATE_RE = Regex(
+        "(?<!\\d)(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(?:roopa\\w*|rupa|rupees?|rs\\.?|inr|രൂപ\\S*)?\\s*(?:vechu|vech|veetham|each|per\\s+piece|വെച്ച്|വെച്ചു|വീതം)",
+        RegexOption.IGNORE_CASE
+    )
+    private val SPECIAL_CHAYA_RE = Regex(
+        "\\bspecial\\s+(?:cha+ya|chai|tea)\\b|സ്പെഷ്യൽ\\s*ചായ",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun normalizeQuantityWords(text: String): String {
+        var out = text
+        for ((src, dst) in FUSED_QTY_MAP) {
+            out = out.replace(src, dst, ignoreCase = true)
+        }
+        return out
+    }
+
+    private fun normalizeRateWords(text: String): String {
+        var out = text
+        for ((src, dst) in RATE_GENITIVE_MAP) {
+            out = out.replace(src, dst, ignoreCase = true)
+        }
+        return out
+    }
+
+    /** Handles mixed-price single-item sentences like "Randu chaya, onnu 12 onnu 15" -> qty=2, amount=27. */
+    private fun parseMixedPriceSentence(raw: String): ParsedExpense? {
+        val text = normalizeQuantityWords(normalize(raw))
+        val withNums = replaceWordNumbers(text)
+        val spec = CANONICAL_ITEMS.firstOrNull { it.pattern.containsMatchIn(text) && !it.uncountableDefault } ?: return null
+        val onnuPriceRe = Regex("(?:^|[\\s,])(?:1|onnu|ഒന്ന്)\\s+(\\d{1,4}(?:\\.\\d{1,2})?)(?:\\s*(?:roopa\\w*|രൂപ\\S*|nte|ന്റെ))?(?=\\s|$|,)", RegexOption.IGNORE_CASE)
+        val pairs = onnuPriceRe.findAll(withNums).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
+        if (pairs.size < 2) return null
+        val totalAmt = pairs.sum()
+        val qty = pairs.size.toDouble()
+        return ParsedExpense(
+            amount = Math.round(totalAmt * 100.0) / 100.0,
+            category = spec.category,
+            note = spec.canonical,
+            itemCanonical = spec.canonical,
+            itemOriginal = raw.take(60),
+            qty = qty,
+            unit = "",
+            unitPriceUsed = null,
+        )
     }
 
     // ------------------------------------------------------------ multi-item parser
@@ -957,9 +1075,11 @@ object ExpenseStore {
         if (raw.endsWith("?") || QUESTION_CUE_RE.containsMatchIn(raw)) return null
         if (isProfitQuery(raw) || isDeleteLastQuery(raw) || isTodayListQuery(raw)) return null
 
-        val withNums = replaceWordNumbers(raw)
+        val preNorm = normalizeRateWords(normalizeQuantityWords(raw))
+        val withNums = replaceWordNumbers(preNorm)
         val matchedSpec = CANONICAL_ITEMS.firstOrNull { it.pattern.containsMatchIn(raw) }
         val hasSpendVerb = CONSUME_OR_SPEND_VERB_RE.containsMatchIn(raw)
+        val defaultRate = matchedSpec?.let { defaultUnitPrice(it.canonical) }
 
         // Petrol special handling: "Petrol 2 litre adichu 210 roopa" OR "Petrol 200 nu adichu" (qty=null).
         if (matchedSpec?.canonical == "petrol") {
@@ -979,7 +1099,6 @@ object ExpenseStore {
             val amtVal = (amtCurr?.groupValues?.get(1)?.ifEmpty { amtCurr.groupValues[2] }?.toDoubleOrNull())
                 ?: ANY_NUMBER_RE.find(work)?.groupValues?.get(1)?.toDoubleOrNull()
             if (amtVal == null && qty == null) {
-                // "petrol adichu" with no amount/litre
                 return if (hasSpendVerb) ParsedExpense(0.0, "fuel", "petrol", "petrol", "petrol", qty = null, unit = "") else null
             }
             val finalAmt = (amtVal ?: 0.0).coerceIn(0.0, 500_000.0)
@@ -987,64 +1106,122 @@ object ExpenseStore {
             return ParsedExpense(finalAmt, "fuel", note, "petrol", "petrol", qty = qty, unit = unit)
         }
 
-        // Amount extraction (prefer explicit currency/dative match).
-        val amtCurrMatch = AMOUNT_WITH_CURRENCY_RE.find(withNums)
+        // 1. Extract explicit QUANTITY markers ("2 എണ്ണം", "2 ennam", fused "രണ്ടെണ്ണം" -> "2 എണ്ണം").
+        //    NEVER treat a QTY_ENNAM_RE match as an amount!
+        var work = withNums
+        var explicitQty: Double? = null
+        QTY_ENNAM_RE.find(work)?.let { m ->
+            val q = m.groupValues[1].toDoubleOrNull()
+            if (q != null && q in 0.5..100.0) explicitQty = q
+            work = work.replace(m.value, " ")
+        }
+
+        // 2. Extract explicit per-piece rate ("12 രൂപ വെച്ച്" / "12 vechu").
+        var perPieceRate: Double? = null
+        PER_PIECE_RATE_RE.find(work)?.let { m ->
+            val r = m.groupValues[1].toDoubleOrNull()
+            if (r != null && r > 0.0 && r <= 50_000.0) perPieceRate = r
+            work = work.replace(m.value, " ")
+        }
+
+        // 3. Extract explicit rate override ("15 nte chaya", "പതിനഞ്ചിന്റെ ചായ", "special chaya").
+        var nteRate: Double? = null
+        RATE_NTE_RE.find(work)?.let { m ->
+            val r = m.groupValues[1].toDoubleOrNull()
+            if (r != null && r > 0.0 && r <= 50_000.0) nteRate = r
+            work = work.replace(m.value, " ")
+        }
+        val specialChayaRate = if (matchedSpec?.canonical == "chaya" && SPECIAL_CHAYA_RE.containsMatchIn(raw)) 15.0 else null
+        val rateOverride: Double? = perPieceRate ?: nteRate ?: specialChayaRate
+
+        // 4. Extract explicit total amount ("12 രൂപ", "15 roopa", "24 rs").
+        val amtCurrMatch = AMOUNT_WITH_CURRENCY_RE.find(work)
         val explicitAmount: Double? = amtCurrMatch?.let { m ->
             m.groupValues[1].ifEmpty { m.groupValues[2] }.toDoubleOrNull()
         }
-        val numRemovedForQty = if (amtCurrMatch != null) withNums.replace(amtCurrMatch.value, " ") else withNums
-        val allNumsLeft = ANY_NUMBER_RE.findAll(numRemovedForQty).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
+        if (amtCurrMatch != null) work = work.replace(amtCurrMatch.value, " ")
 
-        val amount: Double?
-        val qty: Double?
-        if (explicitAmount != null) {
-            amount = explicitAmount
-            // Leading number before item is total qty (e.g. "രണ്ട് ചായ 24 രൂപ" -> qty=2, amount=24 total).
-            qty = allNumsLeft.firstOrNull { it > 0.0 && it <= 50.0 } ?: 1.0
-        } else {
-            val allNums = ANY_NUMBER_RE.findAll(withNums).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
-            when {
-                allNums.size >= 2 -> {
-                    // e.g. "2 chaya 24" -> qty=2, amount=24
-                    qty = allNums[0].takeIf { it > 0.0 && it <= 50.0 } ?: 1.0
-                    amount = allNums.last()
-                }
-                allNums.size == 1 && matchedSpec != null -> {
-                    // Short "<item> <amount>" like "chaya 12" or "petrol 200"
-                    val n = allNums[0]
-                    val wordCount = withNums.split(Regex("\\s+")).size
-                    if (n <= 5.0 && hasSpendVerb && !Regex("രൂപ|roopa|rs|inr|₹|nu\\b|ന്|നു", RegexOption.IGNORE_CASE).containsMatchIn(raw)) {
-                        // e.g. "1 cigarette valichu" -> qty=1, amount=0
-                        qty = n
-                        amount = 0.0
-                    } else if (hasSpendVerb || wordCount <= 4) {
-                        qty = 1.0
-                        amount = n
-                    } else {
-                        return null
-                    }
-                }
-                allNums.isEmpty() && matchedSpec != null && hasSpendVerb -> {
-                    // Amount-less item save: "ചായ കുടിച്ചു" -> qty=1, amount=0 (never ask!)
-                    qty = 1.0
-                    amount = 0.0
-                }
-                else -> return null
+        val remainingNums = ANY_NUMBER_RE.findAll(work).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
+        val firstNumPos = ANY_NUMBER_RE.find(work)?.range?.first
+        val itemPos = matchedSpec?.pattern?.find(work)?.range?.first
+        val numBeforeItem = firstNumPos != null && itemPos != null && firstNumPos < itemPos
+
+        val qty: Double
+        val amount: Double
+        var unitPriceUsed: Double? = null
+
+        when {
+            // Case A: Explicit per-piece rate ("2 chaya 12 roopa vechu" -> 2 * 12 = 24).
+            perPieceRate != null -> {
+                qty = explicitQty ?: remainingNums.firstOrNull { it in 1.0..100.0 } ?: 1.0
+                unitPriceUsed = perPieceRate
+                amount = qty * perPieceRate!!
             }
+            // Case B: Explicit rate override ("15 nte chaya", "Randu 15 nte chaya", "special chaya").
+            rateOverride != null && explicitAmount == null -> {
+                qty = explicitQty ?: remainingNums.firstOrNull { it in 1.0..100.0 } ?: 1.0
+                unitPriceUsed = rateOverride
+                amount = qty * rateOverride
+            }
+            // Case C: Explicit total amount ("രണ്ട് ചായ 24 രൂപ" -> qty=2, amount=24; "chaya 15 roopa" -> qty=1, amount=15).
+            explicitAmount != null -> {
+                qty = explicitQty ?: remainingNums.firstOrNull { it in 1.0..50.0 } ?: 1.0
+                amount = explicitAmount
+                if (qty >= 2.0) unitPriceUsed = amount / qty
+            }
+            // Case D: Explicit quantity ONLY ("ചായ രണ്ടെണ്ണം", "Chaaya randennam", "2 chaya ennam") -> unitPrice * qty!
+            explicitQty != null && matchedSpec != null -> {
+                qty = explicitQty!!
+                val unit = defaultRate ?: 0.0
+                unitPriceUsed = if (unit > 0.0) unit else null
+                amount = unit * qty
+            }
+            // Case E: 2+ bare numbers ("2 chaya 24" -> qty=2, amount=24 total).
+            remainingNums.size >= 2 && matchedSpec != null -> {
+                qty = remainingNums[0].takeIf { it in 1.0..50.0 } ?: 1.0
+                amount = remainingNums.last()
+                if (qty >= 2.0) unitPriceUsed = amount / qty
+            }
+            // Case F: 1 bare number with NO currency ("രണ്ട് ചായ", "മൂന്ന് സിഗരറ്റ്", "ചായ 2", "chaya 15").
+            remainingNums.size == 1 && matchedSpec != null -> {
+                val n = remainingNums[0]
+                val isSmallInt = n in 1.0..9.0 && n == n.toLong().toDouble()
+                val wordCount = withNums.split(Regex("\\s+")).size
+                if (defaultRate != null && (numBeforeItem || isSmallInt)) {
+                    // Treat as QUANTITY, never amount! ("രണ്ട് ചായ" -> qty=2, 24 roopa; "മൂന്ന് സിഗരറ്റ്" -> qty=3, 39 roopa).
+                    qty = n
+                    unitPriceUsed = defaultRate
+                    amount = defaultRate * qty
+                } else if (defaultRate == null && numBeforeItem && isSmallInt && hasSpendVerb) {
+                    qty = n
+                    amount = 0.0
+                } else if (hasSpendVerb || wordCount <= 4) {
+                    qty = 1.0
+                    amount = n
+                } else {
+                    return null
+                }
+            }
+            // Case G: Neither qty nor amount ("chaya kudichu", "cigarette valichu", "oru chaya") -> qty=1, permanent default price (NEVER 0!).
+            remainingNums.isEmpty() && matchedSpec != null && (hasSpendVerb || defaultRate != null) -> {
+                qty = explicitQty ?: 1.0
+                val unit = defaultRate ?: 0.0
+                unitPriceUsed = if (unit > 0.0) unit else null
+                amount = unit * qty
+            }
+            // Case H: Unknown new item with explicit amount already handled in Case C; bare unknown -> skip.
+            else -> return null
         }
 
-        if (amount == null || amount < 0.0 || amount > 500_000.0) return null
-        if (explicitAmount == null && !hasSpendVerb && matchedSpec == null) return null
+        if (amount < 0.0 || amount > 500_000.0) return null
+        if (explicitAmount == null && rateOverride == null && explicitQty == null && !hasSpendVerb && matchedSpec == null) return null
 
         val (canonical, category, uncountable) = if (matchedSpec != null) {
             Triple(matchedSpec.canonical, matchedSpec.category, matchedSpec.uncountableDefault)
         } else {
-            // New unknown item: extract cleaned action/noun automatically without asking confirmation.
-            var cleaned = withNums
-                .replace(AMOUNT_WITH_CURRENCY_RE, " ")
-                .replace(ANY_NUMBER_RE, " ")
-                .replace(Regex("\\b(?:njan|oru|spent|paid|add|expense|buy|bought|valich\\w*|kudich\\w*|kazhich\\w*|adich\\w*|vaang\\w*|vang\\w*|eduth\\w*|poyi|poi|chilav\\w*|chelav\\w*|koduthu|roopa\\w*|roopaykku|rupa|rupees?|rs\\.?|inr|aayi|ayi|on|for|innu|the|a|an|my)\\b", RegexOption.IGNORE_CASE), " ")
-                .replace(Regex("ഞാൻ|ഒരു|വലിച്ച\\S*|കുടിച്ച\\S*|കഴിച്ച\\S*|അടിച്ച\\S*|വാങ്ങ\\S*|എടുത്ത\\S*|പോയി|ചിലവ\\S*|ചെലവ\\S*|കൊടുത്ത\\S*|രൂപ\\S*|ആയി|ഇന്ന്"), " ")
+            var cleaned = work
+                .replace(Regex("\\b(?:njan|oru|spent|paid|add|expense|buy|bought|valich\\w*|kudich\\w*|kazhich\\w*|adich\\w*|vaang\\w*|vang\\w*|eduth\\w*|poyi|poi|chilav\\w*|chelav\\w*|koduthu|roopa\\w*|roopaykku|rupa|rupees?|rs\\.?|inr|aayi|ayi|on|for|innu|the|a|an|my|vechu|each|nte)\\b", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("ഞാൻ|ഒരു|വലിച്ച\\S*|കുടിച്ച\\S*|കഴിച്ച\\S*|അടിച്ച\\S*|വാങ്ങ\\S*|എടുത്ത\\S*|പോയി|ചിലവ\\S*|ചെലവ\\S*|കൊടുത്ത\\S*|രൂപ\\S*|ആയി|ഇന്ന്|വെച്ച്|വെച്ചു"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (cleaned.length < 2) return null
@@ -1053,17 +1230,18 @@ object ExpenseStore {
 
         val finalQty = if (uncountable) null else qty
         return ParsedExpense(
-            amount = amount,
+            amount = Math.round(amount * 100.0) / 100.0,
             category = category,
             note = canonical,
             itemCanonical = canonical,
             itemOriginal = raw.take(60),
             qty = finalQty,
             unit = "",
+            unitPriceUsed = unitPriceUsed,
         )
     }
 
-    /** Multi-item parser: handles 1 or more items in one sentence (e.g. cigarette + chaya). */
+    /** Multi-item parser: handles mixed-price sentences, fused qty words, rate overrides, defaults, and multi-item saves. */
     fun parseExpenses(raw: String): List<ParsedExpense> {
         val text = normalize(raw)
         if (text.isEmpty() || text.length > 260) return emptyList()
@@ -1071,6 +1249,9 @@ object ExpenseStore {
         if (isProfitQuery(text) || isMonthlyQuery(text) || isTodayQuery(text) || isWeekQuery(text) || isTodayListQuery(text) || isDeleteLastQuery(text)) return emptyList()
         if (parseItemQuery(text) != null || parseRepeatItem(text) != null) return emptyList()
         if (text.endsWith("?")) return emptyList()
+
+        // Mixed-price single item (e.g. "Randu chaya, onnu 12 onnu 15") must be parsed BEFORE comma splitting.
+        parseMixedPriceSentence(text)?.let { return listOf(it) }
 
         return splitExpenseClauses(text).mapNotNull { parseClause(it) }
     }
