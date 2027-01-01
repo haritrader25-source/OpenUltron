@@ -685,27 +685,127 @@ object LocalCommandRouter {
             return dualResult("tool_timer_set", reply, log, useMl)
         }
 
-        // 0c-exp-corr. EXPENSE AMOUNT CORRECTION ("Athu 13 alla 15 aanu", "change last to 15").
+        // 0c-exp-confirm. PENDING HIGH-QTY EXPENSE SANITY GUARD CONFIRM (Rule 7).
+        val pendingExpConfirm = ExpenseStore.getPendingConfirm(context)
+        if (pendingExpConfirm != null) {
+            if (ExpenseStore.isConfirmYes(cleaned)) {
+                ExpenseStore.clearPendingConfirm(context)
+                val batch = ExpenseStore.saveBatchWithDedup(context, pendingExpConfirm.rawUtterance, pendingExpConfirm.items)
+                if (batch.deduplicated) {
+                    val reply = if (useMl) "ഇത് നേരത്തെ സേവ് ചെയ്തിട്ടുണ്ട്." else "Already saved just now."
+                    return dualResult("tool_expense_dedup", reply, "expense:dedup_skip source=$source", useMl)
+                }
+                val reply = ExpenseStore.spokenSaveSummary(context, batch.saved, useMl)
+                val log = "expense:high_qty_confirmed count=${batch.saved.size} source=$source"
+                ReminderDebugLog.append(context, log)
+                return dualResult("tool_expense_add", reply, log, useMl)
+            }
+            if (ExpenseStore.isConfirmNo(cleaned)) {
+                ExpenseStore.clearPendingConfirm(context)
+                val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+                val reply = if (useMl) "ശരി, സേവ് ചെയ്തില്ല. ഇന്നത്തെ ആകെ $todayTotal രൂപ." else "Ok, did not save. Total ippo $todayTotal roopa."
+                return dualResult("tool_expense_cancelled", reply, "expense:high_qty_cancelled source=$source", useMl)
+            }
+            ExpenseStore.clearPendingConfirm(context)
+        }
+
+        // 0c-exp-clear. CLEAR EXPENSE DB ("clear db", "clear all expenses", "ellam delete cheyy").
+        if (ExpenseStore.isClearAllQuery(cleaned, matchText)) {
+            val deleted = ExpenseStore.clearAll(context)
+            val total = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+            val reply = if (useMl) "ചിലവ് ഡാറ്റാബേസ് ക്ലിയർ ചെയ്തു ($deleted എൻട്രി ഡിലീറ്റ് ചെയ്തു). ഇന്നത്തെ ആകെ $total രൂപ."
+            else "Cleared expense DB ($deleted entries deleted). Total ippo $total roopa."
+            return dualResult("tool_expense_clear", reply, "expense:clear_all deleted=$deleted total=$total source=$source", useMl)
+        }
+        if (ExpenseStore.isClearTodayQuery(cleaned, matchText)) {
+            val deleted = ExpenseStore.clearDate(context)
+            val total = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+            val reply = if (useMl) "ഇന്നത്തെ ചിലവുകൾ ക്ലിയർ ചെയ്തു ($deleted എൻട്രി ഡിലീറ്റ് ചെയ്തു). ഇന്നത്തെ ആകെ $total രൂപ."
+            else "Cleared today's expenses ($deleted entries deleted). Total ippo $total roopa."
+            return dualResult("tool_expense_clear", reply, "expense:clear_today deleted=$deleted total=$total source=$source", useMl)
+        }
+
+        // 0c-exp-set. SET TOTAL FOR ITEM ("Cigarette 2 ennam ullu athaanu 26 roopa" -> replace today's cigarette entries).
+        val setTotalReq = ExpenseStore.parseSetItemTotal(context, cleaned)
+        if (setTotalReq != null) {
+            val res = ExpenseStore.replaceItemEntriesForDate(
+                context = context,
+                canonical = setTotalReq.canonical,
+                original = setTotalReq.original,
+                qty = setTotalReq.qty,
+                amount = setTotalReq.amount,
+                category = setTotalReq.category,
+            )
+            val qtyPartEn = if (res.item.qty != null) " ${ExpenseStore.formatAmount(res.item.qty)} ennam," else ""
+            val qtyPartMl = if (res.item.qty != null) " ${ExpenseStore.formatAmount(res.item.qty)} എണ്ണം," else ""
+            val amtStr = ExpenseStore.formatAmount(res.item.amount)
+            val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+            val reply = if (useMl) {
+                "അപ്ഡേറ്റ് ചെയ്തു: ഇന്ന് ${res.item.itemCanonical}$qtyPartMl $amtStr രൂപ. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+            } else {
+                "Update cheythu: innu ${res.item.itemCanonical}$qtyPartEn $amtStr roopa. Total ippo $todayTotal."
+            }
+            val log = "expense:set_total id=${res.item.id} item=${res.item.itemCanonical} replaced=${res.replacedCount} qty=${res.item.qty ?: "null"} amount=$amtStr total=$todayTotal source=$source"
+            return dualResult("tool_expense_correct", reply, log, useMl)
+        }
+
+        // 0c-exp-corr. EXPENSE AMOUNT CORRECTION ("50 alla 13", "26 cigarette alla 26 roopayanu", "change last to 15").
         // Runs before reminder inline correction; strictly rejects clock times (":" / മണി / രാത്രി / രാവിലെ).
         val expCorr = ExpenseStore.parseAmountCorrection(context, cleaned)
         if (expCorr != null) {
-            val res = ExpenseStore.updateLastAmount(context, expCorr.newAmount, expCorr.expectedOld)
-            if (res == null) {
-                val reply = if (useMl) "അപ്ഡേറ്റ് ചെയ്യാൻ ചിലവുകൾ ഒന്നുമില്ല." else "No expenses found to update."
-                val log = "expense:correct_none source=$source"
-                return dualResult("tool_expense_correct", reply, log, useMl)
+            val res = ExpenseStore.applyAmountCorrection(context, expCorr.newAmount, expCorr.expectedOld, expCorr.targetCanonical)
+            val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+            if (res.targetMissing || res.item == null) {
+                val targetName = expCorr.targetCanonical ?: "expense"
+                val reply = if (useMl) "എഡിറ്റ് ചെയ്യാൻ ഇന്ന് $targetName ഇല്ല. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                else "Edit cheyyan innu $targetName illa. Total ippo $todayTotal."
+                return dualResult("tool_expense_correct", reply, "expense:correct_none target=$targetName source=$source", useMl)
             }
             val oldStr = ExpenseStore.formatAmount(res.oldAmount)
-            val newStr = ExpenseStore.formatAmount(res.item.amount)
-            val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
-            val reply = if (useMl) {
-                "അപ്ഡേറ്റ് ചെയ്തു: ${res.item.itemCanonical} $newStr രൂപ (പഴയത് $oldStr). ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+            val newStr = ExpenseStore.formatAmount(res.newAmount)
+            val reply = if (res.alreadySame) {
+                if (useMl) "നേരത്തെ തന്നെ $newStr രൂപയാണ്: ${res.item.itemCanonical} $newStr രൂപ. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                else "Already $newStr aanu: ${res.item.itemCanonical} $newStr roopa. Total ippo $todayTotal."
             } else {
-                "Updated: ${res.item.itemCanonical} $newStr roopa (was $oldStr). Innathe total $todayTotal roopa."
+                if (useMl) "എഡിറ്റ് ചെയ്തു: ${res.item.itemCanonical} $oldStr -> $newStr. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                else "Edit cheythu: ${res.item.itemCanonical} $oldStr -> $newStr. Total ippo $todayTotal."
             }
-            val log = "expense:corrected id=${res.item.id} item=${res.item.itemCanonical} old=$oldStr new=$newStr todayTotal=$todayTotal source=$source"
-            ReminderDebugLog.append(context, log)
+            val log = "expense:corrected id=${res.item.id} item=${res.item.itemCanonical} old=$oldStr new=$newStr alreadySame=${res.alreadySame} todayTotal=$todayTotal source=$source"
             return dualResult("tool_expense_correct", reply, log, useMl)
+        }
+
+        // 0c-exp-rename. RENAME LAST ENTRY ITEM ONLY ("Cold boost ennanu" after "cold boos"; amount unchanged).
+        val renameNew = ExpenseStore.parseRenameLast(context, cleaned)
+        if (renameNew != null) {
+            val res = ExpenseStore.renameLastEntry(context, renameNew)
+            if (res.item != null) {
+                val amtStr = ExpenseStore.formatAmount(res.item.amount)
+                val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+                val reply = if (useMl) {
+                    "പേര് മാറ്റി: ${res.oldName} -> ${res.newName} ($amtStr രൂപ). ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                } else {
+                    "Rename cheythu: ${res.oldName} -> ${res.newName} ($amtStr roopa). Total ippo $todayTotal."
+                }
+                val log = "expense:renamed id=${res.item.id} old=${res.oldName} new=${res.newName} amount=$amtStr total=$todayTotal source=$source"
+                return dualResult("tool_expense_rename", reply, log, useMl)
+            }
+        }
+
+        // 0c-exp-del. DELETE BY ITEM ("Cigarette ellam delete cheyy", "Cold Boos delete cheyy").
+        val delItemReq = ExpenseStore.parseDeleteItem(context, cleaned, matchText)
+        if (delItemReq != null) {
+            val res = ExpenseStore.deleteItemInRange(context, delItemReq.canonical, delItemReq.range)
+            val todayTotal = ExpenseStore.formatAmount(ExpenseStore.totalForDate(context))
+            val reply = if (res.deletedCount == 0) {
+                val rangeLbl = if (useMl) res.range.labelMl else res.range.labelEn
+                if (useMl) "$rangeLbl ${res.canonical} ഇല്ല. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                else "$rangeLbl ${res.canonical} illa. Total ippo $todayTotal."
+            } else {
+                if (useMl) "${res.deletedCount} ${res.canonical} ഡിലീറ്റ് ചെയ്തു. ഇന്നത്തെ ആകെ $todayTotal രൂപ."
+                else "Deleted ${res.deletedCount} ${res.canonical}. Total ippo $todayTotal."
+            }
+            val log = "expense:delete_item item=${res.canonical} deleted=${res.deletedCount} total=$todayTotal source=$source"
+            return dualResult("tool_expense_delete", reply, log, useMl)
         }
 
         // 0c-ctx. PENDING REMINDER SLOT FILL & TIME CORRECTION (5-minute TTL).
@@ -719,7 +819,10 @@ object LocalCommandRouter {
             isMemoryListQuery(matchText, cleaned) ||
             ExpenseStore.isProfitQuery(cleaned, matchText) ||
             ExpenseStore.isDeleteLastQuery(cleaned, matchText) ||
-            ExpenseStore.parseItemQuery(cleaned, matchText) != null ||
+            ExpenseStore.isClearAllQuery(cleaned, matchText) ||
+            ExpenseStore.isClearTodayQuery(cleaned, matchText) ||
+            ExpenseStore.parseDeleteItem(context, cleaned, matchText) != null ||
+            ExpenseStore.parseItemQuery(cleaned, matchText, context) != null ||
             ExpenseStore.parseRepeatItem(cleaned) != null ||
             ExpenseStore.isTodayQuery(cleaned, matchText) ||
             ExpenseStore.isWeekQuery(cleaned, matchText) ||
@@ -1073,8 +1176,8 @@ object LocalCommandRouter {
             return dualResult("tool_expense_profit", reply, log, useMl)
         }
 
-        // 0d-0b. ITEM-SPECIFIC QUERY ("Innu ethra cigarette valichu?", "Innu petrol ethra?", "Innale ethra cigarette?", "Ee aazhcha chaya ethra?").
-        val itemQuery = ExpenseStore.parseItemQuery(cleaned, matchText)
+        // 0d-0b. ITEM-SPECIFIC QUERY ("Ethra cigarette", "Innu ethra cigarette valichu?", "Innu petrol ethra?", "Innale ethra cigarette?").
+        val itemQuery = ExpenseStore.parseItemQuery(cleaned, matchText, context)
         if (itemQuery != null) {
             val reply = ExpenseStore.spokenItemQuery(context, itemQuery, useMl)
             val log = "route:tool_expense_item item=${itemQuery.canonical} range=${itemQuery.range.startDate}..${itemQuery.range.endDate} source=$source"
@@ -1098,7 +1201,7 @@ object LocalCommandRouter {
             return dualResult("tool_expense_week", reply, log, useMl)
         }
 
-        // 0d-3. EXPENSE TODAY TOTAL ("Innathe total expense ethra?", "innathe chilavu ethra").
+        // 0d-3. EXPENSE TODAY TOTAL ("Total expense", "Innathe total expense ethra?", "innathe chilavu ethra").
         if (ExpenseStore.isTodayQuery(cleaned, matchText)) {
             val reply = ExpenseStore.spokenTodaySummary(context, useMl)
             val log = "route:tool_expense_today source=$source"
@@ -1127,7 +1230,7 @@ object LocalCommandRouter {
                     category = cat,
                     note = repeatReq.canonical,
                     itemCanonical = repeatReq.canonical,
-                    itemOriginal = cleaned.take(60),
+                    itemOriginal = repeatReq.canonical,
                     qty = if (repeatReq.canonical == "petrol") null else repeatReq.qty,
                     unit = "",
                 )
@@ -1143,9 +1246,25 @@ object LocalCommandRouter {
             return dualResult("tool_expense_add", reply, log, useMl)
         }
 
-        // 0e. EXPENSE SAVE (single or multi-item, petrol w/ or w/o litres, amount-less items, new unknown items, 10s dedup).
-        val parsedExpenses = ExpenseStore.parseExpenses(cleaned)
+        // 0e. EXPENSE SAVE (single or multi-item, petrol w/ or w/o litres, no carryover, sanity guard qty > 20, 10s dedup).
+        // Rule 1 safety net: correction words NEVER create a new entry.
+        val parsedExpenses = if (ExpenseStore.hasCorrectionWord(cleaned)) emptyList() else ExpenseStore.parseExpenses(cleaned)
         if (parsedExpenses.isNotEmpty()) {
+            // Rule 7: Sanity guard for qty > 20 on food/drink/smoke items -> ask confirm, DO NOT save.
+            val flagged = ExpenseStore.findSanityGuardViolation(parsedExpenses)
+            if (flagged != null) {
+                ExpenseStore.savePendingConfirm(context, cleaned, parsedExpenses, flagged)
+                val qStr = ExpenseStore.formatAmount(flagged.qty ?: 0.0)
+                val aStr = ExpenseStore.formatAmount(flagged.amount)
+                val reply = if (useMl) {
+                    "കൺഫേം ചെയ്യാമോ? ${flagged.itemCanonical} $qStr എണ്ണം, $aStr രൂപ സേവ് ചെയ്യണോ?"
+                } else {
+                    "Confirm cheyyamo? ${flagged.itemCanonical} $qStr ennam, $aStr roopa save cheyyano?"
+                }
+                val log = "expense:sanity_guard_confirm item=${flagged.itemCanonical} qty=$qStr amount=$aStr source=$source"
+                ReminderDebugLog.append(context, log)
+                return dualResult("tool_expense_confirm", reply, log, useMl)
+            }
             val batch = ExpenseStore.saveBatchWithDedup(context, cleaned, parsedExpenses)
             if (batch.deduplicated) {
                 val reply = if (useMl) "ഇത് നേരത്തെ സേവ് ചെയ്തിട്ടുണ്ട്." else "Already saved just now."

@@ -774,6 +774,10 @@ export async function deleteExpense(id: string): Promise<{ ok: boolean }> {
   return invoke<{ ok: boolean }>('plugin:ultronvoice|expenses_delete', { id });
 }
 
+export async function clearExpenses(): Promise<{ ok: boolean; deleted: number }> {
+  return invoke<{ ok: boolean; deleted: number }>('plugin:ultronvoice|expenses_clear', {});
+}
+
 export type NotifReaderConfig = {
   permissionGranted: boolean;
   enabled: boolean;

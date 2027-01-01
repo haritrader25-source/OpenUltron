@@ -1551,6 +1551,12 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun expensesClear(invoke: Invoke) {
+        val deleted = ExpenseStore.clearAll(activity)
+        invoke.resolve(JSObject().put("ok", true).put("deleted", deleted))
+    }
+
+    @Command
     fun expenseSpokenSummary(invoke: Invoke) {
         val args = try {
             invoke.parseArgs(ExpenseListArgs::class.java)

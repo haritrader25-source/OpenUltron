@@ -140,13 +140,17 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.21 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.22 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Expense quantity vs amount fix: 'ചായ രണ്ടെണ്ണം' / 'Chaaya randennam' now saves qty=2, amount=24 (12 vechu), never qty=1 amount=2. Supports fused Malayalam/Manglish count words (ഒരെണ്ണം..പത്തെണ്ണം, orennam..pathennam) and '<N> എണ്ണം/ennam'." \
-            "- Permanent default unit prices: chaya=12, cigarette=13 (never auto-updated by overrides). '15 nte chaya' / 'പതിനഞ്ചിന്റെ ചായ' / 'special chaya' overrides that entry only; next plain 'oru chaya' stays 12." \
-            "- Full qty/rate math: 'Moonnu cigarette' (qty=3, 39), 'Randu 15 nte chaya' (qty=2, 30), 'രണ്ട് ചായ 24 രൂപ' (qty=2, 24 total), '12 രൂപ വെച്ച്' (12 x qty), 'Randu chaya, onnu 12 onnu 15' (qty=2, 27), and amount-less 'chaya kudichu' / 'cigarette valichu' (default price, never 0)." \
-            "- Improved total query matching ('Innathe total?', 'total ethra?', 'ആകെ എത്ര?')." \
+            "- Deterministic expense engine rewrite (DB is the single source of truth; LLM never saves, edits, deletes, or answers expense questions):" \
+            "  - Intent-first routing before LLM: SAVE / SET_TOTAL / CORRECT / RENAME / DELETE / QUERY_ITEM / QUERY_TOTAL / CLEAR_DB." \
+            "  - Correction words (alla, athalla, edit, maattu, sheriyaakku, ullu, mathram) NEVER create a new entry. Supports '50 alla 13' (edits last saved entry or reports already same), '26 cigarette alla 26 roopayanu' (qty stays, amount=26), and 'Cigarette 2 ennam ullu athaanu 26 roopa' (replaces today's cigarette entries with qty=2, amount=26)." \
+            "  - Item name cleaning: strips fillers, preserves dish names (biriyani, cold boost, parotta, dosa, shawarma with category=food), maps 'cold boos'/'cold boost' to canonical 'cold boost', and supports rename ('Cold boost ennanu') keeping amount unchanged." \
+            "  - Zero amount carryover: 'Cigarette 1' uses default 13, never previous item's amount." \
+            "  - DB delete by item ('Cigarette ellam delete cheyy', 'Cold Boos delete cheyy') and Clear DB (voice 'clear db' / 'clear all expenses' / 'ellam delete cheyy' + Expenses > Clear DB button)." \
+            "  - Sanity guard: qty > 20 for food/drink/smoke asks confirmation instead of saving." \
+            "  - Exact fresh-DB query format ('Innu cigarette 2 ennam, 26 roopa.' / 'Innu cigarette illa.')." \
             "- All existing petrol, profit, 4 AM shift boundary, reminder, wake-up alarm, briefing, and timer features preserved." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then

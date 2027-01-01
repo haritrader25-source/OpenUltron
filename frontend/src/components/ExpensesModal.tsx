@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import {
   addExpense,
+  clearExpenses,
   deleteExpense,
   listExpenses,
   updateExpense,
@@ -22,6 +23,7 @@ export function ExpensesModal({ onClose }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<'daily' | 'monthly'>('daily');
   const [msg, setMsg] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const load = async (m = month) => {
     try {
@@ -70,6 +72,23 @@ export function ExpensesModal({ onClose }: Props) {
     await load(month);
   };
 
+  const handleClearDb = async () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      setMsg('Tap "Confirm Clear" to wipe all saved expenses.');
+      return;
+    }
+    try {
+      const res = await clearExpenses();
+      setConfirmClear(false);
+      setEditingId(null);
+      setMsg(`Expense DB cleared (${res.deleted} deleted).`);
+      await load(month);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   // Group entries by date (newest day first) with daily total.
   const groupedDays: Array<{ date: string; total: number; items: ExpenseItem[] }> = [];
   const dayMap = new Map<string, ExpenseItem[]>();
@@ -88,9 +107,18 @@ export function ExpensesModal({ onClose }: Props) {
   return (
     <div style={backdrop} role="dialog" aria-modal="true" aria-label="Expenses">
       <div style={card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
           <strong style={{ fontSize: 16 }}>Expenses ({summary?.month ?? month})</strong>
-          <button type="button" onClick={onClose} style={pillBtn}>Close</button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              onClick={() => void handleClearDb()}
+              style={{ ...pillBtn, color: '#ff9b9b', borderColor: 'rgba(255,100,100,0.4)' }}
+            >
+              {confirmClear ? 'Confirm Clear' : 'Clear DB'}
+            </button>
+            <button type="button" onClick={onClose} style={pillBtn}>Close</button>
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>

@@ -51,6 +51,7 @@ fn main() {
                     "expenses_add",
                     "expenses_update",
                     "expenses_delete",
+                    "expenses_clear",
                     "expense_spoken_summary",
                     "reminders_list",
                     "reminders_cancel",
