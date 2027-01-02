@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, Trash2, X } from 'lucide-react';
-import { deleteExpense, getAccountBalance, getBriefingConfig, listExpenses, setAccountBalance, updateExpense, type AccountBalanceState, type ExpenseItem } from '../lib/phone';
+import {
+  addDebt,
+  deleteDebt,
+  deleteExpense,
+  getAccountBalance,
+  getBriefingConfig,
+  listDebts,
+  listExpenses,
+  setAccountBalance,
+  settleDebt,
+  updateDebt,
+  updateExpense,
+  type AccountBalanceState,
+  type DebtDirection,
+  type DebtItem,
+  type DebtSummary,
+  type ExpenseItem,
+} from '../lib/phone';
 
 export type ExpenseViewTab = 'daily' | 'weekly' | 'monthly';
 
@@ -259,6 +276,24 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   const [editAcctOpen, setEditAcctOpen] = useState(false);
   const [editAcctAmt, setEditAcctAmt] = useState('');
   const [savingAcct, setSavingAcct] = useState(false);
+  const [debtSummary, setDebtSummary] = useState<DebtSummary>({
+    debts: [],
+    totalKodukkanund: 0,
+    totalTharanund: 0,
+    net: 0,
+    activeCount: 0,
+    settledCount: 0,
+  });
+  const [hideSettledDebts, setHideSettledDebts] = useState(false);
+  const [debtSheetMode, setDebtSheetMode] = useState<'add' | 'edit' | null>(null);
+  const [editingDebt, setEditingDebt] = useState<DebtItem | null>(null);
+  const [debtPerson, setDebtPerson] = useState('');
+  const [debtDir, setDebtDir] = useState<DebtDirection>('kodukkanund');
+  const [debtAmt, setDebtAmt] = useState('');
+  const [debtRem, setDebtRem] = useState('');
+  const [debtNote, setDebtNote] = useState('');
+  const [savingDebt, setSavingDebt] = useState(false);
+  const [confirmDebtDelete, setConfirmDebtDelete] = useState<DebtItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedBarKey, setSelectedBarKey] = useState<string | null>(null);
@@ -312,16 +347,20 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     setLoading(true);
     setError('');
     try {
-      const [all, cfg, balState] = await Promise.all([
+      const [all, cfg, balState, debtsState] = await Promise.all([
         fetchMonthsFresh(monthsNeeded),
         getBriefingConfig().catch(() => null),
         getAccountBalance().catch(() => null),
+        listDebts().catch(() => null),
       ]);
       if (cfg && Number.isFinite(cfg.earningsTarget) && cfg.earningsTarget > 0) {
         setEarningsTarget(cfg.earningsTarget);
       }
       if (balState) {
         setAcctBal(balState);
+      }
+      if (debtsState) {
+        setDebtSummary(debtsState);
       }
       const filtered =
         tab === 'daily'
@@ -626,6 +665,121 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     }
   };
 
+  const openAddDebt = () => {
+    setEditingDebt(null);
+    setDebtPerson('');
+    setDebtDir('kodukkanund');
+    setDebtAmt('');
+    setDebtRem('');
+    setDebtNote('');
+    setDebtSheetMode('add');
+  };
+
+  const openEditDebt = (d: DebtItem) => {
+    setEditingDebt(d);
+    setDebtPerson(d.person);
+    setDebtDir(d.direction);
+    setDebtAmt(fmtAmountPlain(d.amount));
+    setDebtRem(fmtAmountPlain(d.remaining));
+    setDebtNote(d.note || '');
+    setDebtSheetMode('edit');
+  };
+
+  const closeDebtSheet = () => {
+    setDebtSheetMode(null);
+    setEditingDebt(null);
+    setSavingDebt(false);
+  };
+
+  const saveDebtSheet = async () => {
+    if (savingDebt) return;
+    const person = debtPerson.trim();
+    const amt = Number(debtAmt);
+    if (!person) {
+      showToast('Peru kodukku');
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showToast('Valid amount kodukku');
+      return;
+    }
+    setSavingDebt(true);
+    try {
+      if (debtSheetMode === 'add') {
+        const res = await addDebt(person, debtDir, amt, debtNote.trim());
+        setDebtSummary(res);
+        closeDebtSheet();
+        showToast('Kadam note cheythu');
+      } else if (editingDebt) {
+        const remVal = Number(debtRem);
+        const finalRem = Number.isFinite(remVal) && remVal >= 0 ? remVal : editingDebt.remaining;
+        const res = await updateDebt({
+          id: editingDebt.id,
+          person,
+          direction: debtDir,
+          amount: amt,
+          remaining: finalRem,
+          note: debtNote.trim(),
+          settled: finalRem <= 0.001,
+        });
+        setDebtSummary(res);
+        closeDebtSheet();
+        showToast('Kadam update cheythu');
+      }
+    } catch (e) {
+      setSavingDebt(false);
+      showToast(e instanceof Error ? e.message : 'Save failed');
+    }
+  };
+
+  const doSettleDebt = async (d: DebtItem) => {
+    if (savingDebt) return;
+    setSavingDebt(true);
+    try {
+      const res = await settleDebt(d.id);
+      setDebtSummary(res);
+      closeDebtSheet();
+      showToast(`${d.person}-inte kadam settled`);
+    } catch (e) {
+      setSavingDebt(false);
+      showToast(e instanceof Error ? e.message : 'Settle failed');
+    }
+  };
+
+  const doReopenDebt = async (d: DebtItem) => {
+    if (savingDebt) return;
+    setSavingDebt(true);
+    try {
+      const res = await updateDebt({
+        id: d.id,
+        remaining: d.amount,
+        settled: false,
+      });
+      setDebtSummary(res);
+      closeDebtSheet();
+      showToast('Kadam reopen cheythu');
+    } catch (e) {
+      setSavingDebt(false);
+      showToast(e instanceof Error ? e.message : 'Update failed');
+    }
+  };
+
+  const doDeleteDebt = async () => {
+    if (!confirmDebtDelete || savingDebt) return;
+    setSavingDebt(true);
+    try {
+      const res = await deleteDebt(confirmDebtDelete.id);
+      setDebtSummary(res);
+      setConfirmDebtDelete(null);
+      if (editingDebt?.id === confirmDebtDelete.id) closeDebtSheet();
+      else setSavingDebt(false);
+      showToast('Kadam delete cheythu');
+    } catch (e) {
+      setSavingDebt(false);
+      showToast(e instanceof Error ? e.message : 'Delete failed');
+    }
+  };
+
   const SWIPE_WIDTH = 88;
   const onRowTouchStart = (id: string, e: TouchEvent) => {
     const t = e.touches[0];
@@ -832,19 +986,133 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
         </section>
 
         {tab === 'daily' && (
-          <button
-            type="button"
-            className="ex-acct-row"
-            onClick={openAcctEdit}
-            aria-label="Edit account balance"
-          >
-            <span className="ex-acct-left">
-              {acctBal.hasBalance
-                ? `Account balance: ${fmtAmount(acctBal.balance)} · ${fmtTime(acctBal.ts)}`
-                : 'Account balance: Note cheythittilla'}
-            </span>
-            <ChevronRight size={16} className="ex-acct-chev" aria-hidden />
-          </button>
+          <>
+            <button
+              type="button"
+              className="ex-acct-row"
+              onClick={openAcctEdit}
+              aria-label="Edit account balance"
+            >
+              <span className="ex-acct-left">
+                {acctBal.hasBalance
+                  ? `Account balance: ${fmtAmount(acctBal.balance)} · ${fmtTime(acctBal.ts)}`
+                  : 'Account balance: Note cheythittilla'}
+              </span>
+              <ChevronRight size={16} className="ex-acct-chev" aria-hidden />
+            </button>
+
+            <section className="ex-card ex-kadam-card" aria-label="Kadam">
+              <div className="ex-sec-head ex-kadam-head">
+                <div className="ex-kadam-title">
+                  <h3>Kadam</h3>
+                  {debtSummary.activeCount > 0 && (
+                    <span className={`ex-kadam-net ${debtSummary.net >= 0 ? 'pos' : 'neg'}`}>
+                      {debtSummary.net > 0
+                        ? `+${fmtAmount(debtSummary.net)} tharanund`
+                        : debtSummary.net < 0
+                        ? `-${fmtAmount(Math.abs(debtSummary.net))} kodukkanund`
+                        : 'Net 0'}
+                    </span>
+                  )}
+                </div>
+                <div className="ex-kadam-head-btns">
+                  {debtSummary.settledCount > 0 && (
+                    <button
+                      type="button"
+                      className="ex-kadam-toggle"
+                      onClick={() => setHideSettledDebts((v) => !v)}
+                    >
+                      {hideSettledDebts ? `Show settled (${debtSummary.settledCount})` : 'Hide settled'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ex-kadam-add-btn"
+                    onClick={openAddDebt}
+                  >
+                    + Add
+                  </button>
+                </div>
+              </div>
+
+              {debtSummary.activeCount > 0 && (
+                <div className="ex-kadam-totals">
+                  <span className="ex-kadam-tot-out">Kodukkanund: ₹{fmtAmount(debtSummary.totalKodukkanund)}</span>
+                  <span className="ex-kadam-tot-in">Tharanund: ₹{fmtAmount(debtSummary.totalTharanund)}</span>
+                </div>
+              )}
+
+              {(() => {
+                const visible = hideSettledDebts
+                  ? debtSummary.debts.filter((d) => !d.settled)
+                  : debtSummary.debts;
+                if (visible.length === 0) {
+                  return (
+                    <div className="ex-kadam-empty">
+                      {debtSummary.settledCount > 0 && hideSettledDebts
+                        ? 'Active kadam onnumilla'
+                        : 'Kadam onnumilla'}
+                    </div>
+                  );
+                }
+                const activeRows = visible.filter((d) => !d.settled);
+                const settledRows = visible.filter((d) => d.settled);
+                return (
+                  <div className="ex-kadam-list">
+                    {activeRows.map((d) => {
+                      const isIn = d.direction === 'tharanund';
+                      const isPartial = d.remaining < d.amount - 0.001;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          className="ex-kadam-row"
+                          onClick={() => openEditDebt(d)}
+                        >
+                          <span className={`ex-kadam-arrow ${isIn ? 'in' : 'out'}`} aria-hidden>
+                            {isIn ? '↙' : '↗'}
+                          </span>
+                          <span className="ex-kadam-info">
+                            <b>{d.person}</b>
+                            <small>
+                              {isIn ? 'Enikku tharanund' : 'Kodukkanund'}
+                              {d.note ? ` · ${d.note}` : ''}
+                            </small>
+                          </span>
+                          <span className={`ex-kadam-amt ${isIn ? 'in' : 'out'}`}>
+                            <b>₹{fmtAmount(d.remaining)}</b>
+                            {isPartial && <small>/ ₹{fmtAmount(d.amount)}</small>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {settledRows.map((d) => {
+                      const isIn = d.direction === 'tharanund';
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          className="ex-kadam-row settled"
+                          onClick={() => openEditDebt(d)}
+                        >
+                          <span className="ex-kadam-arrow done" aria-hidden>
+                            {isIn ? '↙' : '↗'}
+                          </span>
+                          <span className="ex-kadam-info">
+                            <b>{d.person}</b>
+                            <small>Settled{d.note ? ` · ${d.note}` : ''}</small>
+                          </span>
+                          <span className="ex-kadam-amt done">
+                            <b>₹{fmtAmount(d.amount)}</b>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </section>
+          </>
         )}
 
         {loading && <div className="ex-loading">Loading…</div>}
@@ -1241,6 +1509,159 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
           </section>
         </div>
       )}
+
+      {/* KADAM ADD / EDIT / SETTLE SHEET */}
+      {debtSheetMode && (
+        <div className="ex-scrim" onClick={closeDebtSheet}>
+          <section
+            className="ex-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={debtSheetMode === 'add' ? 'Add kadam' : 'Edit kadam'}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="ex-sheet-head">
+              <h3>{debtSheetMode === 'add' ? 'Add kadam' : 'Edit kadam'}</h3>
+              <button type="button" className="ex-ico" onClick={closeDebtSheet} aria-label="Close kadam sheet">
+                <X size={20} />
+              </button>
+            </header>
+
+            <div className="ex-field">
+              <label htmlFor="ex-debt-person">Person</label>
+              <input
+                id="ex-debt-person"
+                type="text"
+                placeholder="e.g. Rahul"
+                value={debtPerson}
+                onChange={(e) => setDebtPerson(e.target.value)}
+              />
+            </div>
+
+            <div className="ex-field">
+              <label>Direction</label>
+              <div className="ex-debt-dir-row">
+                <button
+                  type="button"
+                  className={`ex-debt-dir-btn${debtDir === 'kodukkanund' ? ' active out' : ''}`}
+                  onClick={() => setDebtDir('kodukkanund')}
+                >
+                  ↗ Kodukkanund
+                </button>
+                <button
+                  type="button"
+                  className={`ex-debt-dir-btn${debtDir === 'tharanund' ? ' active in' : ''}`}
+                  onClick={() => setDebtDir('tharanund')}
+                >
+                  ↙ Tharanund
+                </button>
+              </div>
+            </div>
+
+            <div className={debtSheetMode === 'edit' ? 'ex-row-2' : 'ex-field'}>
+              <div className="ex-field">
+                <label htmlFor="ex-debt-amt">Amount (roopa)</label>
+                <input
+                  id="ex-debt-amt"
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  min="0"
+                  placeholder="e.g. 200"
+                  value={debtAmt}
+                  onChange={(e) => setDebtAmt(e.target.value)}
+                />
+              </div>
+              {debtSheetMode === 'edit' && (
+                <div className="ex-field">
+                  <label htmlFor="ex-debt-rem">Remaining (baakki)</label>
+                  <input
+                    id="ex-debt-rem"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0"
+                    value={debtRem}
+                    onChange={(e) => setDebtRem(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="ex-field">
+              <label htmlFor="ex-debt-note">Note (optional)</label>
+              <input
+                id="ex-debt-note"
+                type="text"
+                placeholder="e.g. tea money"
+                value={debtNote}
+                onChange={(e) => setDebtNote(e.target.value)}
+              />
+            </div>
+
+            {debtSheetMode === 'edit' && editingDebt && !editingDebt.settled && (
+              <button
+                type="button"
+                className="ex-kadam-settle-btn"
+                onClick={() => void doSettleDebt(editingDebt)}
+                disabled={savingDebt}
+              >
+                Settle full (₹{fmtAmount(editingDebt.remaining)})
+              </button>
+            )}
+            {debtSheetMode === 'edit' && editingDebt && editingDebt.settled && (
+              <button
+                type="button"
+                className="ex-kadam-reopen-btn"
+                onClick={() => void doReopenDebt(editingDebt)}
+                disabled={savingDebt}
+              >
+                Reopen kadam
+              </button>
+            )}
+
+            <div className="ex-sheet-actions">
+              <button type="button" className="ex-save-btn" onClick={() => void saveDebtSheet()} disabled={savingDebt}>
+                Save
+              </button>
+              <button type="button" className="ex-cancel-btn" onClick={closeDebtSheet} disabled={savingDebt}>
+                Cancel
+              </button>
+            </div>
+
+            {debtSheetMode === 'edit' && editingDebt && (
+              <button
+                type="button"
+                className="ex-del-btn"
+                onClick={() => setConfirmDebtDelete(editingDebt)}
+                disabled={savingDebt}
+              >
+                <Trash2 size={16} /> Delete cheyyu
+              </button>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* KADAM DELETE CONFIRM DIALOG */}
+      {confirmDebtDelete && (
+        <div className="ex-scrim ex-scrim-top" onClick={() => setConfirmDebtDelete(null)}>
+          <div className="ex-confirm" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <h4>Ee kadam delete cheyyano?</h4>
+            <p>
+              {confirmDebtDelete.person} — ₹{fmtAmount(confirmDebtDelete.amount)} ({confirmDebtDelete.direction}) delete aakum.
+            </p>
+            <div className="ex-confirm-actions">
+              <button type="button" className="ex-cancel-btn" onClick={() => setConfirmDebtDelete(null)} disabled={savingDebt}>
+                Cancel
+              </button>
+              <button type="button" className="ex-confirm-del" onClick={() => void doDeleteDebt()} disabled={savingDebt}>
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1371,4 +1792,41 @@ const EXP_CSS = `
 .ex-acct-row:active{background:rgba(255,255,255,.09)}
 .ex-acct-left{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ex-acct-chev{color:var(--muted);opacity:.7;flex:none}
+.ex-kadam-card{padding:14px}
+.ex-kadam-head{margin-bottom:8px;flex-wrap:wrap}
+.ex-kadam-title{display:flex;align-items:center;gap:8px;min-width:0}
+.ex-kadam-net{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ex-kadam-net.pos{background:rgba(74,222,128,.14);color:#4ade80}
+.ex-kadam-net.neg{background:rgba(255,107,107,.14);color:#ff6b6b}
+.ex-kadam-head-btns{display:flex;align-items:center;gap:6px}
+.ex-kadam-toggle{padding:4px 9px;border:1px solid var(--edge);border-radius:999px;background:rgba(255,255,255,.05);color:var(--muted);font:500 11px "Geist Variable",sans-serif;cursor:pointer;white-space:nowrap}
+.ex-kadam-add-btn{padding:4px 10px;border:1px solid color-mix(in srgb,var(--acc) 55%,var(--edge));border-radius:999px;background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--warm);font:600 11px "Geist Variable",sans-serif;cursor:pointer;white-space:nowrap}
+.ex-kadam-totals{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px;font-size:12px;font-variant-numeric:tabular-nums}
+.ex-kadam-tot-out{color:#ff8a8a}
+.ex-kadam-tot-in{color:#4ade80}
+.ex-kadam-empty{font-size:13px;color:var(--muted);padding:6px 2px}
+.ex-kadam-list{display:flex;flex-direction:column}
+.ex-kadam-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 4px;border:0;border-bottom:1px solid rgba(255,255,255,.06);background:none;color:var(--text);text-align:left;cursor:pointer;font-variant-numeric:tabular-nums}
+.ex-kadam-row:last-child{border-bottom:0}
+.ex-kadam-row.settled{opacity:.52}
+.ex-kadam-row.settled .ex-kadam-info b{text-decoration:line-through;color:var(--muted)}
+.ex-kadam-arrow{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font-size:14px;font-weight:700;line-height:1}
+.ex-kadam-arrow.out{background:rgba(255,107,107,.16);color:#ff6b6b}
+.ex-kadam-arrow.in{background:rgba(74,222,128,.16);color:#4ade80}
+.ex-kadam-arrow.done{background:rgba(255,255,255,.08);color:var(--muted)}
+.ex-kadam-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ex-kadam-info b{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-kadam-info small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-kadam-amt{display:flex;flex-direction:column;align-items:flex-end;gap:1px;white-space:nowrap}
+.ex-kadam-amt b{font-size:14px;font-weight:600}
+.ex-kadam-amt small{font-size:10px;color:var(--muted)}
+.ex-kadam-amt.out b{color:#ff8a8a}
+.ex-kadam-amt.in b{color:#4ade80}
+.ex-kadam-amt.done b{color:var(--muted)}
+.ex-debt-dir-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ex-debt-dir-btn{height:42px;border:1px solid var(--edge);border-radius:12px;background:#220e0e;color:var(--muted);font:500 13px "Geist Variable",sans-serif;cursor:pointer}
+.ex-debt-dir-btn.active.out{border-color:#ff6b6b;background:rgba(255,107,107,.14);color:#ff8a8a;font-weight:600}
+.ex-debt-dir-btn.active.in{border-color:#4ade80;background:rgba(74,222,128,.14);color:#4ade80;font-weight:600}
+.ex-kadam-settle-btn{width:100%;height:46px;flex:none;border:0;border-radius:23px;background:#22c55e;color:#052e16;font:600 14px "Geist Variable",sans-serif;cursor:pointer}
+.ex-kadam-reopen-btn{width:100%;height:44px;flex:none;border:1px solid var(--edge);border-radius:22px;background:rgba(255,255,255,.07);color:var(--text);font:500 14px "Geist Variable",sans-serif;cursor:pointer}
 `;

@@ -685,6 +685,79 @@ object LocalCommandRouter {
             return dualResult("tool_timer_set", reply, log, useMl)
         }
 
+        // 0c-kadam. KADAM (debt) tracking — MUST run BEFORE undo/expense/income/balance/LLM!
+        // Never creates income/expense entries or alters account balance / baakki.
+        val kadamIntent = DebtStore.parseIntent(context, cleaned, matchText)
+        if (kadamIntent != null) {
+            return when (kadamIntent) {
+                is DebtStore.KadamIntent.Add -> {
+                    val saved = DebtStore.add(context, kadamIntent.person, kadamIntent.direction, kadamIntent.amount, kadamIntent.note)
+                    val reply = DebtStore.spokenAdded(saved, useMl)
+                    val log = "kadam:add id=${saved.id} person=${saved.person} dir=${saved.direction} amt=${DebtStore.formatAmount(saved.amount)} source=$source"
+                    dualResult("tool_kadam_add", reply, log, useMl)
+                }
+                is DebtStore.KadamIntent.AskDirection -> {
+                    DebtStore.savePending(context, kadamIntent.person, kadamIntent.amount, kadamIntent.note)
+                    val reply = DebtStore.spokenAskDirection(useMl)
+                    val log = "kadam:ask_dir person=${kadamIntent.person} amt=${DebtStore.formatAmount(kadamIntent.amount)} source=$source"
+                    dualResult("tool_kadam_ask", reply, log, useMl)
+                }
+                is DebtStore.KadamIntent.ResolvePendingDirection -> {
+                    val pending = DebtStore.getPending(context)
+                    DebtStore.clearPending(context)
+                    if (pending == null) {
+                        val reply = if (useMl) "കടം വിവരം കിട്ടിയില്ല. വീണ്ടും പറയൂ." else "Kadam detail kittiyilla. Veendum parayu."
+                        dualResult("tool_kadam_ask", reply, "kadam:pending_missing source=$source", useMl)
+                    } else {
+                        val saved = DebtStore.add(context, pending.person, kadamIntent.direction, pending.amount, pending.note)
+                        val reply = DebtStore.spokenAdded(saved, useMl)
+                        val log = "kadam:add_pending id=${saved.id} person=${saved.person} dir=${saved.direction} amt=${DebtStore.formatAmount(saved.amount)} source=$source"
+                        dualResult("tool_kadam_add", reply, log, useMl)
+                    }
+                }
+                is DebtStore.KadamIntent.CancelPending -> {
+                    DebtStore.clearPending(context)
+                    val reply = if (useMl) "ശരി, കടം സേവ് ചെയ്തില്ല." else "Ok, kadam save cheythilla."
+                    dualResult("tool_kadam_cancel", reply, "kadam:pending_cancelled source=$source", useMl)
+                }
+                is DebtStore.KadamIntent.SettleAll -> {
+                    val res = DebtStore.settlePerson(context, kadamIntent.person)
+                    val reply = DebtStore.spokenSettled(res, useMl)
+                    val log = "kadam:settle_all person=${res.person} count=${res.settledCount} source=$source"
+                    dualResult("tool_kadam_settle", reply, log, useMl)
+                }
+                is DebtStore.KadamIntent.PartialPayment -> {
+                    val res = DebtStore.applyPayment(context, kadamIntent.person, kadamIntent.amount, kadamIntent.direction)
+                    val reply = DebtStore.spokenPayment(res, useMl)
+                    val log = "kadam:payment person=${res.person} dir=${res.direction} paid=${DebtStore.formatAmount(res.paidAmount)} rem=${DebtStore.formatAmount(res.remainingTotal)} source=$source"
+                    dualResult("tool_kadam_payment", reply, log, useMl)
+                }
+                is DebtStore.KadamIntent.QueryPerson -> {
+                    val reply = DebtStore.spokenQueryPerson(context, kadamIntent.person, useMl)
+                    val log = "kadam:query_person person=${kadamIntent.person} source=$source"
+                    dualResult("tool_kadam_query", reply, log, useMl)
+                }
+                is DebtStore.KadamIntent.QueryAll -> {
+                    val reply = DebtStore.spokenQueryAll(context, useMl)
+                    val log = "kadam:query_all source=$source"
+                    dualResult("tool_kadam_query", reply, log, useMl)
+                }
+            }
+        }
+
+        // 0c-undo. UNDO last financial entry today (income OR expense, whichever was last).
+        // Never undoes account balance set/add or debts.
+        if (ExpenseStore.isUndoQuery(cleaned, matchText)) {
+            val removed = ExpenseStore.undoLastFinancialToday(context)
+            val reply = ExpenseStore.spokenUndoResult(context, removed, useMl)
+            val log = if (removed == null) {
+                "undo:empty source=$source"
+            } else {
+                "undo:removed id=${removed.id} type=${removed.type} item=${removed.itemOriginal} amt=${ExpenseStore.formatAmount(removed.amount)} baakki=${ExpenseStore.formatAmount(ExpenseStore.balanceForDate(context))} source=$source"
+            }
+            return dualResult("tool_expense_undo", reply, log, useMl)
+        }
+
         // 0c-exp-confirm. PENDING HIGH-QTY EXPENSE SANITY GUARD CONFIRM (Rule 7).
         val pendingExpConfirm = ExpenseStore.getPendingConfirm(context)
         if (pendingExpConfirm != null) {

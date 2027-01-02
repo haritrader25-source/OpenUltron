@@ -1182,6 +1182,63 @@ object ExpenseStore {
         }
     }
 
+    /**
+     * Removes the most recent financial entry TODAY (income OR expense, whichever has latest ts).
+     * Never touches account balance set/add history or debts.
+     */
+    fun undoLastFinancialToday(context: Context): ExpenseItem? {
+        synchronized(lock) {
+            val today = todayStr()
+            val items = readAllRaw(context).sortedByDescending { it.ts }
+            val targetIdx = items.indexOfFirst { it.date == today }
+            if (targetIdx < 0) return null
+            val target = items[targetIdx]
+            val kept = items.toMutableList().apply { removeAt(targetIdx) }
+            writeAllRaw(context, kept)
+            val log = "undo:removed id=${target.id} type=${target.type} item=${target.itemOriginal} amount=${formatAmount(target.amount)} date=${target.date}"
+            Log.i(TAG, log)
+            LocalActivityLog.append(context, "money_undo", log)
+            ReminderDebugLog.append(context, log)
+            return target
+        }
+    }
+
+    private val UNDO_ENTRY_RE = Regex(
+        "^\\s*(?:undo(?:\\s+(?:last|that|it|entry|expense|income|cheyy\\w*))?|revert(?:\\s+(?:last|that|entry))?|athu\\s+(?:delete|remove|cancel|kalay\\w*|maatt\\w*|maat\\w*)(?:\\s+cheyy\\w*)?|ithu\\s+(?:delete|remove|cancel|kalay\\w*|maatt\\w*|maat\\w*)(?:\\s+cheyy\\w*)?|last\\s+entry\\s+(?:maatt\\w*|maat\\w*|delete|remove|kalay\\w*|undo)(?:\\s+cheyy\\w*)?|thetti\\s*poyi\\s+(?:maatt\\w*|maat\\w*|delete|kalay\\w*)(?:\\s+cheyy\\w*)?|തെറ്റിപ്പോയി\\s*(?:മാറ്റൂ|മാറ്റ്|ഡിലീറ്റ്|കളയൂ)(?:\\s*ചെയ്യൂ)?|അത്\\s*(?:ഡിലീറ്റ്|കളയൂ|കളയുക|മാറ്റൂ|മാറ്റ്)(?:\\s*ചെയ്യൂ|\\s*ചെയ്യ്|\\s*ചെയ്)?|ഇത്\\s*(?:ഡിലീറ്റ്|കളയൂ|മാറ്റൂ|മാറ്റ്)(?:\\s*ചെയ്യൂ|\\s*ചെയ്യ്)?|അവസാന\\s*എൻട്രി\\s*(?:മാറ്റൂ|മാറ്റ്|ഡിലീറ്റ്|കളയൂ)|ലാസ്റ്റ്\\s*എൻട്രി\\s*(?:മാറ്റൂ|മാറ്റ്|ഡിലീറ്റ്|കളയൂ)|അൺഡു)\\s*[.!?]*\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isUndoQuery(raw: String, matchText: String = raw): Boolean {
+        val n = normalize(raw)
+        if (n.isEmpty()) return false
+        // Guard against Malayalam question particle "undo?" ("ഉണ്ടോ?") in e.g. "balance undo?", "kadam undo?", "chaya undo?".
+        if (n.endsWith("?") && Regex("\\b(?:balance|account|kadam|chaya|reminder|alarm|timer|battery|charge)\\b", RegexOption.IGNORE_CASE).containsMatchIn(n)) {
+            return false
+        }
+        return UNDO_ENTRY_RE.matches(n) || UNDO_ENTRY_RE.matches(normalize(matchText))
+    }
+
+    fun spokenUndoResult(context: Context, removed: ExpenseItem?, useMl: Boolean): String {
+        if (removed == null) {
+            return if (useMl) "മാറ്റാൻ ഒന്നുമില്ല." else "Maattan onnumilla."
+        }
+        val amtStr = formatAmount(removed.amount)
+        val baakkiStr = formatAmount(balanceForDate(context))
+        val rawName = removed.itemOriginal.ifBlank { removed.itemCanonical.ifBlank { removed.note } }.trim()
+        val label = if (rawName.all { it.code < 128 }) {
+            rawName.replaceFirstChar { it.uppercaseChar() }
+        } else {
+            rawName
+        }
+        return if (removed.type == TYPE_INCOME) {
+            if (useMl) "മാറ്റി: വരുമാനം $label $amtStr രൂപ. ബാക്കി ഇപ്പോൾ $baakkiStr."
+            else "Maatti: Varumaanam $label $amtStr roopa. Baakki ippo $baakkiStr."
+        } else {
+            if (useMl) "മാറ്റി: ചിലവ് $label $amtStr രൂപ. ബാക്കി ഇപ്പോൾ $baakkiStr."
+            else "Maatti: Chilavu $label $amtStr roopa. Baakki ippo $baakkiStr."
+        }
+    }
+
     fun verifyExists(context: Context, id: String): Boolean =
         synchronized(lock) { readAllRaw(context).any { it.id == id } }
 
@@ -1420,6 +1477,7 @@ object ExpenseStore {
         val text = normalize(raw)
         if (text.isEmpty() || BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return null
         if (!DELETE_VERB_RE.containsMatchIn(text) && !DELETE_VERB_RE.containsMatchIn(matchText)) return null
+        if (isUndoQuery(text, matchText)) return null
         if (isDeleteLastQuery(text, matchText)) return null
         if (Regex("\\b(?:reminders?|alarms?|timers?|memory|memories|chat)\\b|റിമൈൻഡ|അലാം|അലാറം|ടൈമർ|ഓർമ്മ", RegexOption.IGNORE_CASE).containsMatchIn(matchText)) return null
         val range = parseDateRange(text, matchText)

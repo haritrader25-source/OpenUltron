@@ -183,6 +183,30 @@ class AccountBalanceSetArgs {
 }
 
 @InvokeArg
+class DebtAddArgs {
+    var person: String = ""
+    var direction: String = "kodukkanund"
+    var amount: Double = 0.0
+    var note: String = ""
+}
+
+@InvokeArg
+class DebtUpdateArgs {
+    var id: String = ""
+    var person: String = ""
+    var direction: String = ""
+    var amount: Double = -1.0
+    var remaining: Double = -1.0
+    var note: String = ""
+    var settled: String = ""
+}
+
+@InvokeArg
+class DebtIdArgs {
+    var id: String = ""
+}
+
+@InvokeArg
 class AlarmIdArgs {
     var id: Int = -1
 }
@@ -1625,6 +1649,84 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             ExpenseStore.setAccountBalance(activity, args.amount, "ui_edit")
         }
         invoke.resolve(JSObject(ExpenseStore.getAccountBalanceJson(activity).toString()))
+    }
+
+    @Command
+    fun debtsList(invoke: Invoke) {
+        invoke.resolve(JSObject(DebtStore.summaryJson(activity).toString()))
+    }
+
+    @Command
+    fun debtsAdd(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(DebtAddArgs::class.java)
+        } catch (_: Exception) {
+            DebtAddArgs()
+        }
+        if (args.person.isBlank()) {
+            invoke.reject("Person name is required")
+            return
+        }
+        if (!args.amount.isFinite() || args.amount <= 0.0) {
+            invoke.reject("Amount must be greater than 0")
+            return
+        }
+        DebtStore.add(activity, args.person, args.direction, args.amount, args.note)
+        invoke.resolve(JSObject(DebtStore.summaryJson(activity).toString()))
+    }
+
+    @Command
+    fun debtsUpdate(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(DebtUpdateArgs::class.java)
+        } catch (_: Exception) {
+            DebtUpdateArgs()
+        }
+        if (args.id.isBlank()) {
+            invoke.reject("Debt id is required")
+            return
+        }
+        DebtStore.update(
+            activity,
+            id = args.id,
+            person = args.person.takeIf { it.isNotBlank() },
+            direction = args.direction.takeIf { it.isNotBlank() },
+            amount = args.amount.takeIf { it > 0.0 },
+            remaining = args.remaining.takeIf { it >= 0.0 },
+            note = args.note,
+            settled = when (args.settled.trim().lowercase(java.util.Locale.ROOT)) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            },
+        )
+        invoke.resolve(JSObject(DebtStore.summaryJson(activity).toString()))
+    }
+
+    @Command
+    fun debtsSettle(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(DebtIdArgs::class.java)
+        } catch (_: Exception) {
+            DebtIdArgs()
+        }
+        if (args.id.isNotBlank()) {
+            DebtStore.settleById(activity, args.id)
+        }
+        invoke.resolve(JSObject(DebtStore.summaryJson(activity).toString()))
+    }
+
+    @Command
+    fun debtsDelete(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(DebtIdArgs::class.java)
+        } catch (_: Exception) {
+            DebtIdArgs()
+        }
+        if (args.id.isNotBlank()) {
+            DebtStore.delete(activity, args.id)
+        }
+        invoke.resolve(JSObject(DebtStore.summaryJson(activity).toString()))
     }
 
     @Command

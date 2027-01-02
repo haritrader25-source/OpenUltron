@@ -1406,6 +1406,7 @@ export function UltronPage() {
           local.intent?.startsWith('tool_income') ||
           local.intent?.startsWith('tool_balance') ||
           local.intent?.startsWith('tool_account_balance') ||
+          local.intent?.startsWith('tool_kadam') ||
           local.intent?.startsWith('tool_timer')
         ) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
@@ -1414,7 +1415,8 @@ export function UltronPage() {
           if (
             local.intent?.startsWith('tool_expense') ||
             local.intent?.startsWith('tool_income') ||
-            local.intent?.startsWith('tool_account_balance')
+            local.intent?.startsWith('tool_account_balance') ||
+            local.intent?.startsWith('tool_kadam')
           ) {
             setExpenseRefreshKey((k) => k + 1);
           }

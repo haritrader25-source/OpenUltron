@@ -49,6 +49,7 @@ object AppBackup {
         "ultron_conversation_ctx",
         "ultron_wake",
         "ultron_expenses",
+        "ultron_debts",
         "ultron_briefing",
         "ultron_notif_reader",
     )
@@ -284,6 +285,7 @@ object AppBackup {
                 "ultron_conversation_ctx" -> counts.add("chat:$n")
                 "ultron_wake" -> counts.add("wake:$n")
                 "ultron_expenses" -> counts.add("expenses:$n")
+                "ultron_debts" -> counts.add("debts:$n")
                 "ultron_briefing" -> counts.add("briefing:$n")
                 "ultron_notif_reader" -> counts.add("notif:$n")
             }

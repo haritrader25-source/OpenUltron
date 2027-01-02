@@ -893,6 +893,90 @@ export async function setAccountBalance(amount: number, mode: 'set' | 'add' = 's
   };
 }
 
+export type DebtDirection = 'kodukkanund' | 'tharanund';
+
+export type DebtItem = {
+  id: string;
+  person: string;
+  direction: DebtDirection;
+  amount: number;
+  remaining: number;
+  note: string;
+  created_at: number;
+  settled_at: number | null;
+  settled: boolean;
+};
+
+export type DebtSummary = {
+  debts: DebtItem[];
+  totalKodukkanund: number;
+  totalTharanund: number;
+  net: number;
+  activeCount: number;
+  settledCount: number;
+};
+
+const EMPTY_DEBTS: DebtSummary = {
+  debts: [],
+  totalKodukkanund: 0,
+  totalTharanund: 0,
+  net: 0,
+  activeCount: 0,
+  settledCount: 0,
+};
+
+function normDebtSummary(r: Partial<DebtSummary> | null | undefined): DebtSummary {
+  if (!r) return EMPTY_DEBTS;
+  return {
+    debts: Array.isArray(r.debts) ? r.debts : [],
+    totalKodukkanund: Number(r.totalKodukkanund ?? 0),
+    totalTharanund: Number(r.totalTharanund ?? 0),
+    net: Number(r.net ?? 0),
+    activeCount: Number(r.activeCount ?? 0),
+    settledCount: Number(r.settledCount ?? 0),
+  };
+}
+
+export async function listDebts(): Promise<DebtSummary> {
+  try {
+    const r = await invoke<Partial<DebtSummary>>('plugin:ultronvoice|debts_list', {});
+    return normDebtSummary(r);
+  } catch {
+    return EMPTY_DEBTS;
+  }
+}
+
+export async function addDebt(person: string, direction: DebtDirection, amount: number, note = ''): Promise<DebtSummary> {
+  const r = await invoke<Partial<DebtSummary>>('plugin:ultronvoice|debts_add', { person, direction, amount, note });
+  return normDebtSummary(r);
+}
+
+export async function updateDebt(params: {
+  id: string;
+  person?: string;
+  direction?: DebtDirection;
+  amount?: number;
+  remaining?: number;
+  note?: string;
+  settled?: boolean;
+}): Promise<DebtSummary> {
+  const r = await invoke<Partial<DebtSummary>>('plugin:ultronvoice|debts_update', {
+    ...params,
+    settled: params.settled === undefined ? '' : params.settled ? 'true' : 'false',
+  });
+  return normDebtSummary(r);
+}
+
+export async function settleDebt(id: string): Promise<DebtSummary> {
+  const r = await invoke<Partial<DebtSummary>>('plugin:ultronvoice|debts_settle', { id });
+  return normDebtSummary(r);
+}
+
+export async function deleteDebt(id: string): Promise<DebtSummary> {
+  const r = await invoke<Partial<DebtSummary>>('plugin:ultronvoice|debts_delete', { id });
+  return normDebtSummary(r);
+}
+
 export type NotifReaderConfig = {
   permissionGranted: boolean;
   enabled: boolean;

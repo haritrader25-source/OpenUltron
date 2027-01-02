@@ -140,15 +140,15 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.30 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.32 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Added Account Balance tracking (SET / ADD / QUERY) checked FIRST before baakki, income, and expense handlers; removed 'balance' / 'ബാലൻസ്' from baakki regex so 'അക്കൗണ്ട് ബാലൻസ് 132 രൂപ' never returns income-expense net." \
-            "- SET phrases (Malayalam + Manglish): 'account balance 132', 'അക്കൗണ്ട് ബാലൻസ് 32 രൂപ', 'അക്കൗണ്ട് ബാലൻസ് നോട്ട് 32 രൂപ', 'ഇപ്പോഴത്തെ അക്കൗണ്ട് ബാലൻസ് 132 രൂപ', 'balance note cheyyu 132' -> updates current_balance + timestamp + history (type=set), replies 'Note cheythu. Account balance: X roopa.' (no income/expense entry created)." \
-            "- ADD phrases: 'accountilekku 132 add cheyyu', 'അക്കൗണ്ടിലേക്ക് 132 കൂട്ട്', 'balance-il 132 koottu', '132 accountil idu' -> adds to current_balance, logs type=add in history; replies 'Koottichu: old + add = new. Account balance ippo new roopa.' (or 'Aadhyam aayi note cheythu...' if no prior balance)." \
-            "- QUERY phrases: 'balance ethra', 'ബാലൻസ് എത്ര', 'account-il ethra und' -> returns saved balance + timestamp, or 'Balance note cheythittilla. Ethra aanennu parayu.'." \
-            "- Expense > Daily shows tappable row below summary card: 'Account balance: X · 10:15 AM' opening an edit sheet (amount + Save). Stored in ultron_expenses so Export/Import & auto-backup include current_balance + history." \
-            "- 'baakki ethra' / 'ബാക്കി എത്ര' still returns income - expense today, unchanged." \
+            "- Added UNDO for the most recent financial entry today (income OR expense, whichever was last): 'athu delete cheyyu', 'last entry maattu', 'undo', 'അത് ഡിലീറ്റ് ചെയ്യൂ', 'thettipoyi maattu'. Replies 'Maatti: Chilavu/Varumaanam <item> <amt> roopa. Baakki ippo <bal>.' (or 'Maattan onnumilla.' when empty). Works repeatedly; never undoes account balance set/add or debts." \
+            "- Added Kadam (debt) tracking in its own ultron_debts table (id, person, direction, amount, remaining, note, created_at, settled_at), included in AppBackup export/import & auto-backups." \
+            "- Kadam ADD (Malayalam + Manglish): 'Rahul-inu 200 kodukkanund', 'രാഹുലിന് 200 കൊടുക്കാനുണ്ട്', 'Arun enikku 500 tharanund', 'രാഹുൽ എനിക്ക് 500 തരാനുണ്ട്', plus ambiguous 'kadam 200 Rahul' -> asks 'Kodukkanundo tharanundo?'. Never creates income/expense entries or changes balance." \
+            "- Kadam SETTLE / PARTIAL: 'Rahul-inu 200 koduthu, kadam theernnu', 'Rahul-inte kadam theernnu', 'Arun 100 thannu' (reduces open tharanund remaining, replies 'Arun tharanullathu ippo 400 baakki.'), 'Rahul-inu 100 koduthu' (reduces open kodukkanund remaining). Never creates income/expense entries." \
+            "- Kadam QUERY: 'kadam ethra' lists both directions + net ('Kodukkanullathu: ... Tharanullathu: ... Net: +300 tharanund.'), 'Rahul-inte kadam ethra' shows that person only, or 'Kadam onnumilla.'." \
+            "- Expense > Daily adds a Kadam section right below Account balance with direction arrows, remaining/settled status, Hide/Show settled toggle, + Add button, and tap -> Settle full / Reopen / Edit / Delete sheet (rendered above the bottom tab bar)." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
