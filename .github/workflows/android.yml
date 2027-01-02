@@ -140,13 +140,13 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.27 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.29 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Added income (varumaanam) tracking sharing the expense DB with type: 'expense' (existing rows) | 'income', included automatically in Export/Import and auto-backups." \
-            "- Deterministic chat/voice parser for income phrases ('innu 800 kitti', '500 roopa kitti', 'salary 15000 vannu', 'order-il 350 kitti', 'tip 50 kitti', 'varumaanam 800', 'innathe collection 1200'), bare expense verbs ('800 koduthu'/'800 chilavaayi' stay expense), ambiguous bare amounts ('Kittiyathano, chilavaayathano?'), and queries ('innu ethra kitti', 'baakki ethra', 'ee aazhcha ethra kitti')." \
-            "- Expense tab UI: Daily summary card shows Varumaanam +X (green) | Chilavu Y | Baakki Z (green/red) plus live Target progress bar (Target X: income/target, %). Income rows appear green (+amount Source) and open the same edit sheet (Source/Amount/Date/Time + Delete cheyyu + confirm)." \
-            "- Weekly/Monthly views show Varumaanam +X and Baakki Z alongside Chilavu total, with green dots on days with income and +income hints on day/week rows. Expense breakdown and bars stay expense-only." \
+            "- Fixed 'Inn 150 kitty' and other Manglish spelling variants bypassing the local income/expense parser: normalized lowercase + punctuation and mapped inn/inna/innathe=innu, kitty/kittii/kittiyathu/labhichu=kitti, koduth/chilavaayi/chilavayi=expense, ropa/roopa/rs/₹ optional." \
+            "- Income parser matches 'inn 150 kitty', 'innu 800 kitti', '150 kitti', 'kitti 150', 'innu 150 roopa kitti', 'tip 50 kitty', 'salary 15000 vannu' and bare expense parser matches '150 koduthu', 'inn 150 koduth', '200 koduthu'." \
+            "- Trigger live Expense tab refresh immediately on tool_income / tool_balance local intents." \
+            "- Removed the native-only expense refusal line from the LLM system prompt; if money is mentioned and parser misses, LLM asks 'Kittiyathano chilavaayathano?' instead of refusing." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

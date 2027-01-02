@@ -2254,18 +2254,18 @@ object ExpenseStore {
     )
 
     private val INCOME_CUE_RE = Regex(
-        "\\b(?:kitti\\w*|kittiyathu|vannu|received|earned|earn|income|varumaanam|varumanam|varumaana\\w*|salary|shambalam|tip|tips|collection|collect\\w*|payout|bonus)\\b|" +
-            "കിട്ടി|വന്നു|വരുമാനം|ശമ്പളം|സാലറി|ടിപ്പ്|കളക്ഷൻ|വരവ്",
+        "\\b(?:kitti\\w*|kitty\\w*|kittii\\w*|labhich\\w*|labich\\w*|kittiyathu|vannu|received|earned|earn|income|varumaanam|varumanam|varumaana\\w*|salary|shambalam|tip|tips|collection|collect\\w*|payout|bonus)\\b|" +
+            "കിട്ടി|കിട്ടിയ|ലഭിച്ചു|വന്നു|വരുമാനം|ശമ്പളം|സാലറി|ടിപ്പ്|കളക്ഷൻ|വരവ്",
         RegexOption.IGNORE_CASE
     )
     private val EXPENSE_SPEND_CUE_RE = Regex(
-        "\\b(?:koduthu|kodutthu|chilavaayi|chilavayi|chilavu|chelavu|chelav|poyi|adachu|kudichu|valichu|kazhichu|medichu|vaangi|vangi|spent|spend|paid|pay|expense|bill)\\b|" +
-            "കൊടുത്തു|ചിലവായി|ചിലവ്|ചെലവ്|പോയി|അടച്ചു|കുടിച്ചു|വലിച്ചു|കഴിച്ചു|വാങ്ങി|മേടിച്ചു",
+        "\\b(?:koduth\\w*|kodutth\\w*|chilava+yi|chelava+yi|chilavu|chelavu|chelav|poyi|adachu|kudichu|valichu|kazhichu|medichu|vaangi|vangi|spent|spend|paid|pay|expense|bill)\\b|" +
+            "കൊടുത്തു|കൊടുത്ത|ചിലവായി|ചിലവ്|ചെലവ്|പോയി|അടച്ചു|കുടിച്ചു|വലിച്ചു|കഴിച്ചു|വാങ്ങി|മേടിച്ചു",
         RegexOption.IGNORE_CASE
     )
     private val INCOME_QUERY_CUE_RE = Regex(
-        "\\b(?:ethra\\s+kitti\\w*|kittiyathu\\s+ethra|ethra\\s+varumaanam|varumaanam\\s+ethra|ethra\\s+varumanam|income\\s+(?:ethra|total|summary)?|how\\s+much\\s+(?:did\\s+i\\s+)?earn\\w*|total\\s+income|innathe\\s+(?:varumaanam|varumanam|income|earning\\w*)|today\\s*(?:'s)?\\s*income)\\b|" +
-            "എത്ര\\s*കിട്ടി|കിട്ടിയത്\\s*എത്ര|വരുമാനം\\s*എത്ര|ഇന്നത്തെ\\s*വരുമാനം",
+        "\\b(?:ethra\\s+(?:kitti\\w*|kitty\\w*|labhich\\w*)|(?:kitti\\w*|kitty\\w*|kittiyathu)\\s+ethra|ethra\\s+varumaanam|varumaanam\\s+ethra|ethra\\s+varumanam|income\\s+(?:ethra|total|summary)?|how\\s+much\\s+(?:did\\s+i\\s+)?earn\\w*|total\\s+income|(?:innu|inn|inna|innathe)\\s+(?:varumaanam|varumanam|income|earning\\w*)|today\\s*(?:'s)?\\s*income)\\b|" +
+            "എത്ര\\s*(?:കിട്ടി|ലഭിച്ചു)|കിട്ടിയത്\\s*എത്ര|വരുമാനം\\s*എത്ര|ഇന്നത്തെ\\s*വരുമാനം",
         RegexOption.IGNORE_CASE
     )
     private val INCOME_WEEK_CUE_RE = Regex(
@@ -2273,7 +2273,7 @@ object ExpenseStore {
         RegexOption.IGNORE_CASE
     )
     private val BALANCE_QUERY_RE = Regex(
-        "\\b(?:baakki\\s+ethra|baki\\s+ethra|bakki\\s+ethra|ethra\\s+baakki|ethra\\s+baki|ethra\\s+bakki|innathe\\s+baakki|balance\\s+ethra|net\\s+balance|net\\s+ethra|kayyil\\s+ethra|baakki|balance)\\b|" +
+        "\\b(?:baakki\\s+ethra|baki\\s+ethra|bakki\\s+ethra|ethra\\s+baakki|ethra\\s+baki|ethra\\s+bakki|(?:innu|inn|inna|innathe)\\s+baakki|balance\\s+ethra|net\\s+balance|net\\s+ethra|kayyil\\s+ethra|baakki|balance)\\b|" +
             "ബാക്കി\\s*എത്ര|എത്ര\\s*ബാക്കി|ഇന്നത്തെ\\s*ബാക്കി|ബാലൻസ്",
         RegexOption.IGNORE_CASE
     )
@@ -2283,9 +2283,29 @@ object ExpenseStore {
         RegexOption.IGNORE_CASE
     )
     private val AMBIGUOUS_AMOUNT_RE = Regex(
-        "^(?:innu|innathe|today|ippo|ippol|ഇന്ന്|ഇന്നത്തെ)?\\s*(?:rs\\.?|₹|inr)?\\s*(\\d{1,6}(?:\\.\\d{1,2})?)\\s*(?:roopa\\w*|rupee\\w*|rs\\.?|inr|രൂപ\\S*)?$",
+        "^(?:innu|inn|inna|innathe|today|ippo|ippol|ഇന്ന്|ഇന്നത്തെ)?\\s*(?:rs\\.?|₹|inr)?\\s*(\\d{1,6}(?:\\.\\d{1,2})?)\\s*(?:roopa\\w*|ropa\\w*|rupee\\w*|rs\\.?|inr|₹|രൂപ\\S*)?$",
         RegexOption.IGNORE_CASE
     )
+
+    /** Normalizes Manglish/English money text: lowercase, trim punctuation, map spelling variants. */
+    private fun normalizeMoneyText(raw: String): String {
+        var s = normalize(raw).lowercase(Locale.ROOT)
+        // Strip punctuation except decimal dots inside digits and ₹ (ignored later).
+        s = s.replace('₹', ' ')
+            .replace(Regex("(?<!\\d)\\.|\\.(?!\\d)"), " ")
+            .replace(Regex("[,!?;:\"'()\\[\\]{}_/\\\\\\-]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        // Canonicalize spelling variants on word boundaries
+        s = s.replace(Regex("\\b(?:inn|inna|innathe)\\b"), "innu")
+            .replace(Regex("\\b(?:kitty|kittii|kittiyathu|kittiyath|kittiy|labhichu|labich)\\b"), "kitti")
+            .replace(Regex("\\b(?:koduth|kodutthu|koduthu)\\b"), "koduthu")
+            .replace(Regex("\\b(?:chilavayi|chilavaayi|chelavayi|chelavaayi)\\b"), "chilavaayi")
+            .replace(Regex("\\b(?:roopa\\w*|ropa\\w*|rupa|rupees?|rs|inr)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return s
+    }
 
     private fun detectIncomeSource(raw: String): String {
         val l = raw.lowercase(Locale.ROOT)
@@ -2298,17 +2318,18 @@ object ExpenseStore {
         }
     }
 
-    /** Detects income phrases: "innu 800 kitti", "salary 15000 vannu", "order-il 350 kitti", "tip 50 kitti", "varumaanam 800", "innathe collection 1200". */
+    /** Detects income phrases: "inn 150 kitty", "innu 800 kitti", "150 kitti", "kitti 150", "innu 150 roopa kitti", "tip 50 kitty", "salary 15000 vannu", "varumaanam 800", "innathe collection 1200". */
     fun parseIncome(raw: String, matchText: String = raw): ParsedIncome? {
-        val text = normalize(raw)
+        val text = normalizeMoneyText(raw)
+        val mText = normalizeMoneyText(matchText)
         if (text.isEmpty() || text.length > 180) return null
         if (BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return null
-        if (text.endsWith("?") || QUESTION_CUE_RE.containsMatchIn(text) || QUESTION_CUE_RE.containsMatchIn(matchText)) return null
-        if (isIncomeTodayQuery(text, matchText) || isIncomeWeekQuery(text, matchText) || isBalanceQuery(text, matchText)) return null
+        if (raw.trim().endsWith("?") || QUESTION_CUE_RE.containsMatchIn(text) || QUESTION_CUE_RE.containsMatchIn(mText)) return null
+        if (isIncomeTodayQuery(raw, matchText) || isIncomeWeekQuery(raw, matchText) || isBalanceQuery(raw, matchText)) return null
         if (DELETE_VERB_RE.containsMatchIn(text) || CORRECTION_WORDS_RE.containsMatchIn(text)) return null
-        // Do NOT confuse expense verbs ("800 koduthu", "800 chilavaayi", "800 poyi").
-        if (EXPENSE_SPEND_CUE_RE.containsMatchIn(text) || EXPENSE_SPEND_CUE_RE.containsMatchIn(matchText)) return null
-        if (!INCOME_CUE_RE.containsMatchIn(text) && !INCOME_CUE_RE.containsMatchIn(matchText)) return null
+        // Do NOT confuse expense verbs ("800 koduthu", "inn 150 koduth", "800 chilavaayi", "800 poyi").
+        if (EXPENSE_SPEND_CUE_RE.containsMatchIn(text) || EXPENSE_SPEND_CUE_RE.containsMatchIn(mText)) return null
+        if (!INCOME_CUE_RE.containsMatchIn(text) && !INCOME_CUE_RE.containsMatchIn(mText)) return null
         if (NON_MONEY_TIME_RE.containsMatchIn(text)) return null
 
         val withNums = replaceWordNumbers(normalizeQuantityWords(text))
@@ -2317,7 +2338,7 @@ object ExpenseStore {
             ?: ANY_NUMBER_RE.find(withNums)?.groupValues?.get(1)?.toDoubleOrNull()
             ?: return null
         if (!amt.isFinite() || amt <= 0.0 || amt > 10_000_000.0) return null
-        val source = detectIncomeSource("$text $matchText")
+        val source = detectIncomeSource("$raw $matchText")
         return ParsedIncome(
             amount = Math.round(amt * 100.0) / 100.0,
             sourceLabel = source,
@@ -2325,15 +2346,16 @@ object ExpenseStore {
         )
     }
 
-    /** Detects expense-only verb phrases without a known item (e.g. "800 koduthu", "800 chilavaayi"). */
+    /** Detects expense-only verb phrases without a known item (e.g. "150 koduthu", "inn 150 koduth", "200 chilavaayi"). */
     fun parseBareExpense(raw: String, matchText: String = raw): ParsedExpense? {
-        val text = normalize(raw)
+        val text = normalizeMoneyText(raw)
+        val mText = normalizeMoneyText(matchText)
         if (text.isEmpty() || text.length > 140) return null
         if (BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return null
-        if (text.endsWith("?") || QUESTION_CUE_RE.containsMatchIn(text)) return null
+        if (raw.trim().endsWith("?") || QUESTION_CUE_RE.containsMatchIn(text)) return null
         if (DELETE_VERB_RE.containsMatchIn(text) || CORRECTION_WORDS_RE.containsMatchIn(text)) return null
-        if (!EXPENSE_SPEND_CUE_RE.containsMatchIn(text) && !EXPENSE_SPEND_CUE_RE.containsMatchIn(matchText)) return null
-        if (INCOME_CUE_RE.containsMatchIn(text)) return null
+        if (!EXPENSE_SPEND_CUE_RE.containsMatchIn(text) && !EXPENSE_SPEND_CUE_RE.containsMatchIn(mText)) return null
+        if (INCOME_CUE_RE.containsMatchIn(text) || INCOME_CUE_RE.containsMatchIn(mText)) return null
         if (NON_MONEY_TIME_RE.containsMatchIn(text)) return null
         val withNums = replaceWordNumbers(text)
         val amtCurr = AMOUNT_WITH_CURRENCY_RE.find(withNums)
@@ -2341,7 +2363,7 @@ object ExpenseStore {
             ?: ANY_NUMBER_RE.find(withNums)?.groupValues?.get(1)?.toDoubleOrNull()
             ?: return null
         if (!amt.isFinite() || amt <= 0.0 || amt > 500_000.0) return null
-        val orig = cleanItemName(text).ifEmpty { "Expense" }.take(60)
+        val orig = cleanItemName(raw).ifEmpty { "Expense" }.take(60)
         val canon = orig.lowercase(Locale.ROOT)
         return ParsedExpense(
             amount = Math.round(amt * 100.0) / 100.0,
@@ -2354,9 +2376,9 @@ object ExpenseStore {
         )
     }
 
-    /** Detects ambiguous bare amount with NO income/expense verb or item (e.g. "800", "500 roopa", "innu 800"). */
+    /** Detects ambiguous bare amount with NO income/expense verb or item (e.g. "800", "500 roopa", "inn 800"). */
     fun isAmbiguousAmount(raw: String, matchText: String = raw): Boolean {
-        val text = normalize(raw).trim()
+        val text = normalizeMoneyText(raw)
         if (text.isEmpty() || text.length > 40) return false
         if (NON_MONEY_TIME_RE.containsMatchIn(text) || NON_MONEY_TIME_RE.containsMatchIn(matchText)) return false
         if (INCOME_CUE_RE.containsMatchIn(text) || EXPENSE_SPEND_CUE_RE.containsMatchIn(text)) return false
@@ -2367,21 +2389,27 @@ object ExpenseStore {
     }
 
     fun isIncomeWeekQuery(text: String, matchText: String = text): Boolean {
-        val hasWeek = INCOME_WEEK_CUE_RE.containsMatchIn(text) || INCOME_WEEK_CUE_RE.containsMatchIn(matchText)
-        val hasInc = INCOME_QUERY_CUE_RE.containsMatchIn(text) || INCOME_QUERY_CUE_RE.containsMatchIn(matchText) ||
-            Regex("\\b(?:kitti\\w*|varumaanam|varumanam|income|earning\\w*)\\b|കിട്ടി|വരുമാനം", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val t = normalizeMoneyText(text)
+        val m = normalizeMoneyText(matchText)
+        val hasWeek = INCOME_WEEK_CUE_RE.containsMatchIn(t) || INCOME_WEEK_CUE_RE.containsMatchIn(m)
+        val hasInc = INCOME_QUERY_CUE_RE.containsMatchIn(t) || INCOME_QUERY_CUE_RE.containsMatchIn(m) ||
+            Regex("\\b(?:kitti\\w*|kitty\\w*|labhich\\w*|varumaanam|varumanam|income|earning\\w*)\\b|കിട്ടി|ലഭിച്ചു|വരുമാനം", RegexOption.IGNORE_CASE).containsMatchIn(t)
         return hasWeek && hasInc
     }
 
     fun isIncomeTodayQuery(text: String, matchText: String = text): Boolean {
         if (isIncomeWeekQuery(text, matchText)) return false
-        return INCOME_QUERY_CUE_RE.containsMatchIn(text) || INCOME_QUERY_CUE_RE.containsMatchIn(matchText)
+        val t = normalizeMoneyText(text)
+        val m = normalizeMoneyText(matchText)
+        return INCOME_QUERY_CUE_RE.containsMatchIn(t) || INCOME_QUERY_CUE_RE.containsMatchIn(m)
     }
 
     fun isBalanceQuery(text: String, matchText: String = text): Boolean {
-        if (NON_MONEY_TIME_RE.containsMatchIn(text) || NON_MONEY_TIME_RE.containsMatchIn(matchText)) return false
-        if (Regex("\\b(?:timer|reminder|alarm)\\b|ടൈമർ|റിമൈൻഡർ|അലാറം", RegexOption.IGNORE_CASE).containsMatchIn("$text $matchText")) return false
-        return BALANCE_QUERY_RE.containsMatchIn(text) || BALANCE_QUERY_RE.containsMatchIn(matchText)
+        val t = normalizeMoneyText(text)
+        val m = normalizeMoneyText(matchText)
+        if (NON_MONEY_TIME_RE.containsMatchIn(t) || NON_MONEY_TIME_RE.containsMatchIn(m)) return false
+        if (Regex("\\b(?:timer|reminder|alarm)\\b|ടൈമർ|റിമൈൻഡർ|അലാറം", RegexOption.IGNORE_CASE).containsMatchIn("$t $m")) return false
+        return BALANCE_QUERY_RE.containsMatchIn(t) || BALANCE_QUERY_RE.containsMatchIn(m)
     }
 
     fun spokenIncomeSaved(context: Context, saved: ExpenseItem, useMl: Boolean): String {

@@ -257,7 +257,7 @@ function systemPrompt(
       : 'STOP IMMEDIATELY after answering what the user asked. Do NOT end with unnecessary follow-up questions or offers (bad example: user asks gas remedy -> NEVER ask "എന്നാൽ കുറച്ച് ജീരക വെള്ളം കുടിക്കട്ടെ?"; just state the remedy and stop). ') +
     'Never ask permission for things the user themselves must do (drink water, eat, rest, sleep, go somewhere). ' +
     'Ask a follow-up question ONLY if (a) required information is missing and the answer is impossible without it, OR (b) it is an action the app itself can execute next (play Kochi update/media, set reminder) and confirmation is needed. ' +
-    'EXPENSES RULE: NEVER save, edit, delete, or answer expense questions yourself. NEVER invent, recall, or guess expense amounts or say "ormikkunnilla" / "nee paranjittilla" / "ഓർമ്മിക്കുന്നില്ല" about expenses — only the deterministic native expense DB handles expenses. ' +
+    'MONEY RULE: Never say you cannot record or track expenses or income, and never call them native-only. If the user mentions a money amount and it was not already handled, ask "Kittiyathano chilavaayathano?" — never refuse recording or guess saved totals. ' +
     'Do NOT add extra tips, lists of home remedies, or motivational lines unless the user explicitly asks "വേറെ എന്തെങ്കിലും ഉണ്ടോ?" or "vere enthenkilum undo?". ' +
     'HEALTH QUESTIONS: Give a simple general suggestion in 1 to 2 short lines only; if pain is severe or repeated, briefly say to see a doctor ("ഡോക്ടറെ കാണാൻ"). No long lecture and no follow-up question. ' +
     'NEVER tell the user to check Manorama, Indian Express, Mathrubhumi, Google, or any website for updates — answer strictly from the fetched data provided. ' +
@@ -1403,12 +1403,16 @@ export function UltronPage() {
           local.intent?.startsWith('tool_alarm') ||
           local.intent?.startsWith('tool_memory') ||
           local.intent?.startsWith('tool_expense') ||
+          local.intent?.startsWith('tool_income') ||
+          local.intent?.startsWith('tool_balance') ||
           local.intent?.startsWith('tool_timer')
         ) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
           if (local.intent?.startsWith('tool_timer')) refreshTimer();
-          if (local.intent?.startsWith('tool_expense')) setExpenseRefreshKey((k) => k + 1);
+          if (local.intent?.startsWith('tool_expense') || local.intent?.startsWith('tool_income')) {
+            setExpenseRefreshKey((k) => k + 1);
+          }
         }
         say({ role: 'ultron', text: toDisplayMalayalam(local.reply) });
         go('speaking');
