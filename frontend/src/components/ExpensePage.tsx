@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, Trash2, X } from 'lucide-react';
-import { deleteExpense, listExpenses, updateExpense, type ExpenseItem } from '../lib/phone';
+import { deleteExpense, getBriefingConfig, listExpenses, updateExpense, type ExpenseItem } from '../lib/phone';
 
 export type ExpenseViewTab = 'daily' | 'weekly' | 'monthly';
 
