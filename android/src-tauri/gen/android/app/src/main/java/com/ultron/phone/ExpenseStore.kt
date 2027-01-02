@@ -30,6 +30,10 @@ object ExpenseStore {
     private const val KEY_LAST_ACTION_TS = "last_expense_action_ts"
     private const val KEY_PENDING_CONFIRM = "pending_high_qty_confirm"
     private const val KEY_ITEM_RATES = "item_rates_json"
+    private const val KEY_ACCOUNT_BALANCE = "account_balance_value"
+    private const val KEY_ACCOUNT_BALANCE_TS = "account_balance_ts"
+    private const val KEY_ACCOUNT_BALANCE_HISTORY = "account_balance_history"
+    private const val MAX_BALANCE_HISTORY = 200
     private const val PENDING_CONFIRM_TTL_MS = 5 * 60_000L
     private const val DEDUP_WINDOW_MS = 10_000L
     private const val DAY_START_HOUR = 4 // Night-shift boundary: 04:00 AM local time
