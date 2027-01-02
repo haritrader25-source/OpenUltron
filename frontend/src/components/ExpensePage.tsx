@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, Trash2, X } from 'lucide-react';
 import { deleteExpense, listExpenses, updateExpense, type ExpenseItem } from '../lib/phone';
 
@@ -259,7 +259,12 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   const [editTime, setEditTime] = useState('');
   const [editUnitRate, setEditUnitRate] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState<ExpenseItem | null>(null);
+
+  // Swipe-left delete state for Daily entry rows
+  const [swipedId, setSwipedId] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<{ id: string; x: number } | null>(null);
+  const touchRef = useRef<{ id: string; startX: number; startY: number; baseOffset: number; locked: 'h' | 'v' | null } | null>(null);
 
   // Toast message
   const [toast, setToast] = useState('');
@@ -315,6 +320,8 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   useEffect(() => {
     syncToday(true);
     setSelectedBarKey(null);
+    setSwipedId(null);
+    setDragState(null);
     void loadPeriod();
   }, [syncToday, loadPeriod, refreshKey]);
 
@@ -468,6 +475,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
 
   // Edit bottom sheet actions
   const openEdit = (it: ExpenseItem) => {
+    setSwipedId(null);
     const q = it.qty != null && it.qty > 0 ? it.qty : 1;
     setEditing(it);
     setEditName(it.item_original || it.item_canonical || it.note || '');
@@ -476,12 +484,12 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     setEditDate(it.date || today);
     setEditTime(toTimeInput(it.ts));
     setEditUnitRate(q > 0 && it.amount > 0 ? it.amount / q : null);
-    setConfirmDelete(false);
+    setConfirmTarget(null);
   };
 
   const closeEdit = () => {
     setEditing(null);
-    setConfirmDelete(false);
+    setConfirmTarget(null);
     setSaving(false);
   };
 
@@ -527,17 +535,61 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   };
 
   const doDelete = async () => {
-    if (!editing || saving) return;
+    if (!confirmTarget || saving) return;
+    const targetId = confirmTarget.id;
     setSaving(true);
     try {
-      await deleteExpense(editing.id);
-      closeEdit();
+      await deleteExpense(targetId);
+      setConfirmTarget(null);
+      setSwipedId(null);
+      if (editing?.id === targetId) setEditing(null);
+      setSaving(false);
       await loadPeriod();
       showToast('Delete cheythu');
     } catch (e) {
       setSaving(false);
       showToast(e instanceof Error ? e.message : 'Delete failed');
     }
+  };
+
+  const SWIPE_WIDTH = 88;
+  const onRowTouchStart = (id: string, e: TouchEvent) => {
+    const t = e.touches[0];
+    if (!t) return;
+    if (swipedId && swipedId !== id) setSwipedId(null);
+    touchRef.current = {
+      id,
+      startX: t.clientX,
+      startY: t.clientY,
+      baseOffset: swipedId === id ? -SWIPE_WIDTH : 0,
+      locked: null,
+    };
+  };
+
+  const onRowTouchMove = (id: string, e: TouchEvent) => {
+    const st = touchRef.current;
+    const t = e.touches[0];
+    if (!st || !t || st.id !== id) return;
+    const dx = t.clientX - st.startX;
+    const dy = t.clientY - st.startY;
+    if (!st.locked) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      st.locked = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+    }
+    if (st.locked !== 'h') return;
+    const nextX = Math.max(-SWIPE_WIDTH - 12, Math.min(0, st.baseOffset + dx));
+    setDragState({ id, x: nextX });
+  };
+
+  const onRowTouchEnd = (id: string) => {
+    const st = touchRef.current;
+    touchRef.current = null;
+    if (!st || st.id !== id) return;
+    if (st.locked === 'h' && dragState?.id === id) {
+      if (dragState.x <= -44) setSwipedId(id);
+      else setSwipedId(null);
+    }
+    setDragState(null);
   };
 
   const jumpToDaily = (dateStr: string) => {
@@ -584,8 +636,9 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   );
 
   return (
-    <div className="ex-page" role="region" aria-label="Expense tracker">
-      <style>{EXP_CSS}</style>
+    <>
+      <div className="ex-page" role="region" aria-label="Expense tracker">
+        <style>{EXP_CSS}</style>
 
       <header className="ex-head">
         <h2>Expense</h2>
@@ -671,18 +724,45 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
               <div className="ex-entries">
                 {items.map((it) => {
                   const q = qtyLabel(it.qty, itemKey(it), it.unit);
+                  const isDragging = dragState?.id === it.id;
+                  const isOpen = swipedId === it.id;
+                  const offsetX = isDragging ? dragState.x : isOpen ? -SWIPE_WIDTH : 0;
                   return (
-                    <button
+                    <div
                       key={it.id}
-                      type="button"
-                      className="ex-entry-row"
-                      onClick={() => openEdit(it)}
+                      className="ex-swipe-wrap"
+                      onTouchStart={(e) => onRowTouchStart(it.id, e)}
+                      onTouchMove={(e) => onRowTouchMove(it.id, e)}
+                      onTouchEnd={() => onRowTouchEnd(it.id)}
+                      onTouchCancel={() => onRowTouchEnd(it.id)}
                     >
-                      <span className="ex-e-time">{fmtTime(it.ts)}</span>
-                      <span className="ex-e-item">{itemDisplayName(it)}</span>
-                      <span className="ex-e-qty">{q}</span>
-                      <span className="ex-e-amt">{fmtAmount(it.amount)} roopa</span>
-                    </button>
+                      <button
+                        type="button"
+                        className="ex-swipe-del"
+                        aria-label={`Delete ${itemDisplayName(it)}`}
+                        onClick={() => setConfirmTarget(it)}
+                      >
+                        <Trash2 size={16} />
+                        <span>Delete</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`ex-entry-row ex-swipe-fg${isDragging ? ' dragging' : ''}`}
+                        style={{ transform: `translateX(${offsetX}px)` }}
+                        onClick={() => {
+                          if (isOpen) {
+                            setSwipedId(null);
+                            return;
+                          }
+                          openEdit(it);
+                        }}
+                      >
+                        <span className="ex-e-time">{fmtTime(it.ts)}</span>
+                        <span className="ex-e-item">{itemDisplayName(it)}</span>
+                        <span className="ex-e-qty">{q}</span>
+                        <span className="ex-e-amt">{fmtAmount(it.amount)} roopa</span>
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -829,6 +909,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
           </>
         )}
       </div>
+      </div>
 
       {/* Toast */}
       {toast && (
@@ -928,25 +1009,25 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
             <button
               type="button"
               className="ex-del-btn"
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => setConfirmTarget(editing)}
               disabled={saving}
             >
-              <Trash2 size={16} /> Delete
+              <Trash2 size={16} /> Delete cheyyu
             </button>
           </section>
         </div>
       )}
 
       {/* DELETE CONFIRM DIALOG */}
-      {editing && confirmDelete && (
-        <div className="ex-scrim ex-scrim-top" onClick={() => setConfirmDelete(false)}>
+      {confirmTarget && (
+        <div className="ex-scrim ex-scrim-top" onClick={() => setConfirmTarget(null)}>
           <div className="ex-confirm" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <h4>Ee entry delete cheyyano?</h4>
             <p>
-              {itemDisplayName(editing)} — {fmtAmount(editing.amount)} roopa delete aakum.
+              {itemDisplayName(confirmTarget)} — {fmtAmount(confirmTarget.amount)} roopa delete aakum.
             </p>
             <div className="ex-confirm-actions">
-              <button type="button" className="ex-cancel-btn" onClick={() => setConfirmDelete(false)} disabled={saving}>
+              <button type="button" className="ex-cancel-btn" onClick={() => setConfirmTarget(null)} disabled={saving}>
                 Cancel
               </button>
               <button type="button" className="ex-confirm-del" onClick={() => void doDelete()} disabled={saving}>
@@ -956,7 +1037,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -1055,7 +1136,13 @@ const EXP_CSS = `
 .ex-sheet-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:2px}
 .ex-save-btn{height:46px;border:0;border-radius:23px;background:var(--text);color:#1a0505;font:600 15px "Geist Variable",sans-serif}
 .ex-cancel-btn{height:46px;border:1px solid var(--edge);border-radius:23px;background:rgba(255,255,255,.06);color:var(--text);font:500 15px "Geist Variable",sans-serif}
-.ex-del-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;height:44px;flex:none;border:1px solid rgba(255,90,90,.55);border-radius:22px;background:rgba(229,57,53,.22);color:#ff9b9b;font:600 14px "Geist Variable",sans-serif}
+.ex-del-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;height:46px;flex:none;border:1.5px solid #ff5a5a;border-radius:23px;background:transparent;color:#ff6b6b;font:600 14px "Geist Variable",sans-serif;cursor:pointer}
+.ex-del-btn:active{background:rgba(229,57,53,.14)}
+.ex-swipe-wrap{position:relative;overflow:hidden;border-bottom:1px solid rgba(255,255,255,.06);border-radius:10px}
+.ex-swipe-wrap:last-child{border-bottom:0}
+.ex-swipe-del{position:absolute;top:0;right:0;bottom:0;width:88px;border:0;background:#e53935;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:600 12px "Geist Variable",sans-serif;cursor:pointer}
+.ex-swipe-fg{position:relative;z-index:1;background:#1a0909;transition:transform .2s ease;border-bottom:0!important;touch-action:pan-y}
+.ex-swipe-fg.dragging{transition:none}
 .ex-confirm{width:100%;max-width:340px;border-radius:22px;background:#1d0b0b;border:1px solid var(--edge);padding:20px;display:flex;flex-direction:column;gap:12px}
 .ex-confirm h4{margin:0;font:600 18px/1.2 "Geist Variable",sans-serif;color:var(--text)}
 .ex-confirm p{margin:0;font-size:14px;color:var(--muted)}

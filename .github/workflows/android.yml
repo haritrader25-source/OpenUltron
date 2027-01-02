@@ -140,16 +140,13 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.25 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.26 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Expense page fixes: actual Asia/Kolkata midnight rollover (recomputed on mount, focus, visibilitychange, tab switch, and 30s ticker), exact labels 'Innu, ...' / 'Innau, ...', and weekly highlight on actual today." \
-            "- Expense chart fixes: zero-spend days render a 4px baseline stub (no ghost full-height bar), proportional bar heights, and amount label above every non-zero weekly bar." \
-            "- Expense daily avg rounded to whole rupees ('Daily avg: N roopa') using elapsed days in current week/month (full days for past periods)." \
-            "- Expense edit sheet tightened so red Delete button sits immediately below Save/Cancel with confirm dialog 'Ee entry delete cheyyano?' and toast 'Delete cheythu'." \
-            "- Startup item-variant migration fixes stored ciggerate/cigerette -> Cigarette, chaaya -> Chaya, cold boos -> Cold Boost." \
-            "- Settings reorganized into a 12-row section list with live subtitles and dedicated sub-pages (Updates with red badge & collapsed Advanced server config, Ultron Brain, Appearance, Voice & Language, Personal, Wake Word, Alarms & Reminders with collapsed Logs, Daily Briefing & Expenses, Notification Reader, Backup & Data, Supporter, About with Reset confirm dialog), preserving scroll position and Android Back navigation." \
-            "- Added editable Item rates list in Daily Briefing & Expenses (Chaya 12, Cigarette 13, Cold Boost 50 + Add item); wired directly into ExpenseStore parser for future saves only." \
+            "- Expense edit sheet: full-width red outline 'Delete cheyyu' button below Save/Cancel, opening confirm dialog 'Ee entry delete cheyyano?' (item + amount, [Cancel] [Delete])." \
+            "- Fixed stacking context bug where the bottom tab bar (z-index 25) covered the edit sheet Delete button and toast inside .ex-page (z-index 2); sheet, confirm dialog, and toast now render cleanly above the tab bar." \
+            "- Added swipe-left Delete action on Expense > Daily entry rows opening the same confirm dialog." \
+            "- Confirm deletes that single DB row, closes the sheet, refreshes Daily/Weekly/Monthly totals & breakdown immediately, and shows toast 'Delete cheythu'. Cancel leaves entry intact." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber
