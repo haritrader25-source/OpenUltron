@@ -853,6 +853,46 @@ export async function setExpenseRates(rates: ExpenseRateItem[]): Promise<Expense
   }
 }
 
+export type AccountBalanceHistoryItem = {
+  type: 'set' | 'add';
+  amount: number;
+  prev_balance: number;
+  new_balance: number;
+  ts: number;
+  raw?: string;
+};
+
+export type AccountBalanceState = {
+  hasBalance: boolean;
+  balance: number;
+  ts: number;
+  history: AccountBalanceHistoryItem[];
+};
+
+export async function getAccountBalance(): Promise<AccountBalanceState> {
+  try {
+    const r = await invoke<Partial<AccountBalanceState>>('plugin:ultronvoice|account_balance_get', {});
+    return {
+      hasBalance: !!r?.hasBalance,
+      balance: Number(r?.balance ?? 0),
+      ts: Number(r?.ts ?? 0),
+      history: Array.isArray(r?.history) ? r.history : [],
+    };
+  } catch {
+    return { hasBalance: false, balance: 0, ts: 0, history: [] };
+  }
+}
+
+export async function setAccountBalance(amount: number, mode: 'set' | 'add' = 'set'): Promise<AccountBalanceState> {
+  const r = await invoke<Partial<AccountBalanceState>>('plugin:ultronvoice|account_balance_set', { amount, mode });
+  return {
+    hasBalance: !!r?.hasBalance,
+    balance: Number(r?.balance ?? amount),
+    ts: Number(r?.ts ?? Date.now()),
+    history: Array.isArray(r?.history) ? r.history : [],
+  };
+}
+
 export type NotifReaderConfig = {
   permissionGranted: boolean;
   enabled: boolean;

@@ -177,6 +177,12 @@ class ExpenseRatesArgs {
 }
 
 @InvokeArg
+class AccountBalanceSetArgs {
+    var amount: Double = 0.0
+    var mode: String = "set"
+}
+
+@InvokeArg
 class AlarmIdArgs {
     var id: Int = -1
 }
@@ -1595,6 +1601,30 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         }
         val saved = ExpenseStore.setItemRatesFromJson(activity, args.ratesJson)
         invoke.resolve(JSObject().put("ok", true).put("rates", saved.toString()))
+    }
+
+    @Command
+    fun accountBalanceGet(invoke: Invoke) {
+        invoke.resolve(JSObject(ExpenseStore.getAccountBalanceJson(activity).toString()))
+    }
+
+    @Command
+    fun accountBalanceSet(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(AccountBalanceSetArgs::class.java)
+        } catch (_: Exception) {
+            AccountBalanceSetArgs()
+        }
+        if (!args.amount.isFinite() || args.amount < 0.0) {
+            invoke.reject("Balance must be 0 or greater")
+            return
+        }
+        if (args.mode.equals("add", ignoreCase = true)) {
+            ExpenseStore.addAccountBalance(activity, args.amount, "ui_add")
+        } else {
+            ExpenseStore.setAccountBalance(activity, args.amount, "ui_edit")
+        }
+        invoke.resolve(JSObject(ExpenseStore.getAccountBalanceJson(activity).toString()))
     }
 
     @Command

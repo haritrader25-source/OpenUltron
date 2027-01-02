@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, Trash2, X } from 'lucide-react';
-import { deleteExpense, getBriefingConfig, listExpenses, updateExpense, type ExpenseItem } from '../lib/phone';
+import { deleteExpense, getAccountBalance, getBriefingConfig, listExpenses, setAccountBalance, updateExpense, type AccountBalanceState, type ExpenseItem } from '../lib/phone';
 
 export type ExpenseViewTab = 'daily' | 'weekly' | 'monthly';
 
@@ -255,6 +255,10 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
 
   const [items, setItems] = useState<ExpenseItem[]>([]);
   const [earningsTarget, setEarningsTarget] = useState<number>(1500);
+  const [acctBal, setAcctBal] = useState<AccountBalanceState>({ hasBalance: false, balance: 0, ts: 0, history: [] });
+  const [editAcctOpen, setEditAcctOpen] = useState(false);
+  const [editAcctAmt, setEditAcctAmt] = useState('');
+  const [savingAcct, setSavingAcct] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedBarKey, setSelectedBarKey] = useState<string | null>(null);
@@ -308,12 +312,16 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     setLoading(true);
     setError('');
     try {
-      const [all, cfg] = await Promise.all([
+      const [all, cfg, balState] = await Promise.all([
         fetchMonthsFresh(monthsNeeded),
         getBriefingConfig().catch(() => null),
+        getAccountBalance().catch(() => null),
       ]);
       if (cfg && Number.isFinite(cfg.earningsTarget) && cfg.earningsTarget > 0) {
         setEarningsTarget(cfg.earningsTarget);
+      }
+      if (balState) {
+        setAcctBal(balState);
       }
       const filtered =
         tab === 'daily'
@@ -593,6 +601,31 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     }
   };
 
+  const openAcctEdit = () => {
+    setEditAcctAmt(acctBal.hasBalance ? fmtAmountPlain(acctBal.balance) : '');
+    setEditAcctOpen(true);
+  };
+
+  const saveAcctEdit = async () => {
+    if (savingAcct) return;
+    const val = Number(editAcctAmt);
+    if (!Number.isFinite(val) || val < 0) {
+      showToast('Valid amount kodukku');
+      return;
+    }
+    setSavingAcct(true);
+    try {
+      const updated = await setAccountBalance(val, 'set');
+      setAcctBal(updated);
+      setEditAcctOpen(false);
+      showToast(`Note cheythu. Account balance: ${fmtAmount(updated.balance)} roopa.`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Save failed');
+    } finally {
+      setSavingAcct(false);
+    }
+  };
+
   const SWIPE_WIDTH = 88;
   const onRowTouchStart = (id: string, e: TouchEvent) => {
     const t = e.touches[0];
@@ -797,6 +830,22 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
             </>
           )}
         </section>
+
+        {tab === 'daily' && (
+          <button
+            type="button"
+            className="ex-acct-row"
+            onClick={openAcctEdit}
+            aria-label="Edit account balance"
+          >
+            <span className="ex-acct-left">
+              {acctBal.hasBalance
+                ? `Account balance: ${fmtAmount(acctBal.balance)} · ${fmtTime(acctBal.ts)}`
+                : 'Account balance: Note cheythittilla'}
+            </span>
+            <ChevronRight size={16} className="ex-acct-chev" aria-hidden />
+          </button>
+        )}
 
         {loading && <div className="ex-loading">Loading…</div>}
         {error && !loading && <div className="ex-error">{error}</div>}
@@ -1149,6 +1198,49 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
           </div>
         </div>
       )}
+      {/* ACCOUNT BALANCE EDIT SHEET */}
+      {editAcctOpen && (
+        <div className="ex-scrim" onClick={() => setEditAcctOpen(false)}>
+          <section
+            className="ex-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit account balance"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="ex-sheet-head">
+              <h3>Account balance</h3>
+              <button type="button" className="ex-ico" onClick={() => setEditAcctOpen(false)} aria-label="Close balance sheet">
+                <X size={20} />
+              </button>
+            </header>
+
+            <div className="ex-field">
+              <label htmlFor="ex-acct-amt">Current balance (roopa)</label>
+              <input
+                id="ex-acct-amt"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                autoFocus
+                placeholder="e.g. 132"
+                value={editAcctAmt}
+                onChange={(e) => setEditAcctAmt(e.target.value)}
+              />
+            </div>
+
+            <div className="ex-sheet-actions">
+              <button type="button" className="ex-save-btn" onClick={() => void saveAcctEdit()} disabled={savingAcct}>
+                Save
+              </button>
+              <button type="button" className="ex-cancel-btn" onClick={() => setEditAcctOpen(false)} disabled={savingAcct}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </>
   );
 }
@@ -1275,4 +1367,8 @@ const EXP_CSS = `
 .ex-entry-row.income .ex-e-item{color:#86efac}
 .ex-inc-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#4ade80;margin-right:2px;vertical-align:middle}
 .ex-inc-dot.sm{width:4px;height:4px;margin-right:0}
+.ex-acct-row{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:10px 14px;border:1px solid var(--edge);border-radius:14px;background:rgba(255,255,255,.04);color:var(--text);font:500 13px/1.2 "Geist Variable",sans-serif;font-variant-numeric:tabular-nums;cursor:pointer;text-align:left}
+.ex-acct-row:active{background:rgba(255,255,255,.09)}
+.ex-acct-left{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ex-acct-chev{color:var(--muted);opacity:.7;flex:none}
 `;

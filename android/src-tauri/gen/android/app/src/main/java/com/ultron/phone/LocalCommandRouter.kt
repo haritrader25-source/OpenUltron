@@ -1190,6 +1190,31 @@ object LocalCommandRouter {
             return dualResult("tool_expense_delete_last", reply, log, useMl)
         }
 
+        // 0d-00. ACCOUNT BALANCE (SET / ADD / QUERY) — MUST run BEFORE baakki/income/expense!
+        // Does NOT create income/expense entries and does NOT alter baakki.
+        val acctBalIntent = ExpenseStore.parseAccountBalanceIntent(rawText, matchText)
+        if (acctBalIntent != null) {
+            return when (acctBalIntent) {
+                is ExpenseStore.AccountBalanceIntent.Set -> {
+                    val res = ExpenseStore.setAccountBalance(context, acctBalIntent.amount, rawText)
+                    val reply = ExpenseStore.spokenAccountBalanceSet(res, useMl)
+                    val log = "account_balance:set new=${ExpenseStore.formatAmount(res.newBalance)} source=$source"
+                    dualResult("tool_account_balance_set", reply, log, useMl)
+                }
+                is ExpenseStore.AccountBalanceIntent.Add -> {
+                    val res = ExpenseStore.addAccountBalance(context, acctBalIntent.amount, rawText)
+                    val reply = ExpenseStore.spokenAccountBalanceAdd(res, useMl)
+                    val log = "account_balance:add first=${res.wasFirstTime} add=${ExpenseStore.formatAmount(res.amount)} new=${ExpenseStore.formatAmount(res.newBalance)} source=$source"
+                    dualResult("tool_account_balance_add", reply, log, useMl)
+                }
+                is ExpenseStore.AccountBalanceIntent.Query -> {
+                    val reply = ExpenseStore.spokenAccountBalanceQuery(context, useMl)
+                    val log = "account_balance:query source=$source"
+                    dualResult("tool_account_balance_query", reply, log, useMl)
+                }
+            }
+        }
+
         // 0d-a. INCOME / VARUMAANAM QUERIES & SAVE (deterministic, separate from expense totals).
         if (ExpenseStore.isIncomeWeekQuery(cleaned, matchText)) {
             val reply = ExpenseStore.spokenIncomeWeek(context, useMl)

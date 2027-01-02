@@ -1405,12 +1405,17 @@ export function UltronPage() {
           local.intent?.startsWith('tool_expense') ||
           local.intent?.startsWith('tool_income') ||
           local.intent?.startsWith('tool_balance') ||
+          local.intent?.startsWith('tool_account_balance') ||
           local.intent?.startsWith('tool_timer')
         ) {
           void getWakeStatus().then((st) => setWakeStatus(st)).catch(() => undefined);
           void getLocalActivityLog().then(setLocalActivity);
           if (local.intent?.startsWith('tool_timer')) refreshTimer();
-          if (local.intent?.startsWith('tool_expense') || local.intent?.startsWith('tool_income')) {
+          if (
+            local.intent?.startsWith('tool_expense') ||
+            local.intent?.startsWith('tool_income') ||
+            local.intent?.startsWith('tool_account_balance')
+          ) {
             setExpenseRefreshKey((k) => k + 1);
           }
         }

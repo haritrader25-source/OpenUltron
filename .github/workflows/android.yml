@@ -140,13 +140,15 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.29 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.30 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Fixed 'Inn 150 kitty' and other Manglish spelling variants bypassing the local income/expense parser: normalized lowercase + punctuation and mapped inn/inna/innathe=innu, kitty/kittii/kittiyathu/labhichu=kitti, koduth/chilavaayi/chilavayi=expense, ropa/roopa/rs/₹ optional." \
-            "- Income parser matches 'inn 150 kitty', 'innu 800 kitti', '150 kitti', 'kitti 150', 'innu 150 roopa kitti', 'tip 50 kitty', 'salary 15000 vannu' and bare expense parser matches '150 koduthu', 'inn 150 koduth', '200 koduthu'." \
-            "- Trigger live Expense tab refresh immediately on tool_income / tool_balance local intents." \
-            "- Removed the native-only expense refusal line from the LLM system prompt; if money is mentioned and parser misses, LLM asks 'Kittiyathano chilavaayathano?' instead of refusing." \
+            "- Added Account Balance tracking (SET / ADD / QUERY) checked FIRST before baakki, income, and expense handlers; removed 'balance' / 'ബാലൻസ്' from baakki regex so 'അക്കൗണ്ട് ബാലൻസ് 132 രൂപ' never returns income-expense net." \
+            "- SET phrases (Malayalam + Manglish): 'account balance 132', 'അക്കൗണ്ട് ബാലൻസ് 32 രൂപ', 'അക്കൗണ്ട് ബാലൻസ് നോട്ട് 32 രൂപ', 'ഇപ്പോഴത്തെ അക്കൗണ്ട് ബാലൻസ് 132 രൂപ', 'balance note cheyyu 132' -> updates current_balance + timestamp + history (type=set), replies 'Note cheythu. Account balance: X roopa.' (no income/expense entry created)." \
+            "- ADD phrases: 'accountilekku 132 add cheyyu', 'അക്കൗണ്ടിലേക്ക് 132 കൂട്ട്', 'balance-il 132 koottu', '132 accountil idu' -> adds to current_balance, logs type=add in history; replies 'Koottichu: old + add = new. Account balance ippo new roopa.' (or 'Aadhyam aayi note cheythu...' if no prior balance)." \
+            "- QUERY phrases: 'balance ethra', 'ബാലൻസ് എത്ര', 'account-il ethra und' -> returns saved balance + timestamp, or 'Balance note cheythittilla. Ethra aanennu parayu.'." \
+            "- Expense > Daily shows tappable row below summary card: 'Account balance: X · 10:15 AM' opening an edit sheet (amount + Save). Stored in ultron_expenses so Export/Import & auto-backup include current_balance + history." \
+            "- 'baakki ethra' / 'ബാക്കി എത്ര' still returns income - expense today, unchanged." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

@@ -2273,8 +2273,8 @@ object ExpenseStore {
         RegexOption.IGNORE_CASE
     )
     private val BALANCE_QUERY_RE = Regex(
-        "\\b(?:baakki\\s+ethra|baki\\s+ethra|bakki\\s+ethra|ethra\\s+baakki|ethra\\s+baki|ethra\\s+bakki|(?:innu|inn|inna|innathe)\\s+baakki|balance\\s+ethra|net\\s+balance|net\\s+ethra|kayyil\\s+ethra|baakki|balance)\\b|" +
-            "ബാക്കി\\s*എത്ര|എത്ര\\s*ബാക്കി|ഇന്നത്തെ\\s*ബാക്കി|ബാലൻസ്",
+        "\\b(?:baakki\\s+ethra|baki\\s+ethra|bakki\\s+ethra|ethra\\s+baakki|ethra\\s+baki|ethra\\s+bakki|(?:innu|inn|inna|innathe)\\s+baakki|net\\s+ethra|kayyil\\s+ethra|baakki)\\b|" +
+            "ബാക്കി\\s*എത്ര|എത്ര\\s*ബാക്കി|ഇന്നത്തെ\\s*ബാക്കി|ബാക്കി",
         RegexOption.IGNORE_CASE
     )
     private val NON_MONEY_TIME_RE = Regex(
@@ -2407,10 +2407,13 @@ object ExpenseStore {
     fun isBalanceQuery(text: String, matchText: String = text): Boolean {
         val t = normalizeMoneyText(text)
         val m = normalizeMoneyText(matchText)
+        if (ACCOUNT_BAL_CONTEXT_RE.containsMatchIn("${rawSafe(text)} ${rawSafe(matchText)}") || ACCOUNT_BAL_CONTEXT_RE.containsMatchIn("$t $m")) return false
         if (NON_MONEY_TIME_RE.containsMatchIn(t) || NON_MONEY_TIME_RE.containsMatchIn(m)) return false
         if (Regex("\\b(?:timer|reminder|alarm)\\b|ടൈമർ|റിമൈൻഡർ|അലാറം", RegexOption.IGNORE_CASE).containsMatchIn("$t $m")) return false
         return BALANCE_QUERY_RE.containsMatchIn(t) || BALANCE_QUERY_RE.containsMatchIn(m)
     }
+
+    private fun rawSafe(s: String): String = s.lowercase(Locale.ROOT)
 
     fun spokenIncomeSaved(context: Context, saved: ExpenseItem, useMl: Boolean): String {
         val inc = formatAmount(incomeForDate(context))
@@ -2456,5 +2459,217 @@ object ExpenseStore {
         val bal = formatAmount(balanceForDate(context))
         return if (useMl) "ഇന്ന് കിട്ടിയത് $inc, ചിലവ് $exp, ബാക്കി $bal രൂപ."
         else "Innu kittiyathu $inc, chilavu $exp, baakki $bal roopa."
+    }
+
+    // ------------------------------------------------------------ account balance tracking (SET / ADD / QUERY)
+
+    private val ACCOUNT_BAL_CONTEXT_RE = Regex(
+        "\\b(?:account\\w*|acc|balance\\w*|balans\\w*|bal\\b)\\b|" +
+            "അക്കൗണ്ട\\S*|ബാലൻസ\\S*|ബാലൻസ്",
+        RegexOption.IGNORE_CASE
+    )
+    private val ACCOUNT_BAL_ADD_CUE_RE = Regex(
+        "\\b(?:add\\w*|koott\\w*|koot\\w*|idu|ituka|iduka|plus|deposit\\w*|credit\\w*)\\b|" +
+            "കൂട്ട്|കൂട്ടൂ|കൂട്ടുക|കൂട്ടണം|ആഡ്|ഇട്|ഇടൂ|ഇടുക|ചേർക്ക്|ചേർക്കൂ|പ്ലസ്|നിക്ഷേപ",
+        RegexOption.IGNORE_CASE
+    )
+    private val ACCOUNT_BAL_QUERY_CUE_RE = Regex(
+        "\\?|\\b(?:ethra|ethraya|how\\s+much|und|undu|undo|check|parayu|show|kaani\\w*)\\b|" +
+            "എത്ര|ഉണ്ട്|ഉണ്ടോ|പറയൂ|നോക്ക",
+        RegexOption.IGNORE_CASE
+    )
+
+    sealed class AccountBalanceIntent {
+        data class Set(val amount: Double) : AccountBalanceIntent()
+        data class Add(val amount: Double) : AccountBalanceIntent()
+        object Query : AccountBalanceIntent()
+    }
+
+    data class AccountBalanceState(
+        val hasBalance: Boolean,
+        val balance: Double,
+        val ts: Long,
+        val history: JSONArray,
+    )
+
+    data class AccountBalanceUpdateResult(
+        val wasFirstTime: Boolean,
+        val prevBalance: Double,
+        val newBalance: Double,
+        val amount: Double,
+        val ts: Long,
+        val type: String,
+    )
+
+    fun parseAccountBalanceIntent(raw: String, matchText: String = raw): AccountBalanceIntent? {
+        val norm = normalizeMoneyText(raw)
+        val normMatch = normalizeMoneyText(matchText)
+        val combinedRaw = "${raw.trim().lowercase(Locale.ROOT)} ${matchText.trim().lowercase(Locale.ROOT)}"
+        if (!ACCOUNT_BAL_CONTEXT_RE.containsMatchIn(combinedRaw) && !ACCOUNT_BAL_CONTEXT_RE.containsMatchIn("$norm $normMatch")) {
+            return null
+        }
+        // Reject unrelated words like reminder/timer/alarm/battery.
+        if (NON_MONEY_TIME_RE.containsMatchIn(norm)) return null
+        // Never hijack "baakki ethra" if user didn't mention account/balance (already checked above),
+        // and reject "account balance" queries with "ethra" / "?" as QUERY even if a stray word appears.
+        val hasNumber = Regex("\\d+(?:\\.\\d{1,2})?").find(norm)
+        val numVal = hasNumber?.value?.toDoubleOrNull()
+        val isQuery = raw.trim().endsWith("?") ||
+            ACCOUNT_BAL_QUERY_CUE_RE.containsMatchIn(combinedRaw) ||
+            ACCOUNT_BAL_QUERY_CUE_RE.containsMatchIn("$norm $normMatch")
+
+        if (isQuery && numVal == null) {
+            return AccountBalanceIntent.Query
+        }
+
+        val isAdd = ACCOUNT_BAL_ADD_CUE_RE.containsMatchIn(combinedRaw) ||
+            ACCOUNT_BAL_ADD_CUE_RE.containsMatchIn("$norm $normMatch")
+
+        if (numVal != null && numVal.isFinite() && numVal >= 0.0 && numVal <= 100_000_000.0) {
+            val rounded = Math.round(numVal * 100.0) / 100.0
+            if (isAdd && rounded > 0.0) return AccountBalanceIntent.Add(rounded)
+            return AccountBalanceIntent.Set(rounded)
+        }
+
+        // Context mentioned with no number -> treat as Query ("balance", "account balance").
+        return AccountBalanceIntent.Query
+    }
+
+    fun getAccountBalanceState(context: Context): AccountBalanceState {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val has = prefs.contains(KEY_ACCOUNT_BALANCE)
+            val bal = if (has) (prefs.getString(KEY_ACCOUNT_BALANCE, "0")?.toDoubleOrNull() ?: 0.0) else 0.0
+            val ts = if (has) prefs.getLong(KEY_ACCOUNT_BALANCE_TS, 0L) else 0L
+            val hist = try {
+                JSONArray(prefs.getString(KEY_ACCOUNT_BALANCE_HISTORY, "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            return AccountBalanceState(has, bal, ts, hist)
+        }
+    }
+
+    fun getAccountBalanceJson(context: Context): JSONObject {
+        val st = getAccountBalanceState(context)
+        return JSONObject()
+            .put("hasBalance", st.hasBalance)
+            .put("balance", Math.round(st.balance * 100.0) / 100.0)
+            .put("ts", st.ts)
+            .put("history", st.history)
+    }
+
+    fun setAccountBalance(context: Context, amount: Double, rawNote: String = ""): AccountBalanceUpdateResult {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val hadBefore = prefs.contains(KEY_ACCOUNT_BALANCE)
+            val prev = if (hadBefore) (prefs.getString(KEY_ACCOUNT_BALANCE, "0")?.toDoubleOrNull() ?: 0.0) else 0.0
+            val clean = Math.round(amount.coerceAtLeast(0.0) * 100.0) / 100.0
+            val now = System.currentTimeMillis()
+            val hist = try {
+                JSONArray(prefs.getString(KEY_ACCOUNT_BALANCE_HISTORY, "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val entry = JSONObject()
+                .put("type", "set")
+                .put("amount", clean)
+                .put("prev_balance", Math.round(prev * 100.0) / 100.0)
+                .put("new_balance", clean)
+                .put("ts", now)
+                .put("raw", rawNote.take(100))
+            val trimmed = trimBalanceHistory(hist, entry)
+            prefs.edit()
+                .putString(KEY_ACCOUNT_BALANCE, formatAmount(clean))
+                .putLong(KEY_ACCOUNT_BALANCE_TS, now)
+                .putString(KEY_ACCOUNT_BALANCE_HISTORY, trimmed.toString())
+                .commit()
+            val log = "account_balance:set prev=${formatAmount(prev)} new=${formatAmount(clean)}"
+            Log.i(TAG, log)
+            LocalActivityLog.append(context, "account_balance_set", log)
+            ReminderDebugLog.append(context, log)
+            return AccountBalanceUpdateResult(!hadBefore, prev, clean, clean, now, "set")
+        }
+    }
+
+    fun addAccountBalance(context: Context, amount: Double, rawNote: String = ""): AccountBalanceUpdateResult {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val hadBefore = prefs.contains(KEY_ACCOUNT_BALANCE)
+            val prev = if (hadBefore) (prefs.getString(KEY_ACCOUNT_BALANCE, "0")?.toDoubleOrNull() ?: 0.0) else 0.0
+            val addAmt = Math.round(amount.coerceAtLeast(0.0) * 100.0) / 100.0
+            val next = if (hadBefore) Math.round((prev + addAmt) * 100.0) / 100.0 else addAmt
+            val now = System.currentTimeMillis()
+            val hist = try {
+                JSONArray(prefs.getString(KEY_ACCOUNT_BALANCE_HISTORY, "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val entry = JSONObject()
+                .put("type", "add")
+                .put("amount", addAmt)
+                .put("prev_balance", Math.round(prev * 100.0) / 100.0)
+                .put("new_balance", next)
+                .put("ts", now)
+                .put("raw", rawNote.take(100))
+            val trimmed = trimBalanceHistory(hist, entry)
+            prefs.edit()
+                .putString(KEY_ACCOUNT_BALANCE, formatAmount(next))
+                .putLong(KEY_ACCOUNT_BALANCE_TS, now)
+                .putString(KEY_ACCOUNT_BALANCE_HISTORY, trimmed.toString())
+                .commit()
+            val log = "account_balance:add first=${!hadBefore} prev=${formatAmount(prev)} add=${formatAmount(addAmt)} new=${formatAmount(next)}"
+            Log.i(TAG, log)
+            LocalActivityLog.append(context, "account_balance_add", log)
+            ReminderDebugLog.append(context, log)
+            return AccountBalanceUpdateResult(!hadBefore, prev, next, addAmt, now, "add")
+        }
+    }
+
+    private fun trimBalanceHistory(existing: JSONArray, newest: JSONObject): JSONArray {
+        val out = JSONArray()
+        out.put(newest)
+        val cap = (MAX_BALANCE_HISTORY - 1).coerceAtLeast(0)
+        val count = minOf(existing.length(), cap)
+        for (i in 0 until count) {
+            out.put(existing.get(i))
+        }
+        return out
+    }
+
+    private fun fmtBalanceClock(ts: Long): String {
+        if (ts <= 0L) return ""
+        return SimpleDateFormat("h:mm a", Locale.US).format(Date(ts))
+    }
+
+    fun spokenAccountBalanceSet(res: AccountBalanceUpdateResult, useMl: Boolean): String {
+        val amt = formatAmount(res.newBalance)
+        return if (useMl) "നോട്ട് ചെയ്തു. അക്കൗണ്ട് ബാലൻസ്: $amt രൂപ."
+        else "Note cheythu. Account balance: $amt roopa."
+    }
+
+    fun spokenAccountBalanceAdd(res: AccountBalanceUpdateResult, useMl: Boolean): String {
+        val prev = formatAmount(res.prevBalance)
+        val add = formatAmount(res.amount)
+        val next = formatAmount(res.newBalance)
+        return if (res.wasFirstTime) {
+            if (useMl) "ആദ്യമായി നോട്ട് ചെയ്തു. അക്കൗണ്ട് ബാലൻസ് ഇപ്പോൾ $next രൂപ."
+            else "Aadhyam aayi note cheythu. Account balance ippo $next roopa."
+        } else {
+            if (useMl) "കൂട്ടിച്ചു: $prev + $add = $next. അക്കൗണ്ട് ബാലൻസ് ഇപ്പോൾ $next രൂപ."
+            else "Koottichu: $prev + $add = $next. Account balance ippo $next roopa."
+        }
+    }
+
+    fun spokenAccountBalanceQuery(context: Context, useMl: Boolean): String {
+        val st = getAccountBalanceState(context)
+        if (!st.hasBalance) {
+            return if (useMl) "ബാലൻസ് നോട്ട് ചെയ്തിട്ടില്ല. എത്രയാണെന്ന് പറയൂ."
+            else "Balance note cheythittilla. Ethra aanennu parayu."
+        }
+        val amt = formatAmount(st.balance)
+        val time = fmtBalanceClock(st.ts)
+        return if (useMl) "അക്കൗണ്ട് ബാലൻസ്: $amt രൂപ (നോട്ട് ചെയ്തത് $time)."
+        else "Account balance: $amt roopa (note cheythathu $time)."
     }
 }
