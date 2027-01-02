@@ -690,6 +690,7 @@ export async function saveBriefingConfig(cfg: BriefingConfig): Promise<BriefingC
 
 export type ExpenseItem = {
   id: string;
+  type?: 'expense' | 'income';
   amount: number;
   category: string;
   date: string;
@@ -703,10 +704,16 @@ export type ExpenseItem = {
 export type ExpenseSummary = {
   month: string;
   total: number;
+  incomeTotal?: number;
+  balance?: number;
   todayTotal: number;
+  todayIncome?: number;
+  todayBalance?: number;
   count: number;
+  incomeCount?: number;
   categories: Array<{ category: string; total: number }>;
   dailyTotals?: Array<{ date: string; total: number }>;
+  dailyIncomeTotals?: Array<{ date: string; total: number }>;
   items: ExpenseItem[];
 };
 
@@ -773,8 +780,10 @@ export async function cancelPendingReminder(id: number): Promise<boolean> {
   }
 }
 
-export async function addExpense(amount: number, category: string, note: string, date = ''): Promise<{ ok: boolean; id: string; category: string }> {
-  return invoke<{ ok: boolean; id: string; category: string }>('plugin:ultronvoice|expenses_add', { amount, category, note, date });
+export async function addExpense(amount: number, category: string, note: string, date = '', type?: 'expense' | 'income'): Promise<{ ok: boolean; id: string; category: string; type?: string }> {
+  const payload: Record<string, unknown> = { amount, category, note, date };
+  if (type) payload.type = type;
+  return invoke<{ ok: boolean; id: string; category: string; type?: string }>('plugin:ultronvoice|expenses_add', payload);
 }
 
 export async function updateExpense(
@@ -785,10 +794,12 @@ export async function updateExpense(
   date: string,
   qty?: number | null,
   ts?: number,
+  type?: 'expense' | 'income',
 ): Promise<{ ok: boolean }> {
   const payload: Record<string, unknown> = { id, amount, category, note, date };
   if (typeof qty === 'number' && Number.isFinite(qty) && qty >= 0) payload.qty = qty;
   if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) payload.ts = Math.round(ts);
+  if (type) payload.type = type;
   return invoke<{ ok: boolean }>('plugin:ultronvoice|expenses_update', payload);
 }
 

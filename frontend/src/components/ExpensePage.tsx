@@ -149,11 +149,19 @@ function canonicalTitle(key: string, fallback: string): string {
   return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Other';
 }
 
+function isIncome(it: ExpenseItem): boolean {
+  return it.type === 'income';
+}
+
 function itemKey(it: ExpenseItem): string {
   return normalizeCanonicalKey(it.item_canonical || it.item_original || it.note || it.category || 'other');
 }
 
 function itemDisplayName(it: ExpenseItem): string {
+  if (isIncome(it)) {
+    const raw = (it.item_original || it.note || it.item_canonical || 'Varumaanam').trim();
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Varumaanam';
+  }
   const key = itemKey(it);
   return canonicalTitle(key, it.item_original || it.item_canonical || it.note || it.category || 'other');
 }
@@ -246,6 +254,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   }, []);
 
   const [items, setItems] = useState<ExpenseItem[]>([]);
+  const [earningsTarget, setEarningsTarget] = useState<number>(1500);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedBarKey, setSelectedBarKey] = useState<string | null>(null);
@@ -299,7 +308,13 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     setLoading(true);
     setError('');
     try {
-      const all = await fetchMonthsFresh(monthsNeeded);
+      const [all, cfg] = await Promise.all([
+        fetchMonthsFresh(monthsNeeded),
+        getBriefingConfig().catch(() => null),
+      ]);
+      if (cfg && Number.isFinite(cfg.earningsTarget) && cfg.earningsTarget > 0) {
+        setEarningsTarget(cfg.earningsTarget);
+      }
       const filtered =
         tab === 'daily'
           ? all.filter((it) => it.date === selectedDate)
@@ -350,8 +365,13 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   }, [syncToday, loadPeriod]);
 
   // Computed metrics strictly from the freshly fetched period entries.
-  const periodTotal = useMemo(() => items.reduce((s, it) => s + it.amount, 0), [items]);
+  const expenseItems = useMemo(() => items.filter((it) => !isIncome(it)), [items]);
+  const incomeItems = useMemo(() => items.filter((it) => isIncome(it)), [items]);
+  const periodTotal = useMemo(() => expenseItems.reduce((s, it) => s + it.amount, 0), [expenseItems]);
+  const incomeTotal = useMemo(() => incomeItems.reduce((s, it) => s + it.amount, 0), [incomeItems]);
+  const balance = incomeTotal - periodTotal;
   const entryCount = items.length;
+  const targetPct = earningsTarget > 0 ? Math.round((incomeTotal / earningsTarget) * 100) : 0;
 
   const dailyAverage = useMemo(() => {
     if (tab === 'daily') return null;
@@ -371,21 +391,27 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     return Math.round(periodTotal / dim);
   }, [tab, selectedWeekStart, todayWeekStart, weekDays, today, periodTotal, selectedMonth, todayMonth]);
 
-  const breakdown = useMemo(() => buildBreakdown(items), [items]);
+  const breakdown = useMemo(() => buildBreakdown(expenseItems), [expenseItems]);
   const maxBreakdown = breakdown[0]?.amount ?? 0;
 
-  // Weekly day buckets (Mon–Sun)
+  // Weekly day buckets (Mon–Sun): bars = expense totals, green dot = income > 0
   const weeklyBuckets = useMemo(() => {
     const totals = new Map<string, number>();
+    const incTotals = new Map<string, number>();
     const counts = new Map<string, number>();
     for (const it of items) {
-      totals.set(it.date, (totals.get(it.date) ?? 0) + it.amount);
-      counts.set(it.date, (counts.get(it.date) ?? 0) + 1);
+      if (isIncome(it)) {
+        incTotals.set(it.date, (incTotals.get(it.date) ?? 0) + it.amount);
+      } else {
+        totals.set(it.date, (totals.get(it.date) ?? 0) + it.amount);
+        counts.set(it.date, (counts.get(it.date) ?? 0) + 1);
+      }
     }
     return weekDays.map((d, i) => ({
       date: d,
       label: WEEKDAYS[i],
       total: totals.get(d) ?? 0,
+      income: incTotals.get(d) ?? 0,
       count: counts.get(d) ?? 0,
       isToday: d === today,
     }));
@@ -396,12 +422,23 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
   const monthlyBuckets = useMemo(() => {
     const dim = daysInMonth(selectedMonth);
     const totals = new Map<string, number>();
+    const incTotals = new Map<string, number>();
     for (const it of items) {
-      totals.set(it.date, (totals.get(it.date) ?? 0) + it.amount);
+      if (isIncome(it)) {
+        incTotals.set(it.date, (incTotals.get(it.date) ?? 0) + it.amount);
+      } else {
+        totals.set(it.date, (totals.get(it.date) ?? 0) + it.amount);
+      }
     }
     return Array.from({ length: dim }, (_, i) => {
       const d = `${selectedMonth}-${pad2(i + 1)}`;
-      return { date: d, day: i + 1, total: totals.get(d) ?? 0, isToday: d === today };
+      return {
+        date: d,
+        day: i + 1,
+        total: totals.get(d) ?? 0,
+        income: incTotals.get(d) ?? 0,
+        isToday: d === today,
+      };
     });
   }, [items, selectedMonth, today]);
   const maxMonthlyDay = Math.max(0, ...monthlyBuckets.map((b) => b.total));
@@ -420,16 +457,18 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     const dim = daysInMonth(selectedMonth);
     const firstDay = `${selectedMonth}-01`;
     const lastDay = `${selectedMonth}-${pad2(dim)}`;
-    const weeks: Array<{ weekStart: string; weekEnd: string; total: number; count: number; label: string }> = [];
+    const weeks: Array<{ weekStart: string; weekEnd: string; total: number; income: number; count: number; label: string }> = [];
     let cur = mondayOf(firstDay);
     while (cur <= lastDay) {
       const end = addDays(cur, 6);
       const matching = items.filter((it) => it.date >= cur && it.date <= end);
-      const total = matching.reduce((s, it) => s + it.amount, 0);
+      const total = matching.filter((it) => !isIncome(it)).reduce((s, it) => s + it.amount, 0);
+      const income = matching.filter((it) => isIncome(it)).reduce((s, it) => s + it.amount, 0);
       weeks.push({
         weekStart: cur,
         weekEnd: end,
         total,
+        income,
         count: matching.length,
         label: `${fmtShortDay(cur)} - ${fmtShortDay(end)}`,
       });
@@ -511,7 +550,8 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       showToast('Valid amount kodukku');
       return;
     }
-    const cleanName = editName.trim() || editing.item_original || editing.item_canonical || editing.note;
+    const editingIncome = isIncome(editing);
+    const cleanName = editName.trim() || (editingIncome ? (editing.item_original || 'Varumaanam') : (editing.item_original || editing.item_canonical || editing.note));
     const newTs = combineDateTimeMs(editDate, editTime, editing.ts);
     const keepNullPetrolQty = editing.item_canonical === 'petrol' && editing.qty == null && editing.unit !== 'litre';
     setSaving(true);
@@ -519,11 +559,12 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       await updateExpense(
         editing.id,
         amt,
-        editing.category,
+        editingIncome ? 'income' : editing.category,
         cleanName,
         editDate || editing.date,
-        keepNullPetrolQty ? undefined : editQty,
+        editingIncome || keepNullPetrolQty ? undefined : editQty,
         newTs,
+        editingIncome ? 'income' : 'expense',
       );
       closeEdit();
       await loadPeriod();
@@ -602,8 +643,10 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
     setTab('weekly');
   };
 
-  const renderBreakdown = () => (
-    <section className="ex-card">
+  const renderBreakdown = () => {
+    if (breakdown.length === 0) return null;
+    return (
+      <section className="ex-card">
       <div className="ex-sec-head">
         <h3>Item breakdown</h3>
         <span>{breakdown.length} items</span>
@@ -633,7 +676,8 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
         })}
       </div>
     </section>
-  );
+    );
+  };
 
   return (
     <>
@@ -687,20 +731,70 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       <div className="ex-scroll">
         {/* Summary card */}
         <section className="ex-summary">
-          <div className="ex-total-lbl">
-            {tab === 'daily' ? 'Innathe aake' : tab === 'weekly' ? 'Ee aazhcha aake' : 'Ee maasam aake'}
-          </div>
-          <div className="ex-total-big">₹{fmtAmount(periodTotal)}</div>
-          <div className="ex-summary-meta">
-            <span>{entryCount} {entryCount === 1 ? 'entry' : 'entries'}</span>
-            {dailyAverage !== null && (
-              <span>Daily avg: {fmtWholeRupee(dailyAverage)} roopa</span>
-            )}
-          </div>
-          {tab === 'monthly' && topSpendingDay && (
-            <div className="ex-top-day">
-              Kooduthal chilavu: {fmtShortDay(topSpendingDay.date)}, {fmtAmount(topSpendingDay.total)} roopa
-            </div>
+          {tab === 'daily' ? (
+            <>
+              <div className="ex-tri">
+                <div className="ex-tri-col">
+                  <span className="ex-total-lbl">Varumaanam</span>
+                  <strong className="ex-tri-val ex-inc-txt">+{fmtAmount(incomeTotal)}</strong>
+                </div>
+                <div className="ex-tri-col">
+                  <span className="ex-total-lbl">Chilavu</span>
+                  <strong className="ex-tri-val">{fmtAmount(periodTotal)}</strong>
+                </div>
+                <div className="ex-tri-col">
+                  <span className="ex-total-lbl">Baakki</span>
+                  <strong className={`ex-tri-val ${balance >= 0 ? 'ex-inc-txt' : 'ex-bal-neg'}`}>
+                    {balance >= 0 ? '' : '-'}{fmtAmount(Math.abs(balance))}
+                  </strong>
+                </div>
+              </div>
+              {earningsTarget > 0 && (
+                <div className="ex-target">
+                  <div className="ex-target-head">
+                    <span>Target {fmtWholeRupee(earningsTarget)}: {fmtWholeRupee(incomeTotal)}/{fmtWholeRupee(earningsTarget)}</span>
+                    <b>{targetPct}%</b>
+                  </div>
+                  <div className="ex-target-track">
+                    <div
+                      className="ex-target-fill"
+                      style={{ width: `${Math.max(0, Math.min(100, targetPct))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="ex-summary-meta">
+                <span>{entryCount} {entryCount === 1 ? 'entry' : 'entries'}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="ex-wm-top">
+                <div>
+                  <div className="ex-total-lbl">
+                    {tab === 'weekly' ? 'Ee aazhcha chilavu' : 'Ee maasam chilavu'}
+                  </div>
+                  <div className="ex-total-big">₹{fmtAmount(periodTotal)}</div>
+                </div>
+                <div className="ex-wm-net">
+                  <span className="ex-inc-txt">Varumaanam +{fmtAmount(incomeTotal)}</span>
+                  <span className={balance >= 0 ? 'ex-inc-txt' : 'ex-bal-neg'}>
+                    Baakki {balance >= 0 ? '' : '-'}{fmtAmount(Math.abs(balance))}
+                  </span>
+                </div>
+              </div>
+              <div className="ex-summary-meta">
+                <span>{entryCount} {entryCount === 1 ? 'entry' : 'entries'}</span>
+                {dailyAverage !== null && (
+                  <span>Daily avg: {fmtWholeRupee(dailyAverage)} roopa</span>
+                )}
+              </div>
+              {tab === 'monthly' && topSpendingDay && (
+                <div className="ex-top-day">
+                  Kooduthal chilavu: {fmtShortDay(topSpendingDay.date)}, {fmtAmount(topSpendingDay.total)} roopa
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -723,7 +817,8 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
               <div className="ex-date-hdr">{periodLabel}</div>
               <div className="ex-entries">
                 {items.map((it) => {
-                  const q = qtyLabel(it.qty, itemKey(it), it.unit);
+                  const inc = isIncome(it);
+                  const q = inc ? '' : qtyLabel(it.qty, itemKey(it), it.unit);
                   const isDragging = dragState?.id === it.id;
                   const isOpen = swipedId === it.id;
                   const offsetX = isDragging ? dragState.x : isOpen ? -SWIPE_WIDTH : 0;
@@ -747,7 +842,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                       </button>
                       <button
                         type="button"
-                        className={`ex-entry-row ex-swipe-fg${isDragging ? ' dragging' : ''}`}
+                        className={`ex-entry-row ex-swipe-fg${inc ? ' income' : ''}${isDragging ? ' dragging' : ''}`}
                         style={{ transform: `translateX(${offsetX}px)` }}
                         onClick={() => {
                           if (isOpen) {
@@ -760,7 +855,9 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                         <span className="ex-e-time">{fmtTime(it.ts)}</span>
                         <span className="ex-e-item">{itemDisplayName(it)}</span>
                         <span className="ex-e-qty">{q}</span>
-                        <span className="ex-e-amt">{fmtAmount(it.amount)} roopa</span>
+                        <span className={`ex-e-amt${inc ? ' ex-inc-txt' : ''}`}>
+                          {inc ? `+${fmtAmount(it.amount)}` : `${fmtAmount(it.amount)} roopa`}
+                        </span>
                       </button>
                     </div>
                   );
@@ -781,7 +878,9 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                   {selectedBarKey
                     ? (() => {
                         const hit = weeklyBuckets.find((b) => b.date === selectedBarKey);
-                        return hit ? `${hit.label} ${fmtShortDay(hit.date)}: ${fmtWholeRupee(hit.total)} roopa` : 'Tap a bar';
+                        if (!hit) return 'Tap a bar';
+                        const incNote = hit.income > 0 ? ` · +${fmtWholeRupee(hit.income)}` : '';
+                        return `${hit.label} ${fmtShortDay(hit.date)}: ${fmtWholeRupee(hit.total)} roopa${incNote}`;
                       })()
                     : 'Tap a bar'}
                 </span>
@@ -801,7 +900,10 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                       onClick={() => setSelectedBarKey(active ? null : b.date)}
                       aria-label={`${b.label}: ${fmtWholeRupee(b.total)} roopa`}
                     >
-                      <span className="ex-w-val">{hasSpend ? fmtBarCompact(b.total) : ''}</span>
+                      <span className="ex-w-val">
+                        {b.income > 0 && <span className="ex-inc-dot" aria-label="Has income" />}
+                        {hasSpend ? fmtBarCompact(b.total) : ''}
+                      </span>
                       <div className="ex-w-track">
                         <div className="ex-w-bar" style={hStyle} />
                       </div>
@@ -826,6 +928,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                       <small>{fmtShortDay(b.date)}</small>
                     </span>
                     <span className="ex-d-right">
+                      {b.income > 0 && <small className="ex-inc-txt">+{fmtWholeRupee(b.income)}</small>}
                       <b>₹{fmtAmount(b.total)}</b>
                       <ChevronRight size={16} />
                     </span>
@@ -848,7 +951,9 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                   {selectedBarKey
                     ? (() => {
                         const hit = monthlyBuckets.find((b) => b.date === selectedBarKey);
-                        return hit ? `${fmtShortDay(hit.date)}: ${fmtWholeRupee(hit.total)} roopa` : 'Tap a bar';
+                        if (!hit) return 'Tap a bar';
+                        const incNote = hit.income > 0 ? ` · +${fmtWholeRupee(hit.income)}` : '';
+                        return `${fmtShortDay(hit.date)}: ${fmtWholeRupee(hit.total)} roopa${incNote}`;
                       })()
                     : 'Tap a bar'}
                 </span>
@@ -868,7 +973,9 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                       onClick={() => setSelectedBarKey(active ? null : b.date)}
                       aria-label={`${fmtShortDay(b.date)}: ${fmtWholeRupee(b.total)} roopa`}
                     >
-                      <span className="ex-m-val">{hasSpend && active ? fmtBarCompact(b.total) : ''}</span>
+                      <span className="ex-m-val">
+                        {hasSpend && active ? fmtBarCompact(b.total) : b.income > 0 ? <span className="ex-inc-dot sm" /> : ''}
+                      </span>
                       <div className="ex-m-track">
                         <div className="ex-m-bar" style={hStyle} />
                       </div>
@@ -897,6 +1004,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
                       <small>{w.count} {w.count === 1 ? 'entry' : 'entries'}</small>
                     </span>
                     <span className="ex-d-right">
+                      {w.income > 0 && <small className="ex-inc-txt">+{fmtWholeRupee(w.income)}</small>}
                       <b>₹{fmtAmount(w.total)}</b>
                       <ChevronRight size={16} />
                     </span>
@@ -919,104 +1027,108 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
       )}
 
       {/* EDIT BOTTOM SHEET */}
-      {editing && (
-        <div className="ex-scrim" onClick={closeEdit}>
-          <section
-            className="ex-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Edit expense"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <header className="ex-sheet-head">
-              <h3>Edit expense</h3>
-              <button type="button" className="ex-ico" onClick={closeEdit} aria-label="Close edit sheet">
-                <X size={20} />
-              </button>
-            </header>
+      {editing && (() => {
+        const editingIncome = isIncome(editing);
+        const hideQty = editingIncome || (editing.item_canonical === 'petrol' && editing.qty == null && editing.unit !== 'litre');
+        return (
+          <div className="ex-scrim" onClick={closeEdit}>
+            <section
+              className="ex-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-label={editingIncome ? 'Edit income' : 'Edit expense'}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="ex-sheet-head">
+                <h3>{editingIncome ? 'Edit income' : 'Edit expense'}</h3>
+                <button type="button" className="ex-ico" onClick={closeEdit} aria-label="Close edit sheet">
+                  <X size={20} />
+                </button>
+              </header>
 
-            <div className="ex-field">
-              <label htmlFor="ex-edit-name">Item name</label>
-              <input
-                id="ex-edit-name"
-                type="text"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-              />
-            </div>
-
-            {!(editing.item_canonical === 'petrol' && editing.qty == null && editing.unit !== 'litre') && (
               <div className="ex-field">
-                <label>Quantity</label>
-                <div className="ex-stepper">
-                  <button type="button" onClick={() => stepQty(-1)} aria-label="Decrease quantity">−</button>
-                  <span>{fmtQty(editQty)}</span>
-                  <button type="button" onClick={() => stepQty(1)} aria-label="Increase quantity">+</button>
+                <label htmlFor="ex-edit-name">{editingIncome ? 'Source' : 'Item name'}</label>
+                <input
+                  id="ex-edit-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+              </div>
+
+              {!hideQty && (
+                <div className="ex-field">
+                  <label>Quantity</label>
+                  <div className="ex-stepper">
+                    <button type="button" onClick={() => stepQty(-1)} aria-label="Decrease quantity">−</button>
+                    <span>{fmtQty(editQty)}</span>
+                    <button type="button" onClick={() => stepQty(1)} aria-label="Increase quantity">+</button>
+                  </div>
+                </div>
+              )}
+
+              <div className="ex-field">
+                <div className="ex-amt-head">
+                  <label htmlFor="ex-edit-amt">Amount (roopa)</label>
+                  {!hideQty && editUnitRate !== null && editUnitRate > 0 && (
+                    <button type="button" className="ex-rate-btn" onClick={calculateByRate}>
+                      rate vechu calculate
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="ex-edit-amt"
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  min="0"
+                  value={editAmount}
+                  onChange={(e) => setEditAmount(e.target.value)}
+                />
+              </div>
+
+              <div className="ex-row-2">
+                <div className="ex-field">
+                  <label htmlFor="ex-edit-date">Date</label>
+                  <input
+                    id="ex-edit-date"
+                    type="date"
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                  />
+                </div>
+                <div className="ex-field">
+                  <label htmlFor="ex-edit-time">Time</label>
+                  <input
+                    id="ex-edit-time"
+                    type="time"
+                    value={editTime}
+                    onChange={(e) => setEditTime(e.target.value)}
+                  />
                 </div>
               </div>
-            )}
 
-            <div className="ex-field">
-              <div className="ex-amt-head">
-                <label htmlFor="ex-edit-amt">Amount (roopa)</label>
-                {editUnitRate !== null && editUnitRate > 0 && !(editing.item_canonical === 'petrol' && editing.qty == null && editing.unit !== 'litre') && (
-                  <button type="button" className="ex-rate-btn" onClick={calculateByRate}>
-                    rate vechu calculate
-                  </button>
-                )}
+              <div className="ex-sheet-actions">
+                <button type="button" className="ex-save-btn" onClick={() => void saveEdit()} disabled={saving}>
+                  Save
+                </button>
+                <button type="button" className="ex-cancel-btn" onClick={closeEdit} disabled={saving}>
+                  Cancel
+                </button>
               </div>
-              <input
-                id="ex-edit-amt"
-                type="number"
-                inputMode="decimal"
-                step="any"
-                min="0"
-                value={editAmount}
-                onChange={(e) => setEditAmount(e.target.value)}
-              />
-            </div>
 
-            <div className="ex-row-2">
-              <div className="ex-field">
-                <label htmlFor="ex-edit-date">Date</label>
-                <input
-                  id="ex-edit-date"
-                  type="date"
-                  value={editDate}
-                  onChange={(e) => setEditDate(e.target.value)}
-                />
-              </div>
-              <div className="ex-field">
-                <label htmlFor="ex-edit-time">Time</label>
-                <input
-                  id="ex-edit-time"
-                  type="time"
-                  value={editTime}
-                  onChange={(e) => setEditTime(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="ex-sheet-actions">
-              <button type="button" className="ex-save-btn" onClick={() => void saveEdit()} disabled={saving}>
-                Save
+              <button
+                type="button"
+                className="ex-del-btn"
+                onClick={() => setConfirmTarget(editing)}
+                disabled={saving}
+              >
+                <Trash2 size={16} /> Delete cheyyu
               </button>
-              <button type="button" className="ex-cancel-btn" onClick={closeEdit} disabled={saving}>
-                Cancel
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className="ex-del-btn"
-              onClick={() => setConfirmTarget(editing)}
-              disabled={saving}
-            >
-              <Trash2 size={16} /> Delete cheyyu
-            </button>
-          </section>
-        </div>
-      )}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* DELETE CONFIRM DIALOG */}
       {confirmTarget && (
@@ -1024,7 +1136,7 @@ export function ExpensePage({ refreshKey = 0, onGoChat }: Props) {
           <div className="ex-confirm" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <h4>Ee entry delete cheyyano?</h4>
             <p>
-              {itemDisplayName(confirmTarget)} — {fmtAmount(confirmTarget.amount)} roopa delete aakum.
+              {itemDisplayName(confirmTarget)} — {isIncome(confirmTarget) ? '+' : ''}{fmtAmount(confirmTarget.amount)} roopa delete aakum.
             </p>
             <div className="ex-confirm-actions">
               <button type="button" className="ex-cancel-btn" onClick={() => setConfirmTarget(null)} disabled={saving}>
@@ -1148,4 +1260,19 @@ const EXP_CSS = `
 .ex-confirm p{margin:0;font-size:14px;color:var(--muted)}
 .ex-confirm-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
 .ex-confirm-del{height:48px;border:0;border-radius:24px;background:#e53935;color:#fff;font:600 15px "Geist Variable",sans-serif}
+.ex-tri{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ex-tri-col{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ex-tri-val{font:600 20px/1.1 "Geist Variable",sans-serif;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ex-inc-txt{color:#4ade80!important}
+.ex-bal-neg{color:#ff6b6b!important}
+.ex-target{margin-top:12px;display:flex;flex-direction:column;gap:5px}
+.ex-target-head{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ex-target-head b{color:#4ade80;font-weight:600}
+.ex-target-track{height:7px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
+.ex-target-fill{height:100%;border-radius:4px;background:linear-gradient(90deg,#22c55e,#4ade80);transition:width .25s ease}
+.ex-wm-top{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.ex-wm-net{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.ex-entry-row.income .ex-e-item{color:#86efac}
+.ex-inc-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#4ade80;margin-right:2px;vertical-align:middle}
+.ex-inc-dot.sm{width:4px;height:4px;margin-right:0}
 `;

@@ -1190,6 +1190,44 @@ object LocalCommandRouter {
             return dualResult("tool_expense_delete_last", reply, log, useMl)
         }
 
+        // 0d-a. INCOME / VARUMAANAM QUERIES & SAVE (deterministic, separate from expense totals).
+        if (ExpenseStore.isIncomeWeekQuery(cleaned, matchText)) {
+            val reply = ExpenseStore.spokenIncomeWeek(context, useMl)
+            val log = "route:tool_income_week source=$source"
+            LocalActivityLog.append(context, "income_query", "transcript=\"$rawText\" intent=tool_income_week")
+            return dualResult("tool_income_week", reply, log, useMl)
+        }
+        if (ExpenseStore.isIncomeTodayQuery(cleaned, matchText)) {
+            val reply = ExpenseStore.spokenIncomeToday(context, useMl)
+            val log = "route:tool_income_today source=$source"
+            LocalActivityLog.append(context, "income_query", "transcript=\"$rawText\" intent=tool_income_today")
+            return dualResult("tool_income_today", reply, log, useMl)
+        }
+        if (ExpenseStore.isBalanceQuery(cleaned, matchText)) {
+            val reply = ExpenseStore.spokenBalanceToday(context, useMl)
+            val log = "route:tool_balance_today source=$source"
+            LocalActivityLog.append(context, "income_query", "transcript=\"$rawText\" intent=tool_balance_today")
+            return dualResult("tool_balance_today", reply, log, useMl)
+        }
+        val parsedIncome = ExpenseStore.parseIncome(cleaned, matchText)
+        if (parsedIncome != null) {
+            val saved = ExpenseStore.addIncome(
+                context = context,
+                amount = parsedIncome.amount,
+                sourceLabel = parsedIncome.sourceLabel,
+                note = parsedIncome.note,
+            )
+            if (!ExpenseStore.verifyExists(context, saved.id)) {
+                val errReply = if (useMl) "വരുമാനം ഡാറ്റാബേസിൽ സേവ് ആയില്ല. വീണ്ടും ശ്രമിക്കുക."
+                else "Income was NOT saved in database. Please try again."
+                return dualResult("tool_income_failed", errReply, "income:verify_failed id=${saved.id}", useMl)
+            }
+            val reply = ExpenseStore.spokenIncomeSaved(context, saved, useMl)
+            val log = "income:saved id=${saved.id} source=${saved.itemOriginal} amount=${ExpenseStore.formatAmount(saved.amount)} source=$source"
+            ReminderDebugLog.append(context, log)
+            return dualResult("tool_income_add", reply, log, useMl)
+        }
+
         // 0d-0. PROFIT QUERY ("Innathe profit ethra?", "Petrol kazhinju profit ethra?", "Petrol illathe profit?").
         if (ExpenseStore.isProfitQuery(cleaned, matchText)) {
             val excludePetrol = ExpenseStore.isExcludePetrolProfit(cleaned, matchText)
@@ -1304,6 +1342,28 @@ object LocalCommandRouter {
             val log = "expense:saved_batch count=${batch.saved.size} items=[${batch.saved.joinToString(",") { "${it.itemCanonical}:${ExpenseStore.formatAmount(it.amount)}" }}] todayTotal=$todayTotal source=$source"
             ReminderDebugLog.append(context, log)
             return dualResult("tool_expense_add", reply, log, useMl)
+        }
+
+        // 0e-1. BARE EXPENSE ("800 koduthu", "800 chilavaayi") -> save as expense, NOT income.
+        val bareExpense = if (ExpenseStore.hasCorrectionWord(cleaned)) null else ExpenseStore.parseBareExpense(cleaned, matchText)
+        if (bareExpense != null) {
+            val batch = ExpenseStore.saveBatchWithDedup(context, cleaned, listOf(bareExpense))
+            if (batch.deduplicated) {
+                val reply = if (useMl) "ഇത് നേരത്തെ സേവ് ചെയ്തിട്ടുണ്ട്." else "Already saved just now."
+                return dualResult("tool_expense_dedup", reply, "expense:dedup_skip source=$source", useMl)
+            }
+            val reply = ExpenseStore.spokenSaveSummary(context, batch.saved, useMl)
+            val log = "expense:saved_bare id=${batch.saved.firstOrNull()?.id} amount=${ExpenseStore.formatAmount(bareExpense.amount)} source=$source"
+            ReminderDebugLog.append(context, log)
+            return dualResult("tool_expense_add", reply, log, useMl)
+        }
+
+        // 0e-2. AMBIGUOUS AMOUNT with no verb/item ("800", "500 roopa") -> ask, save nothing!
+        if (ExpenseStore.isAmbiguousAmount(cleaned, matchText)) {
+            val reply = if (useMl) "കിട്ടിയതാണോ, ചിലവായതാണോ?" else "Kittiyathano, chilavaayathano?"
+            val log = "expense:ambiguous_amount transcript=\"$rawText\" source=$source"
+            LocalActivityLog.append(context, "expense_ambiguous", log)
+            return dualResult("tool_money_ambiguous", reply, log, useMl)
         }
 
         // 0f. Follow-up confirmation ("ആ ചെയ്", "set cheythu", "yes", "athe", "naale").

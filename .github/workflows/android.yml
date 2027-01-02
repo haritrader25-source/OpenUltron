@@ -140,13 +140,13 @@ jobs:
           TAG="v${ULTRON_VERSION_NAME}"
           NOTES_FILE="${RUNNER_TEMP}/ultron-release-notes.md"
           printf '%s\n' \
-            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.26 without uninstalling, data preserved)." \
+            "Ultron ${ULTRON_VERSION_NAME} (versionCode ${ULTRON_VERSION_CODE}) — signed with the permanent fixed key (installs cleanly over 1.0.27 without uninstalling, data preserved)." \
             "" \
             "Changelog:" \
-            "- Expense edit sheet: full-width red outline 'Delete cheyyu' button below Save/Cancel, opening confirm dialog 'Ee entry delete cheyyano?' (item + amount, [Cancel] [Delete])." \
-            "- Fixed stacking context bug where the bottom tab bar (z-index 25) covered the edit sheet Delete button and toast inside .ex-page (z-index 2); sheet, confirm dialog, and toast now render cleanly above the tab bar." \
-            "- Added swipe-left Delete action on Expense > Daily entry rows opening the same confirm dialog." \
-            "- Confirm deletes that single DB row, closes the sheet, refreshes Daily/Weekly/Monthly totals & breakdown immediately, and shows toast 'Delete cheythu'. Cancel leaves entry intact." \
+            "- Added income (varumaanam) tracking sharing the expense DB with type: 'expense' (existing rows) | 'income', included automatically in Export/Import and auto-backups." \
+            "- Deterministic chat/voice parser for income phrases ('innu 800 kitti', '500 roopa kitti', 'salary 15000 vannu', 'order-il 350 kitti', 'tip 50 kitti', 'varumaanam 800', 'innathe collection 1200'), bare expense verbs ('800 koduthu'/'800 chilavaayi' stay expense), ambiguous bare amounts ('Kittiyathano, chilavaayathano?'), and queries ('innu ethra kitti', 'baakki ethra', 'ee aazhcha ethra kitti')." \
+            "- Expense tab UI: Daily summary card shows Varumaanam +X (green) | Chilavu Y | Baakki Z (green/red) plus live Target progress bar (Target X: income/target, %). Income rows appear green (+amount Source) and open the same edit sheet (Source/Amount/Date/Time + Delete cheyyu + confirm)." \
+            "- Weekly/Monthly views show Varumaanam +X and Baakki Z alongside Chilavu total, with green dots on days with income and +income hints on day/week rows. Expense breakdown and bars stay expense-only." \
             > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${ULTRON_APK_NAME}" --clobber

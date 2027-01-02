@@ -151,6 +151,7 @@ class ExpenseAddArgs {
     var category: String = ""
     var note: String = ""
     var date: String = ""
+    var type: String = ""
 }
 
 @InvokeArg
@@ -162,6 +163,7 @@ class ExpenseUpdateArgs {
     var date: String = ""
     var qty: Double = -1.0
     var ts: Long = -1L
+    var type: String = ""
 }
 
 @InvokeArg
@@ -1536,8 +1538,8 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Amount must be greater than 0")
             return
         }
-        val item = ExpenseStore.add(activity, args.amount, args.category, args.note, args.date)
-        invoke.resolve(JSObject().put("ok", true).put("id", item.id).put("category", item.category))
+        val item = ExpenseStore.add(activity, args.amount, args.category, args.note, args.date, args.type)
+        invoke.resolve(JSObject().put("ok", true).put("id", item.id).put("category", item.category).put("type", item.type))
     }
 
     @Command
@@ -1556,6 +1558,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             args.date,
             qty = args.qty.takeIf { it >= 0.0 },
             ts = args.ts.takeIf { it > 0L },
+            type = args.type.takeIf { it.isNotBlank() },
         )
         invoke.resolve(JSObject().put("ok", ok))
     }

@@ -149,6 +149,9 @@ object ExpenseStore {
             }
     }
 
+    const val TYPE_EXPENSE = "expense"
+    const val TYPE_INCOME = "income"
+
     data class ExpenseItem(
         val id: String,
         val amount: Double,
@@ -160,6 +163,7 @@ object ExpenseStore {
         val itemOriginal: String = "",
         val qty: Double? = 1.0,
         val unit: String = "",
+        val type: String = TYPE_EXPENSE,
     )
 
     data class ParsedExpense(
@@ -703,6 +707,8 @@ object ExpenseStore {
                 else -> 1.0
             }
             val unit = o.optString("unit", "")
+            val entryType = o.optString("type", TYPE_EXPENSE).trim().lowercase(Locale.ROOT)
+                .let { if (it == TYPE_INCOME) TYPE_INCOME else TYPE_EXPENSE }
             out.add(
                 ExpenseItem(
                     id = id,
@@ -715,6 +721,7 @@ object ExpenseStore {
                     itemOriginal = orig,
                     qty = qtyVal,
                     unit = unit,
+                    type = entryType,
                 )
             )
         }
@@ -726,6 +733,7 @@ object ExpenseStore {
         for (it in items.sortedByDescending { it.ts }) {
             val o = JSONObject()
                 .put("id", it.id)
+                .put("type", if (it.type == TYPE_INCOME) TYPE_INCOME else TYPE_EXPENSE)
                 .put("item_canonical", it.itemCanonical.ifEmpty { it.note })
                 .put("item_original", it.itemOriginal.ifEmpty { it.note })
                 .put("unit", it.unit)
@@ -758,7 +766,18 @@ object ExpenseStore {
         return ts > 0L && (System.currentTimeMillis() - ts) <= windowMs
     }
 
-    fun add(context: Context, amount: Double, category: String, note: String, date: String = todayStr()): ExpenseItem {
+    fun add(
+        context: Context,
+        amount: Double,
+        category: String,
+        note: String,
+        date: String = todayStr(),
+        type: String = TYPE_EXPENSE,
+    ): ExpenseItem {
+        val normType = if (type.trim().equals(TYPE_INCOME, ignoreCase = true)) TYPE_INCOME else TYPE_EXPENSE
+        if (normType == TYPE_INCOME) {
+            return addIncome(context, amount, note.trim().ifEmpty { "Varumaanam" }, note.trim(), date)
+        }
         val (canon, inferredCat, uncountable) = canonicalizeItem(note.ifBlank { category })
         val cat = category.trim().lowercase(Locale.ROOT).ifEmpty { inferredCat }
         val qtyVal = if (uncountable) null else 1.0
@@ -772,6 +791,31 @@ object ExpenseStore {
             category = cat,
             note = note.trim().ifEmpty { canon },
             date = date,
+            type = TYPE_EXPENSE,
+        )
+    }
+
+    fun addIncome(
+        context: Context,
+        amount: Double,
+        sourceLabel: String,
+        note: String = sourceLabel,
+        date: String = todayStr(),
+        ts: Long = System.currentTimeMillis(),
+    ): ExpenseItem {
+        val cleanSource = sourceLabel.trim().take(40).ifEmpty { "Varumaanam" }
+        return addDetailed(
+            context = context,
+            itemCanonical = cleanSource.lowercase(Locale.ROOT),
+            itemOriginal = cleanSource,
+            qty = null,
+            unit = "",
+            amount = amount,
+            category = TYPE_INCOME,
+            note = note.trim().take(120).ifEmpty { cleanSource },
+            date = date,
+            ts = ts,
+            type = TYPE_INCOME,
         )
     }
 
@@ -786,12 +830,14 @@ object ExpenseStore {
         note: String,
         date: String = todayStr(),
         ts: Long = System.currentTimeMillis(),
+        type: String = TYPE_EXPENSE,
     ): ExpenseItem {
         synchronized(lock) {
             val items = readAllRaw(context)
+            val normType = if (type == TYPE_INCOME) TYPE_INCOME else TYPE_EXPENSE
             val expDate = date.ifBlank { expenseDateForTs(ts) }
-            val canon = itemCanonical.trim().lowercase(Locale.ROOT).ifEmpty { "other" }
-            val cat = category.trim().lowercase(Locale.ROOT).ifEmpty { detectCategory(canon) }
+            val canon = itemCanonical.trim().lowercase(Locale.ROOT).ifEmpty { if (normType == TYPE_INCOME) "varumaanam" else "other" }
+            val cat = if (normType == TYPE_INCOME) TYPE_INCOME else category.trim().lowercase(Locale.ROOT).ifEmpty { detectCategory(canon) }
             val roundedAmt = Math.round(amount.coerceAtLeast(0.0) * 100.0) / 100.0
             val item = ExpenseItem(
                 id = UUID.randomUUID().toString().take(8),
@@ -804,13 +850,18 @@ object ExpenseStore {
                 itemOriginal = itemOriginal.trim().take(120).ifEmpty { canon },
                 qty = qty,
                 unit = unit.trim().lowercase(Locale.ROOT),
+                type = normType,
             )
             items.add(item)
             writeAllRaw(context, items)
-            markExpenseAction(context)
-            val log = "expense:saved id=${item.id} item=${item.itemCanonical} qty=${item.qty ?: "null"} unit=${item.unit} amount=${formatAmount(item.amount)} cat=${item.category} date=${item.date}"
+            if (normType == TYPE_EXPENSE) markExpenseAction(context)
+            val log = if (normType == TYPE_INCOME) {
+                "income:saved id=${item.id} source=${item.itemOriginal} amount=${formatAmount(item.amount)} date=${item.date}"
+            } else {
+                "expense:saved id=${item.id} item=${item.itemCanonical} qty=${item.qty ?: "null"} unit=${item.unit} amount=${formatAmount(item.amount)} cat=${item.category} date=${item.date}"
+            }
             Log.i(TAG, log)
-            LocalActivityLog.append(context, "expense_add", log)
+            LocalActivityLog.append(context, if (normType == TYPE_INCOME) "income_add" else "expense_add", log)
             return item
         }
     }
@@ -858,27 +909,49 @@ object ExpenseStore {
         date: String,
         qty: Double? = null,
         ts: Long? = null,
+        type: String? = null,
     ): Boolean {
         synchronized(lock) {
             val items = readAllRaw(context)
             val idx = items.indexOfFirst { it.id == id }
             if (idx < 0) return false
             val old = items[idx]
-            val (canon, inferredCat, _) = canonicalizeItem(note.ifBlank { old.itemCanonical })
-            items[idx] = old.copy(
-                amount = if (amount >= 0) Math.round(amount * 100.0) / 100.0 else old.amount,
-                category = category.trim().lowercase(Locale.ROOT).ifEmpty { inferredCat.ifEmpty { old.category } },
-                note = note.trim().take(120).ifEmpty { old.note },
-                date = date.trim().ifEmpty { old.date },
-                itemCanonical = if (note.isNotBlank()) canon else old.itemCanonical,
-                itemOriginal = if (note.isNotBlank()) note.trim().take(120) else old.itemOriginal,
-                qty = if (qty != null && qty >= 0.0) qty else old.qty,
-                ts = if (ts != null && ts > 0L) ts else old.ts,
-            )
+            val finalType = when {
+                type.isNullOrBlank() -> old.type
+                type.trim().equals(TYPE_INCOME, ignoreCase = true) -> TYPE_INCOME
+                else -> TYPE_EXPENSE
+            }
+            if (finalType == TYPE_INCOME) {
+                val srcLabel = note.trim().take(120).ifEmpty { old.itemOriginal.ifEmpty { "Varumaanam" } }
+                items[idx] = old.copy(
+                    type = TYPE_INCOME,
+                    amount = if (amount >= 0) Math.round(amount * 100.0) / 100.0 else old.amount,
+                    category = TYPE_INCOME,
+                    note = srcLabel,
+                    date = date.trim().ifEmpty { old.date },
+                    itemCanonical = srcLabel.lowercase(Locale.ROOT),
+                    itemOriginal = srcLabel,
+                    qty = null,
+                    ts = if (ts != null && ts > 0L) ts else old.ts,
+                )
+            } else {
+                val (canon, inferredCat, _) = canonicalizeItem(note.ifBlank { old.itemCanonical })
+                items[idx] = old.copy(
+                    type = TYPE_EXPENSE,
+                    amount = if (amount >= 0) Math.round(amount * 100.0) / 100.0 else old.amount,
+                    category = category.trim().lowercase(Locale.ROOT).ifEmpty { inferredCat.ifEmpty { old.category } },
+                    note = note.trim().take(120).ifEmpty { old.note },
+                    date = date.trim().ifEmpty { old.date },
+                    itemCanonical = if (note.isNotBlank()) canon else old.itemCanonical,
+                    itemOriginal = if (note.isNotBlank()) note.trim().take(120) else old.itemOriginal,
+                    qty = if (qty != null && qty >= 0.0) qty else old.qty,
+                    ts = if (ts != null && ts > 0L) ts else old.ts,
+                )
+            }
             writeAllRaw(context, items)
-            markExpenseAction(context)
-            Log.i(TAG, "expense:updated id=$id amount=${formatAmount(items[idx].amount)} qty=${items[idx].qty ?: "null"}")
-            LocalActivityLog.append(context, "expense_edit", "id=$id amount=${formatAmount(items[idx].amount)} cat=${items[idx].category}")
+            if (finalType == TYPE_EXPENSE) markExpenseAction(context)
+            Log.i(TAG, "${finalType}:updated id=$id amount=${formatAmount(items[idx].amount)} qty=${items[idx].qty ?: "null"}")
+            LocalActivityLog.append(context, if (finalType == TYPE_INCOME) "income_edit" else "expense_edit", "id=$id amount=${formatAmount(items[idx].amount)} cat=${items[idx].category}")
             return true
         }
     }
@@ -901,6 +974,7 @@ object ExpenseStore {
             )
             var changed = 0
             val migrated = items.map { it ->
+                if (it.type == TYPE_INCOME) return@map it
                 val probe = "${it.itemCanonical} ${it.itemOriginal} ${it.note}".trim()
                 val spec = findCanonicalSpec(probe)
                 val target = spec?.canonical?.let { c -> canonicalTitles[c]?.let { Triple(c, it.first, it.second) } }
@@ -938,13 +1012,13 @@ object ExpenseStore {
             if (all.isEmpty()) return EditAmountResult(null, targetMissing = true)
             val today = todayStr()
             val targetIdx = if (!targetCanonical.isNullOrBlank()) {
-                // Rule 3: Named item = edit THAT item's last entry ONLY. Never touch a different item.
-                all.indexOfFirst { it.date == today && it.itemCanonical.equals(targetCanonical, ignoreCase = true) }
+                // Rule 3: Named item = edit THAT item's last expense entry ONLY. Never touch a different item or income.
+                all.indexOfFirst { it.type != TYPE_INCOME && it.date == today && it.itemCanonical.equals(targetCanonical, ignoreCase = true) }
                     .takeIf { it >= 0 }
-                    ?: all.indexOfFirst { it.itemCanonical.equals(targetCanonical, ignoreCase = true) }
+                    ?: all.indexOfFirst { it.type != TYPE_INCOME && it.itemCanonical.equals(targetCanonical, ignoreCase = true) }
             } else {
-                // When no item is named, edit target is ALWAYS the last SAVED entry.
-                0
+                // When no item is named, edit target is ALWAYS the last SAVED expense entry.
+                all.indexOfFirst { it.type != TYPE_INCOME }
             }
             if (targetIdx < 0) return EditAmountResult(null, targetMissing = true)
             val old = all[targetIdx]
@@ -1063,16 +1137,18 @@ object ExpenseStore {
         }
     }
 
-    /** Deletes ALL entries matching an item canonical name in a date range (Rule 4 DB DELETE). */
+    /** Deletes ALL expense entries matching an item canonical name in a date range (Rule 4 DB DELETE). */
     fun deleteItemInRange(context: Context, canonical: String, range: DateRange): DeleteItemResult {
         synchronized(lock) {
             val all = readAllRaw(context)
             val toDelete = all.filter {
-                it.date >= range.startDate && it.date <= range.endDate &&
+                it.type != TYPE_INCOME &&
+                    it.date >= range.startDate && it.date <= range.endDate &&
                     it.itemCanonical.equals(canonical, ignoreCase = true)
             }
             val kept = all.filterNot {
-                it.date >= range.startDate && it.date <= range.endDate &&
+                it.type != TYPE_INCOME &&
+                    it.date >= range.startDate && it.date <= range.endDate &&
                     it.itemCanonical.equals(canonical, ignoreCase = true)
             }
             if (toDelete.isNotEmpty()) {
@@ -1106,7 +1182,7 @@ object ExpenseStore {
         synchronized(lock) { readAllRaw(context).any { it.id == id } }
 
     fun hasAnyExpenseToday(context: Context): Boolean =
-        synchronized(lock) { readAllRaw(context).any { it.date == todayStr() } }
+        synchronized(lock) { readAllRaw(context).any { it.type != TYPE_INCOME && it.date == todayStr() } }
 
     // ------------------------------------------------------------ sanity guard & pending confirm (Rule 7)
 
@@ -1194,20 +1270,49 @@ object ExpenseStore {
         unitPriceForItem(context, canonical)?.let { return it }
         synchronized(lock) {
             val last = readAllRaw(context)
-                .filter { it.itemCanonical.equals(canonical, ignoreCase = true) && it.amount > 0.0 }
+                .filter { it.type != TYPE_INCOME && it.itemCanonical.equals(canonical, ignoreCase = true) && it.amount > 0.0 }
                 .maxByOrNull { it.ts } ?: return 0.0
             val q = (last.qty ?: 1.0).takeIf { it > 0.0 } ?: 1.0
             return Math.round((last.amount / q) * 100.0) / 100.0
         }
     }
 
+    /** Expense-only total for a date (income rows excluded). */
     fun totalForDate(context: Context, dateStr: String = todayStr()): Double =
-        synchronized(lock) { readAllRaw(context).filter { it.date == dateStr }.sumOf { it.amount } }
+        synchronized(lock) { readAllRaw(context).filter { it.type != TYPE_INCOME && it.date == dateStr }.sumOf { it.amount } }
 
+    /** Income-only total for a date. */
+    fun incomeForDate(context: Context, dateStr: String = todayStr()): Double =
+        synchronized(lock) { readAllRaw(context).filter { it.type == TYPE_INCOME && it.date == dateStr }.sumOf { it.amount } }
+
+    /** Net balance (income - expense) for a date. */
+    fun balanceForDate(context: Context, dateStr: String = todayStr()): Double =
+        Math.round((incomeForDate(context, dateStr) - totalForDate(context, dateStr)) * 100.0) / 100.0
+
+    /** Expense-only entries for a date. */
     fun itemsForDate(context: Context, dateStr: String = todayStr()): List<ExpenseItem> =
-        synchronized(lock) { readAllRaw(context).filter { it.date == dateStr }.sortedBy { it.ts } }
+        synchronized(lock) { readAllRaw(context).filter { it.type != TYPE_INCOME && it.date == dateStr }.sortedBy { it.ts } }
 
+    /** Expense-only entries in a date range. */
     fun itemsInRange(context: Context, range: DateRange): List<ExpenseItem> =
+        synchronized(lock) {
+            readAllRaw(context)
+                .filter { it.type != TYPE_INCOME && it.date >= range.startDate && it.date <= range.endDate }
+                .sortedBy { it.ts }
+        }
+
+    /** Income-only entries in a date range. */
+    fun incomeItemsInRange(context: Context, range: DateRange): List<ExpenseItem> =
+        synchronized(lock) {
+            readAllRaw(context)
+                .filter { it.type == TYPE_INCOME && it.date >= range.startDate && it.date <= range.endDate }
+                .sortedBy { it.ts }
+        }
+
+    fun incomeForRange(context: Context, range: DateRange): Double =
+        incomeItemsInRange(context, range).sumOf { it.amount }
+
+    fun allItemsInRange(context: Context, range: DateRange): List<ExpenseItem> =
         synchronized(lock) {
             readAllRaw(context)
                 .filter { it.date >= range.startDate && it.date <= range.endDate }
@@ -1220,13 +1325,20 @@ object ExpenseStore {
     fun monthlySummaryJson(context: Context, monthPrefix: String = currentMonthStr()): JSONObject {
         synchronized(lock) {
             val all = readAllRaw(context)
-            val filtered = all.filter { it.date.startsWith(monthPrefix) }
-            val total = filtered.sumOf { it.amount }
+            val filteredAll = all.filter { it.date.startsWith(monthPrefix) }
+            val filteredExp = filteredAll.filter { it.type != TYPE_INCOME }
+            val filteredInc = filteredAll.filter { it.type == TYPE_INCOME }
+            val total = filteredExp.sumOf { it.amount }
+            val incomeTotal = filteredInc.sumOf { it.amount }
             val byCat = linkedMapOf<String, Double>()
             val byDay = linkedMapOf<String, Double>()
-            for (it in filtered) {
+            val byDayInc = linkedMapOf<String, Double>()
+            for (it in filteredExp) {
                 byCat[it.category] = (byCat[it.category] ?: 0.0) + it.amount
                 byDay[it.date] = (byDay[it.date] ?: 0.0) + it.amount
+            }
+            for (it in filteredInc) {
+                byDayInc[it.date] = (byDayInc[it.date] ?: 0.0) + it.amount
             }
             val catsArr = JSONArray()
             byCat.entries.sortedByDescending { it.value }.forEach { (k, v) ->
@@ -1236,10 +1348,15 @@ object ExpenseStore {
             byDay.entries.sortedByDescending { it.key }.forEach { (d, v) ->
                 dailyArr.put(JSONObject().put("date", d).put("total", Math.round(v * 100.0) / 100.0))
             }
+            val dailyIncArr = JSONArray()
+            byDayInc.entries.sortedByDescending { it.key }.forEach { (d, v) ->
+                dailyIncArr.put(JSONObject().put("date", d).put("total", Math.round(v * 100.0) / 100.0))
+            }
             val itemsArr = JSONArray()
-            for (it in filtered.sortedByDescending { it.ts }) {
+            for (it in filteredAll.sortedByDescending { it.ts }) {
                 val o = JSONObject()
                     .put("id", it.id)
+                    .put("type", if (it.type == TYPE_INCOME) TYPE_INCOME else TYPE_EXPENSE)
                     .put("item_canonical", it.itemCanonical)
                     .put("item_original", it.itemOriginal)
                     .put("unit", it.unit)
@@ -1253,14 +1370,24 @@ object ExpenseStore {
                 if (it.qty == null) o.put("qty", JSONObject.NULL) else o.put("qty", it.qty)
                 itemsArr.put(o)
             }
-            val todayTotal = Math.round(all.filter { it.date == todayStr() }.sumOf { it.amount } * 100.0) / 100.0
+            val today = todayStr()
+            val todayTotal = Math.round(all.filter { it.type != TYPE_INCOME && it.date == today }.sumOf { it.amount } * 100.0) / 100.0
+            val todayIncome = Math.round(all.filter { it.type == TYPE_INCOME && it.date == today }.sumOf { it.amount } * 100.0) / 100.0
+            val roundedExp = Math.round(total * 100.0) / 100.0
+            val roundedInc = Math.round(incomeTotal * 100.0) / 100.0
             return JSONObject()
                 .put("month", monthPrefix)
-                .put("total", Math.round(total * 100.0) / 100.0)
+                .put("total", roundedExp)
+                .put("incomeTotal", roundedInc)
+                .put("balance", Math.round((roundedInc - roundedExp) * 100.0) / 100.0)
                 .put("todayTotal", todayTotal)
-                .put("count", filtered.size)
+                .put("todayIncome", todayIncome)
+                .put("todayBalance", Math.round((todayIncome - todayTotal) * 100.0) / 100.0)
+                .put("count", filteredExp.size)
+                .put("incomeCount", filteredInc.size)
                 .put("categories", catsArr)
                 .put("dailyTotals", dailyArr)
+                .put("dailyIncomeTotals", dailyIncArr)
                 .put("items", itemsArr)
         }
     }
@@ -2117,4 +2244,189 @@ object ExpenseStore {
 
     /** Back-compat single-expense parser. */
     fun parseExpense(raw: String, context: Context? = null): ParsedExpense? = parseExpenses(raw, context).firstOrNull()
+
+    // ------------------------------------------------------------ income (varumaanam) parser & queries
+
+    data class ParsedIncome(
+        val amount: Double,
+        val sourceLabel: String,
+        val note: String,
+    )
+
+    private val INCOME_CUE_RE = Regex(
+        "\\b(?:kitti\\w*|kittiyathu|vannu|received|earned|earn|income|varumaanam|varumanam|varumaana\\w*|salary|shambalam|tip|tips|collection|collect\\w*|payout|bonus)\\b|" +
+            "കിട്ടി|വന്നു|വരുമാനം|ശമ്പളം|സാലറി|ടിപ്പ്|കളക്ഷൻ|വരവ്",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXPENSE_SPEND_CUE_RE = Regex(
+        "\\b(?:koduthu|kodutthu|chilavaayi|chilavayi|chilavu|chelavu|chelav|poyi|adachu|kudichu|valichu|kazhichu|medichu|vaangi|vangi|spent|spend|paid|pay|expense|bill)\\b|" +
+            "കൊടുത്തു|ചിലവായി|ചിലവ്|ചെലവ്|പോയി|അടച്ചു|കുടിച്ചു|വലിച്ചു|കഴിച്ചു|വാങ്ങി|മേടിച്ചു",
+        RegexOption.IGNORE_CASE
+    )
+    private val INCOME_QUERY_CUE_RE = Regex(
+        "\\b(?:ethra\\s+kitti\\w*|kittiyathu\\s+ethra|ethra\\s+varumaanam|varumaanam\\s+ethra|ethra\\s+varumanam|income\\s+(?:ethra|total|summary)?|how\\s+much\\s+(?:did\\s+i\\s+)?earn\\w*|total\\s+income|innathe\\s+(?:varumaanam|varumanam|income|earning\\w*)|today\\s*(?:'s)?\\s*income)\\b|" +
+            "എത്ര\\s*കിട്ടി|കിട്ടിയത്\\s*എത്ര|വരുമാനം\\s*എത്ര|ഇന്നത്തെ\\s*വരുമാനം",
+        RegexOption.IGNORE_CASE
+    )
+    private val INCOME_WEEK_CUE_RE = Regex(
+        "\\b(?:ee\\s*aazhcha|aazhcha|this\\s*week|weekly|week)\\b|ഈ\\s*ആഴ്ച|ആഴ്ച",
+        RegexOption.IGNORE_CASE
+    )
+    private val BALANCE_QUERY_RE = Regex(
+        "\\b(?:baakki\\s+ethra|baki\\s+ethra|bakki\\s+ethra|ethra\\s+baakki|ethra\\s+baki|ethra\\s+bakki|innathe\\s+baakki|balance\\s+ethra|net\\s+balance|net\\s+ethra|kayyil\\s+ethra|baakki|balance)\\b|" +
+            "ബാക്കി\\s*എത്ര|എത്ര\\s*ബാക്കി|ഇന്നത്തെ\\s*ബാക്കി|ബാലൻസ്",
+        RegexOption.IGNORE_CASE
+    )
+    private val NON_MONEY_TIME_RE = Regex(
+        "\\b(?:timer|alarm|remind\\w*|ormmippik\\w*|ormippik\\w*|mani\\w*|minute\\w*|min\\b|sec\\w*|hour\\w*|am|pm|o'?clock|naale|call|vilik\\w*|vilich\\w*)\\b|\\d{1,2}:\\d{2}|" +
+            "ടൈമർ|അലാറം|ഓർമ്മിപ്പ|മണി|മിനിറ്റ്|സെക്കൻഡ്|നാളെ|വിളിക്ക",
+        RegexOption.IGNORE_CASE
+    )
+    private val AMBIGUOUS_AMOUNT_RE = Regex(
+        "^(?:innu|innathe|today|ippo|ippol|ഇന്ന്|ഇന്നത്തെ)?\\s*(?:rs\\.?|₹|inr)?\\s*(\\d{1,6}(?:\\.\\d{1,2})?)\\s*(?:roopa\\w*|rupee\\w*|rs\\.?|inr|രൂപ\\S*)?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun detectIncomeSource(raw: String): String {
+        val l = raw.lowercase(Locale.ROOT)
+        return when {
+            Regex("\\b(?:salary|shambalam|paycheck)\\b|സാലറി|ശമ്പളം", RegexOption.IGNORE_CASE).containsMatchIn(l) -> "Salary"
+            Regex("\\b(?:tips?)\\b|ടിപ്പ്", RegexOption.IGNORE_CASE).containsMatchIn(l) -> "Tip"
+            Regex("\\b(?:order\\w*|delivery|ride\\w*|trip\\w*)\\b|ഓർഡർ|ഡെലിവറി", RegexOption.IGNORE_CASE).containsMatchIn(l) -> "Order"
+            Regex("\\b(?:collection\\w*|collect\\w*)\\b|കളക്ഷൻ", RegexOption.IGNORE_CASE).containsMatchIn(l) -> "Collection"
+            else -> "Varumaanam"
+        }
+    }
+
+    /** Detects income phrases: "innu 800 kitti", "salary 15000 vannu", "order-il 350 kitti", "tip 50 kitti", "varumaanam 800", "innathe collection 1200". */
+    fun parseIncome(raw: String, matchText: String = raw): ParsedIncome? {
+        val text = normalize(raw)
+        if (text.isEmpty() || text.length > 180) return null
+        if (BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return null
+        if (text.endsWith("?") || QUESTION_CUE_RE.containsMatchIn(text) || QUESTION_CUE_RE.containsMatchIn(matchText)) return null
+        if (isIncomeTodayQuery(text, matchText) || isIncomeWeekQuery(text, matchText) || isBalanceQuery(text, matchText)) return null
+        if (DELETE_VERB_RE.containsMatchIn(text) || CORRECTION_WORDS_RE.containsMatchIn(text)) return null
+        // Do NOT confuse expense verbs ("800 koduthu", "800 chilavaayi", "800 poyi").
+        if (EXPENSE_SPEND_CUE_RE.containsMatchIn(text) || EXPENSE_SPEND_CUE_RE.containsMatchIn(matchText)) return null
+        if (!INCOME_CUE_RE.containsMatchIn(text) && !INCOME_CUE_RE.containsMatchIn(matchText)) return null
+        if (NON_MONEY_TIME_RE.containsMatchIn(text)) return null
+
+        val withNums = replaceWordNumbers(normalizeQuantityWords(text))
+        val amtCurr = AMOUNT_WITH_CURRENCY_RE.find(withNums)
+        val amt = amtCurr?.let { it.groupValues[1].ifEmpty { it.groupValues[2] }.toDoubleOrNull() }
+            ?: ANY_NUMBER_RE.find(withNums)?.groupValues?.get(1)?.toDoubleOrNull()
+            ?: return null
+        if (!amt.isFinite() || amt <= 0.0 || amt > 10_000_000.0) return null
+        val source = detectIncomeSource("$text $matchText")
+        return ParsedIncome(
+            amount = Math.round(amt * 100.0) / 100.0,
+            sourceLabel = source,
+            note = source,
+        )
+    }
+
+    /** Detects expense-only verb phrases without a known item (e.g. "800 koduthu", "800 chilavaayi"). */
+    fun parseBareExpense(raw: String, matchText: String = raw): ParsedExpense? {
+        val text = normalize(raw)
+        if (text.isEmpty() || text.length > 140) return null
+        if (BLOCK_NON_EXPENSE_RE.containsMatchIn(text)) return null
+        if (text.endsWith("?") || QUESTION_CUE_RE.containsMatchIn(text)) return null
+        if (DELETE_VERB_RE.containsMatchIn(text) || CORRECTION_WORDS_RE.containsMatchIn(text)) return null
+        if (!EXPENSE_SPEND_CUE_RE.containsMatchIn(text) && !EXPENSE_SPEND_CUE_RE.containsMatchIn(matchText)) return null
+        if (INCOME_CUE_RE.containsMatchIn(text)) return null
+        if (NON_MONEY_TIME_RE.containsMatchIn(text)) return null
+        val withNums = replaceWordNumbers(text)
+        val amtCurr = AMOUNT_WITH_CURRENCY_RE.find(withNums)
+        val amt = amtCurr?.let { it.groupValues[1].ifEmpty { it.groupValues[2] }.toDoubleOrNull() }
+            ?: ANY_NUMBER_RE.find(withNums)?.groupValues?.get(1)?.toDoubleOrNull()
+            ?: return null
+        if (!amt.isFinite() || amt <= 0.0 || amt > 500_000.0) return null
+        val orig = cleanItemName(text).ifEmpty { "Expense" }.take(60)
+        val canon = orig.lowercase(Locale.ROOT)
+        return ParsedExpense(
+            amount = Math.round(amt * 100.0) / 100.0,
+            category = detectCategory(orig),
+            note = orig,
+            itemCanonical = canon,
+            itemOriginal = orig,
+            qty = 1.0,
+            unit = "",
+        )
+    }
+
+    /** Detects ambiguous bare amount with NO income/expense verb or item (e.g. "800", "500 roopa", "innu 800"). */
+    fun isAmbiguousAmount(raw: String, matchText: String = raw): Boolean {
+        val text = normalize(raw).trim()
+        if (text.isEmpty() || text.length > 40) return false
+        if (NON_MONEY_TIME_RE.containsMatchIn(text) || NON_MONEY_TIME_RE.containsMatchIn(matchText)) return false
+        if (INCOME_CUE_RE.containsMatchIn(text) || EXPENSE_SPEND_CUE_RE.containsMatchIn(text)) return false
+        if (findCanonicalSpec(text) != null) return false
+        val m = AMBIGUOUS_AMOUNT_RE.matchEntire(text) ?: return false
+        val num = m.groupValues[1].toDoubleOrNull() ?: return false
+        return num > 0.0
+    }
+
+    fun isIncomeWeekQuery(text: String, matchText: String = text): Boolean {
+        val hasWeek = INCOME_WEEK_CUE_RE.containsMatchIn(text) || INCOME_WEEK_CUE_RE.containsMatchIn(matchText)
+        val hasInc = INCOME_QUERY_CUE_RE.containsMatchIn(text) || INCOME_QUERY_CUE_RE.containsMatchIn(matchText) ||
+            Regex("\\b(?:kitti\\w*|varumaanam|varumanam|income|earning\\w*)\\b|കിട്ടി|വരുമാനം", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        return hasWeek && hasInc
+    }
+
+    fun isIncomeTodayQuery(text: String, matchText: String = text): Boolean {
+        if (isIncomeWeekQuery(text, matchText)) return false
+        return INCOME_QUERY_CUE_RE.containsMatchIn(text) || INCOME_QUERY_CUE_RE.containsMatchIn(matchText)
+    }
+
+    fun isBalanceQuery(text: String, matchText: String = text): Boolean {
+        if (NON_MONEY_TIME_RE.containsMatchIn(text) || NON_MONEY_TIME_RE.containsMatchIn(matchText)) return false
+        if (Regex("\\b(?:timer|reminder|alarm)\\b|ടൈമർ|റിമൈൻഡർ|അലാറം", RegexOption.IGNORE_CASE).containsMatchIn("$text $matchText")) return false
+        return BALANCE_QUERY_RE.containsMatchIn(text) || BALANCE_QUERY_RE.containsMatchIn(matchText)
+    }
+
+    fun spokenIncomeSaved(context: Context, saved: ExpenseItem, useMl: Boolean): String {
+        val inc = formatAmount(incomeForDate(context))
+        val exp = formatAmount(totalForDate(context))
+        val bal = formatAmount(balanceForDate(context))
+        val amt = formatAmount(saved.amount)
+        val src = saved.itemOriginal.ifEmpty { "Varumaanam" }
+        return if (useMl) {
+            "സേവ് ചെയ്തു: $src +$amt. ഇന്ന് ആകെ കിട്ടിയത് $inc, ചിലവ് $exp, ബാക്കി $bal."
+        } else {
+            "Save cheythu: $src +$amt. Innu aake kittiyathu $inc, chilavu $exp, baakki $bal."
+        }
+    }
+
+    fun spokenIncomeToday(context: Context, useMl: Boolean): String {
+        val incVal = incomeForDate(context)
+        val inc = formatAmount(incVal)
+        val exp = formatAmount(totalForDate(context))
+        val bal = formatAmount(balanceForDate(context))
+        if (incVal <= 0.0) {
+            return if (useMl) "ഇന്ന് വരുമാനം ഒന്നും സേവ് ചെയ്തിട്ടില്ല (0 രൂപ). ചിലവ് $exp, ബാക്കി $bal."
+            else "Innu varumaanam onnum save cheythittilla (0 roopa). Chilavu $exp, baakki $bal."
+        }
+        return if (useMl) "ഇന്ന് ആകെ കിട്ടിയത് $inc രൂപ. ചിലവ് $exp, ബാക്കി $bal."
+        else "Innu aake kittiyathu $inc roopa. Chilavu $exp, baakki $bal."
+    }
+
+    fun spokenIncomeWeek(context: Context, useMl: Boolean): String {
+        val range = DateRange(weekStartStr(), todayStr(), "ഈ ആഴ്ച", "This week")
+        val incVal = incomeForRange(context, range)
+        val expVal = itemsInRange(context, range).sumOf { it.amount }
+        val balVal = Math.round((incVal - expVal) * 100.0) / 100.0
+        val inc = formatAmount(incVal)
+        val exp = formatAmount(expVal)
+        val bal = formatAmount(balVal)
+        return if (useMl) "ഈ ആഴ്ച ആകെ കിട്ടിയത് $inc രൂപ, ചിലവ് $exp, ബാക്കി $bal."
+        else "Ee aazhcha kittiyathu $inc roopa, chilavu $exp, baakki $bal."
+    }
+
+    fun spokenBalanceToday(context: Context, useMl: Boolean): String {
+        val inc = formatAmount(incomeForDate(context))
+        val exp = formatAmount(totalForDate(context))
+        val bal = formatAmount(balanceForDate(context))
+        return if (useMl) "ഇന്ന് കിട്ടിയത് $inc, ചിലവ് $exp, ബാക്കി $bal രൂപ."
+        else "Innu kittiyathu $inc, chilavu $exp, baakki $bal roopa."
+    }
 }
